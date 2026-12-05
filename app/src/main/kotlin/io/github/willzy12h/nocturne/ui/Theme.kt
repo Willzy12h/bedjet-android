@@ -136,7 +136,8 @@ private val nocturneTypography = baseTypography.copy(
     labelSmall = baseTypography.labelSmall.copy(fontFamily = bodyFont),
 )
 
-val LocalPaletteTokens = staticCompositionLocalOf { Palette.MIDNIGHT_INK.tokens }
+internal val LocalRenderedPalette = staticCompositionLocalOf { Palette.MIDNIGHT_INK }
+internal val LocalNightPaletteSlot = staticCompositionLocalOf { true }
 val LocalNocturneColors = staticCompositionLocalOf { MidnightInkColors }
 
 /** Shared unit preference for curve descriptions; standalone previews default to Celsius. */
@@ -153,25 +154,27 @@ fun ThemeMode.isDark(systemDark: Boolean): Boolean = when (this) {
 @Composable
 fun NocturneTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
     val dark = mode.isDark(isSystemInDarkTheme())
-    NocturnePalette((if (dark) Palette.MIDNIGHT_INK else Palette.OVERCAST).tokens, content)
+    NocturnePalette(if (dark) Palette.MIDNIGHT_INK else Palette.OVERCAST, dark, content)
 }
 
 @Composable
 fun NocturneTheme(settings: Settings, at: ZonedDateTime, dark: Boolean? = null, paletteOverride: Palette? = null, content: @Composable () -> Unit) {
     val systemDark = isSystemInDarkTheme()
-    val palette = paletteOverride ?: if (dark == null) settings.palette(at, systemDark)
-        else if (dark) settings.nightPalette else settings.dayPalette
+    val nightSlot = dark ?: settings.isDarkTheme(at, systemDark)
+    val palette = paletteOverride ?: if (nightSlot) settings.nightPalette else settings.dayPalette
     CompositionLocalProvider(LocalTemperatureFahrenheit provides settings.fahrenheit) {
-        NocturnePalette(palette.tokens, content)
+        NocturnePalette(palette, nightSlot, content)
     }
 }
 
 @Composable
-private fun NocturnePalette(tokens: PaletteTokens, content: @Composable () -> Unit) {
+private fun NocturnePalette(palette: Palette, nightSlot: Boolean, content: @Composable () -> Unit) {
+    val tokens = palette.tokens
     val scheme = remember(tokens) { tokens.materialScheme() }
     val colors = remember(tokens) { tokens.nocturneColors() }
     CompositionLocalProvider(
-        LocalPaletteTokens provides tokens,
+        LocalRenderedPalette provides palette,
+        LocalNightPaletteSlot provides nightSlot,
         LocalNocturneColors provides colors,
     ) {
         MaterialTheme(colorScheme = scheme, typography = nocturneTypography, content = content)
@@ -180,7 +183,7 @@ private fun NocturnePalette(tokens: PaletteTokens, content: @Composable () -> Un
 
 /** The selected palette's tokens, from inside [NocturneTheme]. */
 val paletteTokens: PaletteTokens
-    @Composable @ReadOnlyComposable get() = LocalPaletteTokens.current
+    @Composable @ReadOnlyComposable get() = LocalRenderedPalette.current.tokens
 
 /** The palette's extra colours, from inside [NocturneTheme]. */
 val nocturneColors: NocturneColors

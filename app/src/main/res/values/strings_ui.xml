@@ -265,8 +265,9 @@
     <string name="profiles_new">New profile</string>
     <!-- UX-03: how Light/Dark relates to the two palettes. -->
     <string name="appearance_help_system">Follows your phone: the night palette when it is dark, the day palette when it is light.</string>
-    <string name="appearance_help_light">Always light, using the day palette. Your night palette is kept for later.</string>
-    <string name="appearance_help_dark">Always dark, using the night palette. Your day palette is kept for later.</string>
+    <string name="appearance_help_light">Light uses your day palette. Choose Overcast below for a light background.</string>
+    <string name="appearance_help_dark">Dark uses your night palette. Choose Midnight Ink below for a dark background.</string>
+    <string name="appearance_held_dark">Showing %1$s while the screen is being kept dark. Select your lighter palette below to switch now.</string>
     <string name="appearance_help_scheduled">The night palette between the times below, the day palette the rest of the day.</string>
     <string name="appearance_in_use">In use now</string>
     <!-- UX-02: reordering profiles. The first profile is used when no other choice applies. -->

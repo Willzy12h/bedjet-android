@@ -36,9 +36,12 @@
     <string name="feature_health_title">Health Connect sleep overlay</string>
     <string name="feature_health_privacy">Missing records or stages don\'t mean you were awake. Health Connect may not share records from more than 30 days before you first allowed access.</string>
     <!-- UX-06: the short explainer at the top of Settings, Health Connect. -->
-    <string name="health_explainer_title">What Nocturne does with Health Connect</string>
-    <string name="health_explainer_read">Reads, if you turn on the overlay: your sleep stages from other apps, shown beside your BedJet nights on the Sleep page. They are read when you open that page and are never saved, backed up or exported.</string>
-    <string name="health_explainer_never">Never: Nocturne writes nothing to Health Connect, and Health Connect doesn\'t control your BedJet. The overlay is off by default, and you can revoke access in Health Connect at any time.</string>
+    <string name="health_explainer_title">Compare sleep with your BedJet nights</string>
+    <string name="health_explainer_read">Health Connect lets apps share health data on your phone. On Android 14 or later, turn on the overlay and allow Nocturne to read sleep. Tonight and Sleep show sessions and stages recorded by your sleep tracker alongside your BedJet nights.</string>
+    <string name="health_explainer_never">Sleep data refreshes when you open or return to Tonight or Sleep, or change the dates shown. Nocturne keeps no copy and writes nothing for other apps to read. Sleep data never controls the BedJet.</string>
+    <string name="health_access_show">Data and permissions</string>
+    <string name="health_access_hide">Hide data and permissions</string>
+    <string name="health_access_disconnect">Turn off the overlay to stop reading. To revoke access, open Health Connect, choose App permissions, then Nocturne, and turn off Sleep.</string>
     <string name="feature_health_source">Sleep stages from Health Connect</string>
     <string name="feature_health_absent">Health Connect is unavailable. Install or update Health Connect to use the overlay.</string>
     <string name="feature_health_permission">Sleep permission is missing or has been revoked.</string>

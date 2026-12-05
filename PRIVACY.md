@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 3 November 2026*
+*Last updated: 5 December 2026*
 
 Nocturne is an open-source Android app for controlling a BedJet 3 over Bluetooth. This policy explains what it
 does with your information. The short version: **everything stays on your phone, and nothing is sent to us or
@@ -42,11 +42,13 @@ Uninstalling Nocturne deletes all of this. You can also delete sleep history in 
 - **Names and icons of your apps**: to let you choose which apps' alarms count, Nocturne can see the apps on your
   home screen. It uses this only to show an app's name and icon and whether the app asks to set alarms. It doesn't
   read anything from those apps, and nothing leaves the phone.
-- **Health Connect (optional, off by default)**: if you turn it on and grant permission, Nocturne reads sleep
-  sessions and stages to show them on the Sleep page beside your BedJet nights. It only reads: it never writes or
-  changes anything in Health Connect. You can withdraw the permission at any time. (Betas before 1.1.0-beta.4 could
-  also write finished BedJet programmes there; anything already written stays in Health Connect until you remove it in
-  the Health Connect app.)
+- **Health Connect (optional, off by default)**: on Android 14 or later, Nocturne can read sleep sessions and stages from
+  your tracker. If you enable the overlay and grant sleep read permission, it refreshes these records when you open
+  or return to Tonight or Sleep, and when you change the dates shown. Nocturne compares them with your BedJet
+  nights in memory. It neither saves them nor
+  writes to Health Connect. Turn off the overlay to stop reading, or revoke sleep access in Health Connect’s app
+  permissions. Betas before 1.1.0-beta.4 could write finished BedJet programmes there. Those records stay in Health
+  Connect until you remove them.
 - **Companion device presence (optional)**: if you allow it, Android tells Nocturne when your BedJet is in range so
   the widget can reconnect. This is handled by Android and nothing is recorded beyond the setting.
 - **The last crash**: if Nocturne crashes, it saves the error's technical trace (the time, the app version and the

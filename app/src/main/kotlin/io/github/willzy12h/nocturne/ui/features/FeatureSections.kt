@@ -13,6 +13,7 @@ import io.github.willzy12h.nocturne.ui.NocturneTextButton as TextButton
 import io.github.willzy12h.nocturne.ui.NocturneOutlinedButton as OutlinedButton
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -100,14 +101,13 @@ import kotlinx.coroutines.launch
         AutoStartSettingsSection(graph)
         } else {
         HealthExplainer()
-        FeatureSwitch(stringResource(R.string.feature_health_title),prefs.healthSleepOverlay, !settings.demoMode) {enabled->
+        FeatureSwitch(stringResource(R.string.feature_health_title),prefs.healthSleepOverlay, !settings.demoMode && HealthConnectAccess.platformSupported) {enabled->
             if (!graph.repository.settings.value.demoMode && HealthConnectAccess.platformSupported) {
                 if(!enabled) changeHealthOverlay(false)
                 else if(!HealthConnectAccess.available(graph.context)) message=HealthConnectAccess.unavailableMessage(graph.context)
                 else healthPermission.launch(AndroidSleepSource.PERMISSIONS)
             }
         }
-        Text(stringResource(R.string.feature_health_privacy),style=MaterialTheme.typography.bodySmall)
         }
         message?.let {Text(it,color=MaterialTheme.colorScheme.onSurface)}
     }
@@ -148,13 +148,20 @@ import kotlinx.coroutines.launch
 
 }
 
-/** UX-06: what reading and writing do, in three lines, before the two switches. */
+/** Keep consent and data-use details available before asking for access. */
 @Composable private fun HealthExplainer() {
+    var details by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("health-explainer")) {
         Text(stringResource(R.string.health_explainer_title), style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.semantics { heading() })
-        listOf(R.string.health_explainer_read, R.string.health_explainer_never).forEach {
-            Text(stringResource(it), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.health_explainer_read), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { details = !details }) {
+            Text(stringResource(if (details) R.string.health_access_hide else R.string.health_access_show))
+        }
+        if (details) {
+            Text(stringResource(R.string.health_explainer_never), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.health_access_disconnect), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.feature_health_privacy), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

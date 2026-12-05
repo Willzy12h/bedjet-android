@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -55,6 +56,13 @@ class HealthReadDemoBoundaryTest : PlatformGraphFixture() {
     @Test fun theLegacyHealthReadToggleIsDisabledDuringDemo() {
         val graph = setup(demo = true)
         compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlatformSettingsSection(graph, healthOnly = true) } } }
+        compose.onNodeWithContentDescription(graph.context.getString(R.string.feature_health_title)).performScrollTo().assertIsNotEnabled()
+    }
+    @Test @Config(sdk = [31, 33])
+    fun unsupportedAndroidShowsTheLimitAndDisablesThePermissionSwitch() {
+        val graph = setup(demo = false)
+        compose.setContent { MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { PlatformSettingsSection(graph, healthOnly = true) } } }
+        compose.onNodeWithText(graph.context.getString(R.string.health_platform_required)).assertExists()
         compose.onNodeWithContentDescription(graph.context.getString(R.string.feature_health_title)).performScrollTo().assertIsNotEnabled()
     }
     @Test fun aHealthReadPermissionResultArrivingAfterDemoEntryCannotEnableRealAccess() {

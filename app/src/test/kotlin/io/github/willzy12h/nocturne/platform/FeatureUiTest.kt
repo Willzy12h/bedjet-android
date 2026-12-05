@@ -58,7 +58,11 @@ class FeatureUiTest : io.github.willzy12h.nocturne.platform.PlatformGraphFixture
         compose.onNodeWithContentDescription("Only if the phone is charging").performScrollTo().assertIsDisplayed().assertIsOff()
         compose.onNodeWithText("15-minute window", substring=true).performScrollTo().assertIsDisplayed()
         assertTrue(compose.onAllNodesWithContentDescription("Export BedJet programmes").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("writes nothing to Health Connect", substring=true).performScrollTo().assertIsDisplayed()
+        val disclosure = graph.context.getString(R.string.health_explainer_never)
+        compose.onNodeWithText(disclosure).assertDoesNotExist()
+        compose.onNodeWithText(graph.context.getString(R.string.health_access_show)).performScrollTo().performClick()
+        compose.onNodeWithText(disclosure).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(graph.context.getString(R.string.health_access_disconnect)).performScrollTo().assertIsDisplayed()
     }
     @Test fun historyExportRequiresExplicitDeviceIdentifierChoice() {
         val graph=(RuntimeEnvironment.getApplication() as Context).graph

@@ -89,7 +89,7 @@ Sleep to export a readable history CSV. The CSV cannot restore nights, settings 
 | Ignore battery optimisation | Lets overnight alarm changes reach the BedJet. Recommended on Samsung phones. |
 | Run at start-up | Re-arm tonight's schedule after the phone restarts. |
 | Companion device presence | Optional. Lets Android tell Nocturne when your BedJet comes back into range, so the widget wakes up. |
-| Health Connect (read sleep) | Optional and off by default. Shows your sleep stages on the Sleep page beside your BedJet nights. Nocturne only reads; it never writes to Health Connect. |
+| Health Connect (read sleep) | Optional and off by default. Shows tracker sessions and sleep stages on Tonight and Sleep beside your BedJet nights. Nocturne only reads; it never writes to Health Connect. |
 
 Android libraries add two more: keep the processor awake briefly for background work (wake lock) and read whether
 the phone has a network (network state). There is no internet permission.

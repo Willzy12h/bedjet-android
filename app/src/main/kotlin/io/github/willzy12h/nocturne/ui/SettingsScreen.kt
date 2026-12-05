@@ -219,12 +219,18 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                 DayNightBar(settings.scheduledDarkMinute, settings.scheduledLightMinute)
                 Text(stringResource(R.string.settings_scheduled_help), color = paletteTokens.ink2, fontSize = 12.5.sp)
             }
-            val darkNow = settings.isDarkTheme(model.now(), systemDark)
-            PalettePicker(stringResource(R.string.settings_night_palette), settings.nightPalette, "night", inUse = darkNow) { palette ->
+            val nightSlot = LocalNightPaletteSlot.current
+            val shown = LocalRenderedPalette.current
+            val heldDark = shown != (if (nightSlot) settings.nightPalette else settings.dayPalette)
+            if (heldDark) Text(stringResource(R.string.appearance_held_dark, stringResource(paletteName(shown))),
+                color = paletteTokens.ink2, fontSize = 13.sp)
+            PalettePicker(stringResource(R.string.settings_night_palette), settings.nightPalette, "night",
+                inUse = shown == settings.nightPalette && (nightSlot || heldDark)) { palette ->
                 if (settings.isDarkTheme(model.now(), systemDark)) chooseAppearance(settings.copy(nightPalette = palette))
                 else saveAppearance(settings.copy(nightPalette = palette))
             }
-            PalettePicker(stringResource(R.string.settings_day_palette), settings.dayPalette, "day", inUse = !darkNow) { palette ->
+            PalettePicker(stringResource(R.string.settings_day_palette), settings.dayPalette, "day",
+                inUse = shown == settings.dayPalette && (!nightSlot || heldDark)) { palette ->
                 if (!settings.isDarkTheme(model.now(), systemDark)) chooseAppearance(settings.copy(dayPalette = palette))
                 else saveAppearance(settings.copy(dayPalette = palette))
             }

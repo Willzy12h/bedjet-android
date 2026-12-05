@@ -67,7 +67,7 @@ fun PalettePicker(label: String, selected: Palette, tagPrefix: String, inUse: Bo
                     val swatch = palette.tokens
                     val isSelected = palette == selected
                     Canvas(
-                        Modifier.size(44.dp)
+                        Modifier.size(48.dp)
                             .testTag("$tagPrefix-palette-${palette.name}")
                             .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(palette) })
                             .semantics { contentDescription = name },
