@@ -711,6 +711,26 @@ class RepositoryTest {
         assertEquals(otherActive, restarted.activeNight.value)
     }
 
+    @Test
+    fun editableBeddingIsOptionalAndAStaleCheckInCannotReplaceANewerRating() = runBlocking {
+        val repo = repository()
+        repo.addRecord(completedNight())
+        val first = repo.recordMorningCheckIn("completed", MorningComfort.TOO_HOT)!!
+        val original = first.night.events.last()
+        assertNull(original.bedding)
+        val revised = repo.recordMorningCheckIn("completed", MorningComfort.JUST_RIGHT,
+            io.github.willzy12h.nocturne.core.store.Bedding.CLOUD_SHEET, original)!!
+        assertEquals(1, revised.night.events.count { it.kind == EventKind.MORNING_FEEDBACK })
+        assertNull(repo.recordMorningCheckIn("completed", MorningComfort.TOO_COLD, expectedFeedback = original))
+        assertFalse(repo.acceptMorningSuggestion(first.suggestion!!))
+        val restored = repository()
+        val saved = restored.morningCheckIn("completed")!!.night.events.last()
+        assertEquals(io.github.willzy12h.nocturne.core.store.Bedding.CLOUD_SHEET, saved.bedding)
+        assertEquals(MorningComfort.JUST_RIGHT, saved.comfort)
+        val cleared = restored.recordMorningCheckIn("completed", MorningComfort.JUST_RIGHT, expectedFeedback = saved)!!
+        assertNull(cleared.night.events.last().bedding)
+    }
+
     /** P5: a Cool or Dry Middle has no temperature, so the suggestion moves its fan by 10 per cent, within the limits. */
     @Test
     fun aCoolMiddleIsSuggestedAFanChangeTheUserMustAccept() = runBlocking {

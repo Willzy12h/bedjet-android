@@ -24,6 +24,17 @@ class FinalSettingsCleanupTest {
 
     private fun settings() = ui.tab("Settings")
 
+    @Test fun longSettingsRowsAndVisibleTabLabelsFitAtTwoHundredPercent() {
+        settings()
+        listOf("Night and wake-up", "Profiles and backups", "Night history").forEach { label ->
+            ui.checkLayout(ui.compose.onNodeWithText(label, useUnmergedTree = true), label)
+        }
+        listOf("Tonight", "Remote", "Profiles", "Settings").forEach { label ->
+            ui.compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("main-navigation")))
+                .assertIsDisplayed().assertHasClickAction()
+        }
+    }
+
     @Test fun theAlertsChannelDescribesOnlyTheRemainingNotificationFeatures() {
         val context = ui.compose.activity
         Notifications.createChannels(context)

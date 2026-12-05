@@ -33,7 +33,8 @@ import java.time.ZonedDateTime
 /** Present device evidence and planned changes in the same way on both screens. */
 @Composable
 internal fun BedJetReadings(model: AppViewModel, settings: Settings, tag: String, modifier: Modifier = Modifier,
-    keepTemperaturesWhileDisconnected: Boolean = true, sending: PresetSending? = null, showRunStatus: Boolean = true) {
+    keepTemperaturesWhileDisconnected: Boolean = true, sending: PresetSending? = null, showRunStatus: Boolean = true,
+    compact: Boolean = false) {
     val reading by model.status.collectAsStateWithLifecycle()
     val live by model.hasLiveStatus.collectAsStateWithLifecycle()
     val link by model.linkState.collectAsStateWithLifecycle()
@@ -64,7 +65,7 @@ internal fun BedJetReadings(model: AppViewModel, settings: Settings, tag: String
     val tokens = paletteTokens
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (latest != null && (currentConnection || keepTemperaturesWhileDisconnected))
-            MeasuredTemperatures(latest, settings, current && recent, tag, isBoost)
+            MeasuredTemperatures(latest, settings, current && recent, tag, isBoost, compact)
         else if (!keepTemperaturesWhileDisconnected)
             Text(stringResource(R.string.home_reading_unavailable), modifier = Modifier.testTag("$tag-reading-context"),
                 color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)

@@ -15,8 +15,7 @@ import io.github.willzy12h.nocturne.core.plan.HeatScale
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.Palette
 
-// Design foundation. Tokens are copied from the approved design's CSS so the two stay comparable:
-// ground = --phbg, glow = --phglow, surface = --glass, surface2 = --glass2, accent = --fav, sheet = --sheetbg.
+// The same semantic roles supply the native screens, Material controls and widgets.
 
 /** One palette's colours. Mode colours are shared by the dark palettes; Overcast has its own, deeper set. */
 @Immutable
@@ -31,7 +30,7 @@ data class PaletteTokens(
     val ink2: Color,
     val ink3: Color,
     val accent: Color,
-    /** The Start button. Dark palettes use [ink]; Overcast uses Sky blue. */
+    /** Fill and content for primary actions. */
     val primary: Color,
     val onPrimary: Color,
     val sheet: Color,
@@ -42,8 +41,10 @@ data class PaletteTokens(
     val cool2: Color,
     val dry: Color,
     val off: Color,
-    /** Overcast's 1dp tile border (--edge); the dark palettes draw none. [hairline] is for dividers only. */
+    /** Optional solid card outline. The other palettes retain their original divider treatment. */
     val edge: Color? = null,
+    val connected: Color = if (dark) Color(0xFF5ED39A) else Color(0xFF1E8A55),
+    val outOfReach: Color = if (dark) Color(0xFFF4BC82) else Color(0xFF735000),
 ) {
     /** The border for cards, menus and outlined controls: [edge] where the palette has one, else [hairline]. */
     val outline: Color get() = edge ?: hairline
@@ -108,7 +109,11 @@ private fun darkPalette(ground: Long, glow: Long, glass: Long, glass2: Long, hai
 )
 
 // Menus use the design's --menubg fallback in every dark palette. Alpha: .07 = 0x12, .075 = 0x13, .085 = 0x16, .12 = 0x1F, .13 = 0x21. Forest, Graphite and Plum inherit the approved Midnight Ink sheet fallback, #171A2C.
-private val MIDNIGHT_INK = darkPalette(0xFF0B0D18, 0xFF1A1F3A, 0x13FFFFFF, 0x1FFFFFFF, 0x12FFFFFF, 0xFFF1F3F9, 0xFFBCC2D4, 0xFF858CA2, 0xFFB48CFF, 0xFF12152A, 0xFF171A2C)
+private val MIDNIGHT_INK = darkPalette(
+    ground = 0xFF0B0D18, glow = 0xFF1A1F3A, glass = 0xFF21232F, glass2 = 0xFF2B2E3C, hair = 0xFF404350,
+    ink = 0xFFF1F3F9, ink2 = 0xFFBCC2D4, ink3 = 0xFF858CA2, accent = 0xFFB48CFF,
+    onPrimary = 0xFF251B40, sheet = 0xFF171A2C,
+).copy(primary = Color(0xFFD5C5FF), edge = Color(0xFF404350), connected = Color(0xFF85CFB2))
 private val FOREST = darkPalette(0xFF08120E, 0xFF183428, 0x12D2FFE6, 0x1FD2FFE6, 0x14D2FFE6, 0xFFEEF6F1, 0xFFB5C8BC, 0xFF7E9587, 0xFF7FDCA6, 0xFF0C1A13, 0xFF171A2C)
 private val GRAPHITE = darkPalette(0xFF000000, 0xFF161616, 0x12FFFFFF, 0x1FFFFFFF, 0x14FFFFFF, 0xFFF3F3F3, 0xFFBDBDBD, 0xFF858585, 0xFFDCDFE6, 0xFF000000, 0xFF171A2C)
 private val PLUM = darkPalette(0xFF120A18, 0xFF33204A, 0x13F0DCFF, 0x1FF0DCFF, 0x14F0DCFF, 0xFFF5EFFA, 0xFFC9BCD6, 0xFF8F7FA0, 0xFFD6A6FF, 0xFF1A0F24, 0xFF171A2C)

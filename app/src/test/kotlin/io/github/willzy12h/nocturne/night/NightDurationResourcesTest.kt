@@ -1,5 +1,8 @@
 package io.github.willzy12h.nocturne.night
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Intent
 import androidx.lifecycle.ViewModelStore
 import io.github.willzy12h.nocturne.*
 import io.github.willzy12h.nocturne.core.link.*
@@ -54,6 +57,33 @@ class NightDurationResourcesTest {
             assertEquals(app.getString(R.string.night_duration_outside_window), model.startPreview(Presets.springAutumn).refusalReason)
             assertEquals(app.getString(R.string.night_duration_outside_window),
                 model.previewPlan(Presets.springAutumn, startNow = true).exceptionOrNull()?.message)
+        }
+    }
+
+    @Test fun saturdayAtTwoUsesFridaysProfileAndTheSameMorningAlarmAcrossManualPreviews() = runBlocking {
+        val start = ZonedDateTime.parse("2026-10-24T02:00Z")
+        graph.clock = Clock.fixed(start.toInstant(), start.zone)
+        val alarmAt = start.withHour(10)
+        val samsung = "com.sec.android.app.clockpackage"
+        val alarm = PendingIntent.getBroadcast(app, 112, Intent("test.saturday.alarm"), PendingIntent.FLAG_IMMUTABLE)
+        org.robolectric.Shadows.shadowOf(alarm).setCreatorPackage(samsung)
+        app.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(alarmAt.toInstant().toEpochMilli(), alarm), alarm)
+        val friday = Presets.summerCool.copy(bedtimeMinute = 1350, wakeSource = WakeSource(true, 435))
+        graph.repository.saveProfile(friday)
+        graph.repository.updateSettings { it.followSchedule().copy(alarmPackages = setOf(samsung),
+            weeklySchedule = io.github.willzy12h.nocturne.core.store.WeeklySchedule(mapOf("FRIDAY" to friday.id, "SATURDAY" to Presets.winterWarm.id))) }
+        withModel { model ->
+            model.refreshAlarm()
+            assertEquals(friday, model.tonightsProfile())
+            val startNow = model.startPreview(friday)
+            assertEquals(alarmAt.toInstant(), startNow.wake.time.toInstant())
+            assertEquals(io.github.willzy12h.nocturne.core.night.WakeOrigin.ALARM, startNow.wake.origin)
+            assertEquals(startNow.plan, model.previewPlan(friday, startNow = true).getOrThrow())
+            val scheduled = model.previewPlan(friday).getOrThrow()
+            assertEquals(start.withHour(22).withMinute(30), scheduled.start)
+            assertEquals(start.plusDays(1).withHour(7).withMinute(15), scheduled.wake)
+            assertEquals(scheduled.wake, model.wakePreview(friday).time)
+            assertEquals(0, writes)
         }
     }
 

@@ -64,6 +64,7 @@ class CheckInSuggestionTest {
         compose.navTab("History")
         compose.onNodeWithText(s(R.string.checkin_button)).performScrollTo().performClick()
         compose.onNodeWithText(s(R.string.checkin_too_hot)).performClick()
+        compose.onNodeWithText(s(R.string.checkin_save)).performClick()
         waitFor(s(R.string.checkin_fan_start_change, 50, 60))
         compose.onNodeWithText(s(R.string.checkin_fan_end_change, 25, 35)).assertExists()
         assertEquals(cool.middle, graph.repository.profile(cool.id)!!.middle)

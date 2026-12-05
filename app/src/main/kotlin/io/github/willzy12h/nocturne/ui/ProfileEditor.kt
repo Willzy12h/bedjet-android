@@ -125,6 +125,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
     val settings by model.settings.collectAsStateWithLifecycle()
     val profiles by model.profiles.collectAsStateWithLifecycle()
     val f = settings.fahrenheit
+    model.nextAlarm.collectAsStateWithLifecycle().value
     val preview = model.previewPlan(profile)
     val validDurations = (profile.start + profile.wake + profile.afterWake).all { it.minutes in 1..720 }
     var fanShape by remember(original.id) { mutableStateOf(profile.middle.fanShape) }
@@ -198,7 +199,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
     }
 
     addingTo?.let { block ->
-        ModalBottomSheet(onDismissRequest = { addingTo = null }, containerColor = paletteTokens.sheet,
+        ModalBottomSheet(onDismissRequest = { addingTo = null }, containerColor = paletteTokens.sheet, scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             AddStepContent(block, f, onCancel = { addingTo = null }) { target, phase ->
                 val list = phasesOf(target)
@@ -232,6 +233,8 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Season.entries.forEach { s -> FilterChip(profile.season == s, { profile = profile.copy(season = s) }, label = { Text(stringResource(seasonName(s))) }, colors = nocturneFilterChipColors()) }
                 }
+                Text(stringResource(R.string.scheduled_bedtime_preview), style = MaterialTheme.typography.titleMedium,
+                    color = tokens.ink)
                 preview.fold(
                     onSuccess = { plan ->
                         NightCurve(plan, phaseInteraction = true, stepped = true, onEditPhase = { step ->
@@ -242,10 +245,10 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                             val tick: @Composable (String, TextAlign) -> Unit = { text, align ->
                                 Text(text, Modifier.weight(1f), color = tokens.ink2, fontSize = 12.sp, textAlign = align)
                             }
-                            tick(stringResource(R.string.parity_bed, Format.clock(plan.start)), TextAlign.Start)
-                            tick(if (wake.fromAlarm) stringResource(R.string.parity_wake_alarm, Format.clock(plan.wake))
-                                else stringResource(R.string.parity_wake, Format.clock(plan.wake)), TextAlign.Center)
-                            tick(stringResource(R.string.parity_off, Format.clock(plan.end)), TextAlign.End)
+                            tick(stringResource(R.string.parity_bed, Format.dayClock(plan.start)), TextAlign.Start)
+                            tick(if (wake.fromAlarm) stringResource(R.string.parity_wake_alarm, Format.dayClock(plan.wake))
+                                else stringResource(R.string.parity_wake, Format.dayClock(plan.wake)), TextAlign.Center)
+                            tick(stringResource(R.string.parity_off, Format.dayClock(plan.end)), TextAlign.End)
                         }
                     },
                     onFailure = { Text(it.message.orEmpty(), color = tokens.ink) },
@@ -275,7 +278,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                         modeName(middle.mode), tempText(middle.tempStart, f), tempText(middle.tempEnd, f)) else modeName(middle.mode)
                     MiddleCard(middle, title, Modifier.testTag("editor-middle-summary")) { middleOpen = true }
                 }
-                if (middleOpen) ModalBottomSheet(onDismissRequest = { middleOpen = false }, containerColor = paletteTokens.sheet,
+                if (middleOpen) ModalBottomSheet(onDismissRequest = { middleOpen = false }, containerColor = paletteTokens.sheet, scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
                     Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp).testTag("editor-middle-sheet").verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -514,7 +517,7 @@ internal fun PhaseList(block: Block, label: String, phases: List<Phase>, f: Bool
                 onMove = { by -> move(by) }, onDrop = { distance -> drop(distance) },
                 onHeightChanged = { height -> rowHeights[index] = height }, shift = shift,
                 onDragging = { distance -> held = distance?.let { index }; carried = distance ?: 0f }) { open = index }
-            if (open == index) ModalBottomSheet(onDismissRequest = { open = null }, containerColor = paletteTokens.sheet,
+            if (open == index) ModalBottomSheet(onDismissRequest = { open = null }, containerColor = paletteTokens.sheet, scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
                 Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp).verticalScroll(rememberScrollState())) {
                     StepEditorContent(

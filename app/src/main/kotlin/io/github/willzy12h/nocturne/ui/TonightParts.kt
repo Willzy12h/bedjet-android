@@ -1,6 +1,11 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +89,7 @@ internal fun SectionLabel(text: String, modifier: Modifier = Modifier) = Text(te
 @Composable
 internal fun AccentLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: Int? = null,
     enabled: Boolean = true, fontSize: TextUnit = 12.sp) {
-    Row(modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 4.dp)
+    Row(modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).nocturneFocusRing().clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 4.dp)
         .alpha(if (enabled) 1f else .4f),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         icon?.let { Icon(painterResource(it), null, Modifier.size(12.dp), tint = paletteTokens.accent) }
@@ -125,7 +130,7 @@ internal fun StatusLine(model: AppViewModel, onRemote: (() -> Unit)? = null) {
     }
     val dot = when {
         sending -> tokens.warn
-        else -> connectionSymbolColour(connection, tokens.dark)
+        else -> connectionSymbolColour(connection, tokens)
     }
     val description = stringResource(R.string.uat_connection_description, name, stringResource(connection.text))
     val text = if (sending) stringResource(R.string.parity_status_sending) else connectionText
@@ -154,52 +159,6 @@ internal fun StatusLine(model: AppViewModel, onRemote: (() -> Unit)? = null) {
     }
 }
 
-internal data class BarSegment(val minutes: Long, val colour: Color, val heightFraction: Float)
-
-/** Preserve each actual programme step, including fan-only changes through the Middle. */
-internal fun tonightBarSegments(plan: Plan, tokens: PaletteTokens): List<BarSegment> =
-    plan.steps.filter { it.minutes > 0 }.map { planned ->
-        val step = planned.step
-        val height = if (step.mode.usesFan) (step.fanStep + 1) / 20f else .025f
-        BarSegment(planned.minutes.toLong(), tokens.stepColor(step.mode, step.temperature), height)
-    }
-
-/** Tonight and its profile previews use the same duration, fan and temperature scales. */
-@Composable
-internal fun NightBar(plan: Plan, now: ZonedDateTime?, modifier: Modifier = Modifier, height: Dp = 30.dp, minHeight: Dp = height) {
-    val tokens = paletteTokens
-    val segments = tonightBarSegments(plan, tokens)
-    val total = segments.sumOf { it.minutes }.coerceAtLeast(1)
-    val span = Duration.between(plan.start, plan.end).toMinutes().coerceAtLeast(1)
-    val nowFraction = now?.let { (Duration.between(plan.start, it).toMinutes().toFloat() / span).coerceIn(0f, 1f) }
-    Box(modifier.fillMaxWidth().heightIn(min = minHeight).testTag("night-bar"), contentAlignment = Alignment.Center) {
-    Canvas(Modifier.fillMaxWidth().height(height)) {
-        val gap = 2.dp.toPx()
-        val outer = CornerRadius(minOf(10.dp.toPx(), size.height / 2))
-        val inner = CornerRadius(minOf(3.dp.toPx(), size.height / 2))
-        var x = 0f
-        segments.forEachIndexed { i, segment ->
-            val w = size.width * segment.minutes / total
-            val inset = minOf(gap / 2, w / 4)
-            val start = x + if (i == 0) 0f else inset
-            val end = x + w - if (i == segments.lastIndex) 0f else inset
-            val left = if (i == 0) outer else inner
-            val right = if (i == segments.lastIndex) outer else inner
-            val path = Path().apply {
-                addRoundRect(RoundRect(start, size.height * (1 - segment.heightFraction), end, size.height, topLeftCornerRadius = left, topRightCornerRadius = right,
-                    bottomRightCornerRadius = right, bottomLeftCornerRadius = left))
-            }
-            drawPath(path, segment.colour)
-            x += w
-        }
-        nowFraction?.let {
-            val at = (size.width * it).coerceIn(1.5.dp.toPx(), size.width - 1.5.dp.toPx())
-            drawLine(if (tokens.dark) Color.White else tokens.ink, Offset(at, -2.dp.toPx()), Offset(at, size.height + 2.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
-        }
-    }
-    }
-}
-
 /** "Cool 20° → 24°": the Middle's mode and its first and last temperatures. */
 @Composable
 internal fun planSummary(plan: Plan, fahrenheit: Boolean): String? {
@@ -215,7 +174,8 @@ internal fun planSummary(plan: Plan, fahrenheit: Boolean): String? {
 
 internal fun modeIcon(mode: Mode): Int = when (mode) {
     Mode.TURBO -> R.drawable.ic_nc_turbo
-    Mode.HEAT, Mode.EXTENDED_HEAT -> R.drawable.ic_nc_heat
+    Mode.HEAT -> R.drawable.ic_nc_heat
+    Mode.EXTENDED_HEAT -> R.drawable.ic_nc_long_heat
     Mode.COOL -> R.drawable.ic_nc_cool
     Mode.DRY -> R.drawable.ic_nc_dry
     else -> R.drawable.ic_nc_off
@@ -284,24 +244,29 @@ private fun SendingDot(tag: String) {
 private fun PresetTile(stripe: Color, icon: Int, title: String, detail: String?, active: Boolean, enabled: Boolean,
     description: String, tag: String, modifier: Modifier, sending: Boolean = false, onLongClick: (() -> Unit)? = null,
     longClickLabel: String? = null, onClick: () -> Unit) {
-    StripeTile(stripe = stripe, title = if (sending) "$title…" else title,
-        subtitle = if (sending) stringResource(R.string.parity_waiting_bedjet) else detail ?: " ",
-        level = if (active || sending) TintLevel.ON else TintLevel.TILE, selectedBorder = if (active) stripe else null,
-        titleFontWeight = FontWeight.Bold,
-        icon = { Icon(painterResource(icon), null, Modifier.size(16.dp), tint = stripe) },
-        trailing = {
+    val tokens = paletteTokens
+    val base = if (tokens.dark) tokens.ground else tokens.surface
+    val iconInk = tokens.visible(stripe, stripe.copy(alpha = if (active) .27f else .20f).compositeOver(base))
+    val click = if (onLongClick == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        else Modifier.combinedClickable(role = Role.Button, onLongClickLabel = longClickLabel,
+            onClick = { if (enabled) onClick() }, onLongClick = onLongClick)
+            .then(if (enabled) Modifier else Modifier.semantics { disabled() })
+    Column(modifier.heightIn(min = 84.dp).alpha(if (enabled) 1f else .5f)
+        .modeTileSurface(tokens, stripe, active, RoundedCornerShape(14.dp)).nocturneFocusRing(14.dp, inside = true).then(click).testTag(tag)
+        .semantics { contentDescription = description }.padding(horizontal = 5.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, Modifier.size(22.dp), tint = iconInk)
             if (sending) SendingDot(tag.replace("quick-mode-", "quick-sending-"))
-            else if (active) ActiveIndicator(paletteTokens.readableText(stripe,
-                paletteTokens.tint(stripe, TintLevel.ON).compositeOver(paletteTokens.surface.compositeOver(paletteTokens.ground)),
-                minimumContrast = 3f), true, Modifier.testTag(tag.replace("quick-mode-", "quick-active-")), sizeDp = 7)
-        },
-        modifier = modifier.heightIn(min = 56.dp).alpha(if (enabled) 1f else .5f).testTag(tag)
-            .semantics { contentDescription = description }
-            .then(if (onLongClick == null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                // Editing stays possible while sending is not: a tap only sends when the tile is enabled.
-                else Modifier.combinedClickable(role = Role.Button, onLongClickLabel = longClickLabel,
-                    onClick = { if (enabled) onClick() }, onLongClick = onLongClick)
-                    .then(if (enabled) Modifier else Modifier.semantics { disabled() })))
+            else if (active) ActiveIndicator(iconInk, true,
+                Modifier.testTag(tag.replace("quick-mode-", "quick-active-")), sizeDp = 7)
+        }
+        Text(if (sending) "$title…" else title, Modifier.fillMaxWidth(), color = tokens.ink, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelLarge)
+        val subtitle = if (sending) stringResource(R.string.parity_waiting_bedjet) else detail
+        if (subtitle != null) Text(subtitle, Modifier.fillMaxWidth(), color = tokens.ink2, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 /** The design's QUICK PRESETS: three columns of Turbo, Heat, Cool, Dry, Boost and Off. */
@@ -309,12 +274,16 @@ private fun PresetTile(stripe: Color, icon: Int, title: String, detail: String?,
 internal fun QuickPresets(model: AppViewModel, guard: NightGuard, sending: MutableState<PresetSending?>, onEdit: () -> Unit,
     onEditPreset: (Mode) -> Unit = {}, onEditBoost: () -> Unit = {}) {
     val settings by model.settings.collectAsStateWithLifecycle()
-    val columns = if (LocalConfiguration.current.fontScale >= 1.5f) 2 else 3
+    val config = LocalConfiguration.current
+    val columns = if (config.fontScale >= 1.5f || config.screenWidthDp < 360) 2 else 3
     val canControl = canRequestBedJet(model)
     val evidence = quickEvidence(model)
-    Column(Modifier.testTag("quick-controls"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val tokens = paletteTokens
+    val shape = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(tokens.surface).border(1.dp, tokens.outline, shape)
+        .padding(12.dp).testTag("quick-controls"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel(stringResource(R.string.parity_quick_presets), Modifier.weight(1f))
+            Text(stringResource(R.string.parity_quick_presets), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
             AccentLink(stringResource(R.string.action_edit), onEdit, icon = R.drawable.ic_nc_edit)
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -350,7 +319,7 @@ private fun QuickPresetTile(model: AppViewModel, guard: NightGuard, mode: Mode?,
             val startBoost = stringResource(R.string.guard_start_boost)
             // Boost is Turbo for the unit's ten-minute limit, then Heat for the person's chosen minutes.
             val heat = settings.boostMinutes - io.github.willzy12h.nocturne.core.protocol.Limits.TURBO_MINUTES
-            PresetTile(BoostColor, R.drawable.ic_nc_ramp, stringResource(R.string.shortcut_boost),
+            PresetTile(tokens.modeTileInk(null), R.drawable.ic_nc_ramp, stringResource(R.string.shortcut_boost),
                 if (heat > 0) stringResource(R.string.boost_tile_detail, heat) else stringResource(R.string.boost_tile_turbo_only),
                 evidence != null && owner.runningLabel == null && owner.queuedCount == 0 && reportedQuickAction(
                     status, link, settings, night, runtime.slotWrite, limits) == Command.BOOST, canControl,
@@ -366,7 +335,7 @@ private fun QuickPresetTile(model: AppViewModel, guard: NightGuard, mode: Mode?,
         }
         Mode.STANDBY -> {
             val label = stringResource(Format.modeNameRes(Mode.STANDBY))
-            PresetTile(tokens.off, R.drawable.ic_nc_off, label, null, evidence?.mode == Mode.STANDBY, canControl,
+            PresetTile(tokens.modeTileInk(Mode.STANDBY), R.drawable.ic_nc_off, label, null, evidence?.mode == Mode.STANDBY, canControl,
                 label, "quick-mode-${Mode.STANDBY.name}", modifier, sending.value?.key == Mode.STANDBY.name) {
                 guard.confirm(context.getString(R.string.guard_turn_off)) {
                     sending.submit(PresetSending(Mode.STANDBY.name, label, tokens.off)) { finished -> model.run(Command.OFF, onFinished = finished) }
@@ -383,7 +352,7 @@ private fun QuickPresetTile(model: AppViewModel, guard: NightGuard, mode: Mode?,
                 if (it.mode.usesTemperature) stringResource(R.string.quick_tile_detail, tempText(it.temperature, settings.fahrenheit), duration)
                 else duration
             }
-            PresetTile(tokens.stepColor(mode, preset.temperature), modeIcon(mode), label, detail, quickMatches(evidence, preset),
+            PresetTile(tokens.modeTileInk(mode), modeIcon(mode), label, detail, quickMatches(evidence, preset),
                 canControl, if (valid) presetDetail(context, preset, settings.fahrenheit) else stringResource(R.string.uat_quick_invalid),
                 "quick-mode-${mode.name}", modifier, sending.value?.key == mode.name,
                 // UX-07: holding a tile opens its editor and never sends anything to the BedJet.

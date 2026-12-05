@@ -36,6 +36,8 @@ import io.github.willzy12h.nocturne.core.store.BackupException
 import io.github.willzy12h.nocturne.core.store.BackupFailure
 import io.github.willzy12h.nocturne.data.ImportPreview
 import io.github.willzy12h.nocturne.data.RestoreUnfinished
+import io.github.willzy12h.nocturne.core.store.Bedding
+import io.github.willzy12h.nocturne.core.store.HistoryEvent
 import io.github.willzy12h.nocturne.core.store.MorningComfort
 import io.github.willzy12h.nocturne.data.MiddleSuggestion
 import io.github.willzy12h.nocturne.data.MorningCheckIn
@@ -115,9 +117,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, repo.history.value.filterNot { it.isTestRun })
     fun morningCheckIn(nightId: String): MorningCheckIn? = repo.morningCheckIn(nightId)
 
-    fun recordMorningCheckIn(nightId: String, comfort: MorningComfort, onResult: (MorningCheckIn?) -> Unit) {
+    fun recordMorningCheckIn(nightId: String, comfort: MorningComfort, bedding: Bedding?, expectedFeedback: HistoryEvent?,
+        onResult: (MorningCheckIn?) -> Unit) {
         viewModelScope.launch {
-            val result = try { repo.recordMorningCheckIn(nightId, comfort) }
+            val result = try { repo.recordMorningCheckIn(nightId, comfort, bedding, expectedFeedback) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
             _messages.tryEmit(getApplication<Application>().getString(if (result == null) R.string.checkin_no_longer_available
@@ -425,21 +428,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun tonightsProfile(): Profile? = repo.tonightsProfile()
 
-    /** When a profile would wake you if it ran tonight, and whether that's from the alarm. */
+    /** Wake for the next scheduled bedtime shown in the reusable profile editor and library. */
     fun wakePreview(profile: Profile, now: ZonedDateTime = graph.now()): WakeChoice {
         val bedtime = WakeResolver.nextBedtime(profile, now)
-        return WakeResolver.resolve(profile, bedtime, nextAlarm.value?.takeIf { it.counts }?.time)
+        return scheduledWake(profile, bedtime)
     }
 
-    /** The plan a profile would run tonight, or the reason it can't. */
+    private fun scheduledWake(profile: Profile, start: ZonedDateTime): WakeChoice {
+        val alarm = nextAlarm.value
+        return WakeResolver.resolve(profile, start, alarm?.time,
+            io.github.willzy12h.nocturne.core.plan.AlarmPolicy(settings.value), alarm?.creator)
+    }
+
+    /** A reusable profile is previewed from its bedtime. Tonight and its chooser use the manual-start preview. */
     fun previewPlan(profile: Profile, startNow: Boolean = false): Result<Plan> = runCatching {
         val now = graph.now()
         if (startNow) {
             val preview = startPreview(profile, now)
             return@runCatching preview.plan ?: error(preview.refusalReason ?: getApplication<Application>().getString(R.string.preview_cannot_start))
         }
-        val start = if (startNow) now else WakeResolver.nextBedtime(profile, now)
-        PlanCompiler.compile(profile, start, WakeResolver.resolve(profile, start, nextAlarm.value?.takeIf { it.counts }?.time).time)
+        val start = WakeResolver.nextBedtime(profile, now)
+        PlanCompiler.compile(profile, start, scheduledWake(profile, start).time)
     }.recoverCatching { cause ->
         val message = cause.planMessage(getApplication())
         if (cause is NightDurationException || (cause is PlanException && message != cause.message))
@@ -448,10 +457,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** One preview supplies the wake headline, curve and actual Start policy. */
-    fun startPreview(profile: Profile, now: ZonedDateTime = graph.now()): Preview = NightPreview.forStartNow(
-        profile, now, nextAlarm.value?.time, repo.settings.value.resolveWakeOverride(now),
-        repo.settings.value, nextAlarm.value?.creator,
-    ).let { it.copy(refusalReason = it.refusalText(getApplication())) }
+    fun startPreview(profile: Profile, now: ZonedDateTime = graph.now()): Preview {
+        val saved = repo.settings.value
+        val alarm = nextAlarm.value
+        val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator)
+        return preview.copy(refusalReason = preview.refusalText(getApplication()))
+    }
 
     /** The running night's plan, rebuilt from what was stored when it started. */
     fun activePlan(): Plan? {
@@ -539,9 +550,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         act(tap = connectingCommand(request, label)) { graph.actions.selectRemoteMode(label, request, mode) }
     }
 
-    internal fun adjustRemoteControl(label: String, mode: io.github.willzy12h.nocturne.core.protocol.Mode,
-        temperature: Int? = null, fanStep: Int? = null, onFinished: () -> Unit) {
-        val captured = graph.actions.capture(NightActions.Command.OFF)
+    internal fun adjustRemoteControl(label: String, mode: io.github.willzy12h.nocturne.core.protocol.Mode, device: String,
+        expectedNight: io.github.willzy12h.nocturne.core.night.NightIdentity?, temperature: Int? = null, fanStep: Int? = null, onFinished: () -> Unit) {
+        val captured = graph.actions.capture(NightActions.Command.OFF).copy(deviceId = device, expected = expectedNight)
         act(onFinished = onFinished) { graph.actions.adjustRemoteControl(label, captured, mode, temperature, fanStep) }
     }
 

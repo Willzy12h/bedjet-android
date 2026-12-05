@@ -77,7 +77,7 @@
     <!-- History (U09) -->
     <string name="history_revision">Revision %1$d · wake %2$s · %3$s</string>
     <plurals name="history_steps"><item quantity="one">%d step</item><item quantity="other">%d steps</item></plurals>
-    <string name="history_curve_applied">The curve shows the last programme the BedJet confirmed.</string>
+    <string name="history_curve_applied">The curve shows the saved programme for this night.</string>
     <string name="history_event">%1$s  %2$s: %3$s</string>
     <string name="event_started">Started</string>
     <string name="event_retimed">Wake time changed</string>
@@ -283,7 +283,7 @@
     <string name="profiles_phase_short">%1$s %2$dm</string>
     <string name="profiles_middle_short">%1$s fan %2$d→%3$d%%</string>
     <!-- History (P6) -->
-    <string name="history_title">Sleep</string>
+    <string name="history_title">Night history</string>
     <!-- A recorded step: time, block, mode, [temperature,] fan and length. -->
     <string name="history_step_temp">%1$s  %2$s: %3$s, %4$s, fan %5$d%%, %6$s</string>
     <string name="history_step">%1$s  %2$s: %3$s, fan %4$d%%, %5$s</string>
@@ -326,7 +326,7 @@
     <string name="timeline_title_trend">%1$s, %2$s</string>
     <string name="timeline_fan">fan %1$d%%</string>
     <string name="timeline_fan_range">fan %1$d%% → %2$d%%</string>
-    <string name="settings_nav_sleep">Sleep</string>
+    <string name="settings_nav_sleep">Night history</string>
     <string name="settings_sleep_none">No nights recorded yet</string>
     <plurals name="settings_sleep_nights">
         <item quantity="one">%d night recorded</item>

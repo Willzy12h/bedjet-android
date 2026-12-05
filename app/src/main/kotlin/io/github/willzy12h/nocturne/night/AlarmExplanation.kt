@@ -12,7 +12,7 @@ import io.github.willzy12h.nocturne.core.plan.WakeChoice
 import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.deviceId
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
+import io.github.willzy12h.nocturne.ui.Format
 
 /** ELIGIBLE describes the current candidate, never proof that a running BedJet has applied it. */
 enum class AlarmReason { ELIGIBLE, NO_ALARM, UNKNOWN_SOURCE, SOURCE_NOT_ALLOWED, OUTSIDE_WINDOW, PROFILE_ALARMS_OFF, OVERRIDE, NO_PROFILE, TEST_RUN, AUTO_START,
@@ -153,7 +153,7 @@ fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = 
     })
     if (state == WakeExplanationState.PREVIEW) return when (reason) {
         AlarmReason.ELIGIBLE -> text(R.string.alarm_source_used, next, source)
-        AlarmReason.NO_ALARM -> text(R.string.alarm_source_no_alarm, wake)
+        AlarmReason.NO_ALARM -> text(R.string.alarm_source_no_alarm, wakeAt?.let(Format::dayClock) ?: wake)
         AlarmReason.PROFILE_ALARMS_OFF -> if (alarm == null) text(R.string.alarm_source_profile_only, wake) else ignored()
         AlarmReason.ALARMS_OFF -> if (alarm == null) text(R.string.alarm_source_alarms_off, wake) else ignored()
         AlarmReason.OVERRIDE -> text(R.string.alarm_source_override, wake)
@@ -192,9 +192,20 @@ fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = 
     return text(R.string.alarm_source_saved_and_current, saved, current)
 }
 
+/** The start-now preview identifies the fallback even when there is a separate, ineligible Android alarm. */
+fun AlarmExplanation.startNowDescription(context: Context, suppressAlarmDetails: Boolean = false): String {
+    val detail = description(context, includeActionHint = false)
+    if (state != WakeExplanationState.PREVIEW || wakeOrigin != WakeOrigin.PROFILE_DEFAULT ||
+        alarm == null || wakeAt == null) return detail
+    val wake = Format.dayClock(wakeAt)
+    return if (suppressAlarmDetails) context.getString(R.string.wake_profile_fallback_at, wake)
+        else context.getString(R.string.alarm_recheck_fallback, detail, wake)
+}
+
 /** An explicit check always reports Android's current answer, even when the selected wake did not change. */
 fun AlarmExplanation.recheckDescription(context: Context): String {
     var result = description(context)
+    if (reason == AlarmReason.NO_ALARM) return result
     if (state == WakeExplanationState.PREVIEW && wakeOrigin == WakeOrigin.PROFILE_DEFAULT && alarm != null)
         result = context.getString(R.string.alarm_recheck_fallback, result, wakeAt.clock())
     val found = alarm ?: return context.getString(R.string.alarm_recheck_none, result)

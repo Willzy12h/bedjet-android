@@ -67,7 +67,7 @@ import java.time.ZonedDateTime
 @Composable
 fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = null, legend: Boolean = false,
     end: PlanEnd? = null, phaseInteraction: Boolean = false, onEditPhase: ((PlannedStep) -> Unit)? = null,
-    /** The editor's design: bottom-aligned rounded bars whose height follows temperature, no centre line. */
+    /** The editor uses the same duration and fan scales as the saved profiles. */
     stepped: Boolean = false) {
     val total = Duration.between(plan.start, plan.end).toMinutes().coerceAtLeast(1).toFloat()
     val outline = MaterialTheme.colorScheme.outlineVariant
@@ -100,7 +100,7 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
             }
         }.joinToString("; "))
     Column(modifier) {
-        Canvas(Modifier.fillMaxWidth().height(if (stepped) 64.dp else 110.dp).testTag("night-curve")
+        val interactions = Modifier.testTag("night-curve")
             .then(if (!phaseInteraction) Modifier else Modifier.pointerInput(plan) {
                 fun phaseAt(x: Float): Int? {
                     val minute = (x / size.width.coerceAtLeast(1) * total).coerceIn(0f, total)
@@ -119,20 +119,9 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
                     }
                     customActions = details.mapIndexed { index, detail -> CustomAccessibilityAction(detail) { selected = index; true } }
                 }
-            }) {
-            if (stepped) {
-                for (step in plan.steps) {
-                    val x = Duration.between(plan.start, step.startsAt).toMinutes() / total * size.width
-                    val w = (step.minutes / total * size.width).coerceAtLeast(6.dp.toPx())
-                    val temp = if (step.step.mode == Mode.TURBO) 86 else step.step.temperature
-                    val share = if (step.step.mode.usesTemperature || step.step.mode == Mode.TURBO)
-                        .3f + .7f * ((temp - 40) / 46f).coerceIn(0f, 1f) else .25f
-                    val h = size.height * share
-                    drawRoundRect(tokens.stepColor(step.step.mode, step.step.temperature), Offset(x + 1.dp.toPx(), size.height - h),
-                        Size((w - 2.dp.toPx()).coerceAtLeast(2f), h), CornerRadius(6.dp.toPx()))
-                }
-                return@Canvas
             }
+        if (stepped) NightBar(plan, null, height = 48.dp, fahrenheit = fahrenheit, plotModifier = interactions)
+        else Canvas(Modifier.fillMaxWidth().height(110.dp).then(interactions)) {
             val mid = size.height / 2
             drawLine(outline, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())
             for (step in plan.steps) {

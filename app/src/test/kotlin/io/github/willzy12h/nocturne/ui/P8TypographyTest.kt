@@ -5,6 +5,7 @@ import androidx.compose.material3.Text
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -36,7 +37,8 @@ class P8TypographyTest {
         ui.compose.runOnUiThread { ui.compose.activity.setContent {
             NocturneTheme {
                 androidx.compose.foundation.layout.Column {
-                    Text("Screen heading", style = MaterialTheme.typography.headlineMedium)
+                    Text("Screen heading", style = MaterialTheme.typography.headlineLarge)
+                    Text("Card heading", style = MaterialTheme.typography.titleLarge)
                     Text("Body copy", style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -47,6 +49,12 @@ class P8TypographyTest {
             ui.compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             return layouts.single().layoutInput.style
         }
+        assertEquals(36.sp, style("Screen heading").fontSize)
+        assertEquals(40.sp, style("Screen heading").lineHeight)
+        assertEquals(20.sp, style("Card heading").fontSize)
+        assertEquals(24.sp, style("Card heading").lineHeight)
+        assertEquals(14.sp, style("Body copy").fontSize)
+        assertEquals(20.sp, style("Body copy").lineHeight)
         assertEquals(FontFamily(Font(R.font.bricolage_bold, FontWeight.Bold)), style("Screen heading").fontFamily)
         assertEquals(FontFamily(Font(R.font.figtree_regular, FontWeight.Normal), Font(R.font.figtree_medium, FontWeight.Medium),
             Font(R.font.figtree_semibold, FontWeight.SemiBold), Font(R.font.figtree_bold, FontWeight.Bold)), style("Body copy").fontFamily)

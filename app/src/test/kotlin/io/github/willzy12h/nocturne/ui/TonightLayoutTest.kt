@@ -142,7 +142,7 @@ class TonightLayoutTest {
         val selected = requireNotNull(ui.model.tonightsProfile())
         val renamed = selected.copy(name = "Renamed current profile")
         ui.compose.runOnUiThread { runBlocking { ui.graph.repository.saveProfile(renamed) } }
-        ui.compose.onNodeWithText(renamed.name, substring = true, ignoreCase = true).assertExists()
+        ui.compose.onNodeWithTag("tonight-profile-scope").assertTextContains(renamed.name, substring = true)
         ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("night-timeline").performScrollTo().performTouchInput {
             longClick(Offset(width / 2f, 24f))

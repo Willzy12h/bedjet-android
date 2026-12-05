@@ -118,6 +118,34 @@ class AutoStartSchedulingTest : PlatformGraphFixture() {
         assertEquals(25L, java.time.Duration.between(tonight.startAt, tomorrow.startAt).toHours())
     }
 
+    @Test fun skippingTheRepeated0130StillArmsTheFollowingDaysFixedStart() = runBlocking {
+        val graph = setup()
+        val zone = java.time.ZoneId.of("Europe/London")
+        graph.clock = Clock.fixed(Instant.parse("2026-10-24T23:10:00Z"), zone)
+        explicit(graph, fixed = 90)
+        val first = AutoStartSchedule.nextEditable(graph)!!
+        assertEquals(Instant.parse("2026-10-25T00:30:00Z"), first.startAt.toInstant())
+        assertTrue(AutoStartSchedule.setSkipped(graph, first.ticket(), true))
+        val next = Instant.parse("2026-10-26T01:30:00Z")
+        assertEquals(next, AutoStartSchedule.nextScheduled(graph)!!.startAt.toInstant())
+        assertEquals(next.toEpochMilli(), pendingStarts().single().triggerAtMs)
+    }
+
+    @Test fun skippingARepeatedWakeSkipsBothRelativeOccurrences() = runBlocking {
+        val graph = setup()
+        val zone = java.time.ZoneId.of("Europe/London")
+        graph.clock = Clock.fixed(Instant.parse("2026-10-24T23:10:00Z"), zone)
+        val profile = graph.repository.profiles.value.first()
+        graph.repository.saveProfile(profile.copy(wakeSource = profile.wakeSource.copy(defaultWakeMinute = 90)))
+        explicit(graph, mode = "BEFORE_WAKE", before = 60)
+        val first = AutoStartSchedule.nextEditable(graph)!!
+        assertEquals(Instant.parse("2026-10-25T00:30:00Z"), first.wakeAt!!.toInstant())
+        assertTrue(AutoStartSchedule.setSkipped(graph, first.ticket(), true))
+        val next = AutoStartSchedule.nextScheduled(graph)!!
+        assertEquals(Instant.parse("2026-10-26T01:30:00Z"), next.wakeAt!!.toInstant())
+        assertEquals(Instant.parse("2026-10-26T00:30:00Z").toEpochMilli(), pendingStarts().single().triggerAtMs)
+    }
+
     @Test fun relativeStartUsesTheAcceptedNextAlarmEvenForAFixedWakeProfile() = runBlocking {
         val graph = setup()
         val profile = graph.repository.profiles.value.first()

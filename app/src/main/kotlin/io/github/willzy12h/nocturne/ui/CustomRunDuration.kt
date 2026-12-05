@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +14,7 @@ import androidx.compose.material3.Text
 import io.github.willzy12h.nocturne.ui.NocturneTextButton as TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -20,8 +23,10 @@ import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.ActionPreset
+import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.CommandRequest
 import io.github.willzy12h.nocturne.night.manualRuntimeMaximum
+import java.time.ZonedDateTime
 
 internal data class CapturedDuration(val request: CommandRequest, val maximumMinutes: Int) {
     fun forMinutes(minutes: Int) = copy(request = request.copy(actionPreset = requireNotNull(request.actionPreset).copy(minutes = minutes)))
@@ -33,8 +38,9 @@ internal data class CapturedDuration(val request: CommandRequest, val maximumMin
     }
 }
 
-internal fun captureDuration(graph: Graph, status: DeviceStatus, minutes: Int): CapturedDuration = CapturedDuration(
-    graph.actions.captureTemporary(ActionPreset(status.mode, status.targetTemperature, status.fanPercent, minutes)),
+internal fun captureDuration(graph: Graph, status: DeviceStatus, minutes: Int,
+    device: String? = graph.repository.settings.value.deviceId()): CapturedDuration = CapturedDuration(
+    graph.actions.captureTemporary(ActionPreset(status.mode, status.targetTemperature, status.fanPercent, minutes)).copy(deviceId = device),
     manualRuntimeMaximum(status),
 )
 
@@ -49,7 +55,7 @@ internal fun enteredMinutes(total: Int?, maximumMinutes: Int): Int? =
     total?.takeIf { it >= 1 && maximumMinutes >= 1 }?.coerceAtMost(maximumMinutes)
 
 @Composable
-internal fun CustomRunDuration(captured: CapturedDuration, onDismiss: () -> Unit, onConfirm: (CapturedDuration) -> Unit) {
+internal fun CustomRunDuration(captured: CapturedDuration, now: () -> ZonedDateTime, onDismiss: () -> Unit, onConfirm: (CapturedDuration) -> Unit) {
     val initial = requireNotNull(captured.request.actionPreset).minutes.coerceIn(1, captured.maximumMinutes)
     var hours by remember(captured) { mutableStateOf((initial / 60).toString()) }
     var minutes by remember(captured) { mutableStateOf((initial % 60).toString()) }
@@ -63,12 +69,33 @@ internal fun CustomRunDuration(captured: CapturedDuration, onDismiss: () -> Unit
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.remote_custom_bounds, durationText(spokenMaximum(captured.maximumMinutes))))
-                OutlinedTextField(hours, { hours = it.take(4) }, label = { Text(stringResource(R.string.remote_custom_hours)) },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = nocturneTextFieldColors())
-                OutlinedTextField(minutes, { minutes = it.take(3) }, label = { Text(stringResource(R.string.remote_custom_minutes)) },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = nocturneTextFieldColors())
-                if (!valid) Text(stringResource(R.string.remote_custom_invalid))
-                else durationLimitNote(requireNotNull(captured.request.actionPreset).mode, total, captured.maximumMinutes)?.let { Text(it) }
+                val hoursField: @Composable (Modifier) -> Unit = { modifier ->
+                    OutlinedTextField(hours, { hours = it.take(4) }, label = { Text(stringResource(R.string.remote_custom_hours)) },
+                        modifier = modifier, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = nocturneTextFieldColors())
+                }
+                val minutesField: @Composable (Modifier) -> Unit = { modifier ->
+                    OutlinedTextField(minutes, { minutes = it.take(3) }, label = { Text(stringResource(R.string.remote_custom_minutes)) },
+                        modifier = modifier, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = nocturneTextFieldColors())
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth / LocalDensity.current.fontScale >= 208.dp) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            hoursField(Modifier.weight(1f))
+                            minutesField(Modifier.weight(1f))
+                        }
+                    } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        hoursField(Modifier.fillMaxWidth())
+                        minutesField(Modifier.fillMaxWidth())
+                    }
+                }
+                if (chosen == null) Text(stringResource(R.string.remote_custom_invalid))
+                else {
+                    Text(stringResource(R.string.remote_duration_preview, Format.dayClock(now().plusMinutes(chosen.toLong())),
+                        durationText(chosen)))
+                    durationLimitNote(requireNotNull(captured.request.actionPreset).mode, total, captured.maximumMinutes)?.let { Text(it) }
+                }
             }
         },
         confirmButton = { TextButton(onClick = { if (valid) onConfirm(captured.forMinutes(chosen!!)) }, enabled = valid) {

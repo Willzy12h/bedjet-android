@@ -1,0 +1,84 @@
+package io.github.willzy12h.nocturne.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.link.DeviceId
+import io.github.willzy12h.nocturne.core.store.EventKind
+import io.github.willzy12h.nocturne.core.store.NightRecord
+import io.github.willzy12h.nocturne.sleep.SleepInsights
+import java.time.ZonedDateTime
+
+/** Use an actual ending event from this morning on the selected unit. A planned wake alone is insufficient. */
+internal fun morningRecord(records: List<NightRecord>, now: ZonedDateTime, target: String?): NightRecord? {
+    if (now.hour >= 12 || target == null) return null
+    return records.asSequence().filter { !it.isTestRun && !it.isNap && DeviceId.same(it.deviceId, target) }
+        .mapNotNull { record ->
+            val end = record.events.asSequence().filter { it.kind == EventKind.ENDED || it.kind == EventKind.STOPPED }
+                .mapNotNull { runCatching { ZonedDateTime.parse(it.at).withZoneSameInstant(now.zone) }.getOrNull() }
+                .filter { !it.isAfter(now) && it.toLocalDate() == now.toLocalDate() }.maxOrNull()
+            end?.let { it to record }
+        }.maxByOrNull { it.first }?.second
+}
+
+@Composable
+internal fun LakePanel(dawn: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val tokens = paletteTokens
+    val shape = RoundedCornerShape(20.dp)
+    val shade = if (tokens.dark) Color(0xFF191B30) else tokens.ground
+    Box(Modifier.fillMaxWidth().clip(shape).background(shade).border(1.dp, tokens.outline, shape)
+        .testTag(if (dawn) "morning-hero" else "tonight-hero")) {
+        Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
+            Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(shade.copy(alpha = .96f),
+            shade.copy(alpha = .86f), shade.copy(alpha = if (tokens.dark) .48f else .77f)))))
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+}
+
+@Composable
+internal fun MorningRecap(model: AppViewModel, record: NightRecord, now: ZonedDateTime, onHistory: () -> Unit) {
+    val tokens = paletteTokens
+    val evidence = SleepInsights.bedJetEvidence(record)
+    LakePanel(dawn = true) {
+        Text(stringResource(R.string.midnight_morning_recap), style = MaterialTheme.typography.labelLarge, color = tokens.ink2)
+        val outcome = when {
+            record.events.lastOrNull { it.kind == EventKind.ENDED || it.kind == EventKind.STOPPED }?.kind == EventKind.STOPPED ->
+                R.string.tonight_running_night_ended
+            evidence.standby == null && (evidence.lastRunning != null || evidence.lastReading != null) -> R.string.midnight_report_gap
+            else -> R.string.midnight_good_morning
+        }
+        Text(stringResource(outcome), style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
+        Text(record.profileName, style = MaterialTheme.typography.bodyLarge, color = tokens.ink)
+        val end = evidence.standby
+        Text(if (end == null) stringResource(R.string.midnight_no_standby)
+            else stringResource(R.string.sleep_observed_standby, Format.dayClock(end.atZone(now.zone))),
+            style = MaterialTheme.typography.bodyMedium, color = tokens.ink)
+        MorningCheckInAction(model, record)
+        AccentLink(stringResource(R.string.midnight_view_history), onHistory)
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(tokens.surface).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.midnight_overnight_activity), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
+        BedJetEvidenceText(record, now.zone)
+        record.events.filter { it.kind in setOf(EventKind.RETIMED, EventKind.TEMPORARY, EventKind.ERROR) }.takeLast(3).forEach {
+            Text(stringResource(R.string.history_event, Format.dayClock(it.at), eventKindName(it.kind), it.detail),
+                style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+        }
+    }
+}

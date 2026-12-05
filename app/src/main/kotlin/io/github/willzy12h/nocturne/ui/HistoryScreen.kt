@@ -18,8 +18,6 @@ import io.github.willzy12h.nocturne.core.store.History
 import io.github.willzy12h.nocturne.core.store.SLEEP_RANGES
 import io.github.willzy12h.nocturne.sleep.SleepInsights
 import kotlinx.coroutines.delay
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.ui.platform.LocalConfiguration
@@ -58,12 +56,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.AlertDialog
-import io.github.willzy12h.nocturne.ui.NocturneButton as Button
 import androidx.compose.material3.MaterialTheme
-import io.github.willzy12h.nocturne.ui.NocturneOutlinedButton as OutlinedButton
 import androidx.compose.material3.Text
-import io.github.willzy12h.nocturne.ui.NocturneTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,7 +74,6 @@ import io.github.willzy12h.nocturne.core.protocol.ProgramStep
 import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.core.store.EventKind
 import io.github.willzy12h.nocturne.core.store.MorningComfort
-import io.github.willzy12h.nocturne.data.MiddleSuggestion
 import io.github.willzy12h.nocturne.ui.features.HealthSleepOverlay
 import io.github.willzy12h.nocturne.ui.features.HistoryExportButton
 import io.github.willzy12h.nocturne.platform.SleepAvailability
@@ -109,7 +102,9 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
     val inRange = remember(data.days, today, range) { SleepInsights.inRange(data.days, today, range) }
     val selectedSession by model.selectedSleepSession.collectAsStateWithLifecycle()
     val latestDate = inRange.firstOrNull()?.date
+    val requestedRecord = selectedSession?.takeIf { it.startsWith("bedjet:") }?.removePrefix("bedjet:")
     val selected = inRange.firstOrNull { it.selectionId == selectedSession }
+        ?: requestedRecord?.let { id -> inRange.firstOrNull { it.record?.id == id } }
         ?: SleepInsights.representative(inRange.takeWhile { it.date == latestDate })
     val position = selected?.let(inRange::indexOf) ?: -1
     val sleep = selected?.sleep
@@ -155,7 +150,7 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
     val header: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             onBack?.let { AccentLink("‹ " + stringResource(R.string.settings_nav_back), it, Modifier.testTag("settings-back"), fontSize = 15.sp) }
-            Text(stringResource(R.string.history_title), color = tokens.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+            Text(stringResource(R.string.history_title), color = tokens.ink, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
             Segmented(SLEEP_RANGES.map { it to rangeNames.getValue(it) }, range, Modifier.fillMaxWidth(), tag = "sleep-range") { days ->
                 model.selectedSleepSession.value = null
@@ -246,7 +241,6 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
 /** The saved BedJet nights: how long they are kept, a card per night (the newest three, then the rest on request) and export. */
 @Composable
 private fun SavedNights(model: AppViewModel, settings: io.github.willzy12h.nocturne.core.store.Settings, nights: List<NightRecord>, onRetention: () -> Unit) {
-    val profiles by model.profiles.collectAsStateWithLifecycle()
     val activeNight by model.activeNight.collectAsStateWithLifecycle()
     val tokens = paletteTokens
     var earlier by rememberSaveable { mutableStateOf(false) }
@@ -259,7 +253,7 @@ private fun SavedNights(model: AppViewModel, settings: io.github.willzy12h.noctu
                 tokens.ink, "sleep-history-row", onClick = onRetention)
         }
         if (nights.isEmpty()) Text(stringResource(R.string.sleep_no_saved_in_range), color = tokens.ink2, fontSize = 15.sp)
-        nights.take(RECENT_NIGHTS).forEach { night -> key(night.id) { NightCard(model, night, profiles, settings, activeNight) } }
+        nights.take(RECENT_NIGHTS).forEach { night -> key(night.id) { NightCard(model, night, settings, activeNight) } }
         if (nights.size > RECENT_NIGHTS) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
                 .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)
@@ -272,7 +266,7 @@ private fun SavedNights(model: AppViewModel, settings: io.github.willzy12h.noctu
                 }
                 Text(if (earlier) "⌃" else "⌄", color = tokens.ink2, fontSize = 16.sp)
             }
-            if (earlier) nights.drop(RECENT_NIGHTS).forEach { night -> key(night.id) { NightCard(model, night, profiles, settings, activeNight) } }
+            if (earlier) nights.drop(RECENT_NIGHTS).forEach { night -> key(night.id) { NightCard(model, night, settings, activeNight) } }
         }
         HistoryExportButton(model.graph)
     }
@@ -282,151 +276,68 @@ private const val RECENT_NIGHTS = 3
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NightCard(model: AppViewModel, night: NightRecord, profiles: List<io.github.willzy12h.nocturne.core.plan.Profile>,
+private fun NightCard(model: AppViewModel, night: NightRecord,
     settings: io.github.willzy12h.nocturne.core.store.Settings, activeNight: io.github.willzy12h.nocturne.core.night.ActiveNight?) {
-            val tokens = paletteTokens
-            val largeText = LocalConfiguration.current.fontScale >= 1.5f
-            var open by remember { mutableStateOf(false) }
-            var checkingIn by remember(night.id) { mutableStateOf(false) }
-            var submitting by remember(night.id) { mutableStateOf(false) }
-            var suggestion by remember(night.id) { mutableStateOf<MiddleSuggestion?>(null) }
-            var showSuggestion by remember(night.id) { mutableStateOf(false) }
-            val completed = night.events.any { it.kind == EventKind.ENDED || it.kind == EventKind.STOPPED }
-            val checkedIn = night.events.any { it.kind == EventKind.MORNING_FEEDBACK }
-            val availableSuggestion = if (checkedIn) model.morningCheckIn(night.id)?.suggestion else suggestion
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
-                .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)
-                .clickable { open = !open }.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val issues = night.events.count { it.kind == EventKind.ERROR }
-                    val comfort = night.events.lastOrNull { it.kind == EventKind.MORNING_FEEDBACK }
-                    FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(nightLabel(night, model.now(), activeNight?.recordId == night.id),
-                            if (largeText) Modifier.fillMaxWidth() else Modifier.weight(1f),
-                            color = tokens.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        comfort?.let { feedback ->
-                            HistoryPill(feedback.comfort?.let { stringResource(comfortName(it)) } ?: feedback.detail, tokens.ink2)
-                        }
-                        if (issues > 0) HistoryPill(pluralStringResource(R.plurals.history_issues, issues, issues), tokens.warn,
-                            Modifier.testTag("history-issues-${night.id}"))
-                    }
-                    Text(night.profileName, color = tokens.ink2, fontSize = 15.sp)
-                    BedJetEvidenceText(night, model.now().zone)
-                    historyPlan(night)?.let { StepBar(it) }
-                    HealthSleepOverlay(model.graph, night, historyPlan(night), open)
-                    if (completed && !checkedIn && activeNight?.recordId != night.id) {
-                        AccentLink(stringResource(R.string.checkin_button), { checkingIn = true }, fontSize = 14.sp)
-                    }
-                    if (availableSuggestion != null && !showSuggestion) {
-                        AccentLink(stringResource(R.string.checkin_review), { showSuggestion = true }, fontSize = 14.sp)
-                    }
-                    if (open) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (night.wakeFromAlarm) Icon(painterResource(R.drawable.ic_nc_alarm), stringResource(R.string.parity_history_alarm),
-                                Modifier.padding(end = 6.dp).size(14.dp), tint = tokens.ink2)
-                            Text(stringResource(R.string.sleep_planned_interval, Format.clock(night.startedAt), Format.clock(night.wakeAt)),
-                                color = tokens.ink2, fontSize = 15.sp)
-                        }
-                        night.events.forEach {
-                            Text(stringResource(R.string.history_event, Format.clock(it.at), eventKindName(it.kind), it.detail), color = tokens.ink2, fontSize = 12.5.sp)
-                        }
-                        // Each programme the BedJet confirmed for this night, in order; only confirmed ones are recorded.
-                        if (night.revisions.size > 1) {
-                            night.revisions.forEachIndexed { index, revision ->
-                                Text(stringResource(R.string.history_revision, index + 1, Format.clock(revision.wake),
-                                    pluralStringResource(R.plurals.history_steps, revision.steps.size, revision.steps.size)),
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(stringResource(R.string.history_curve_applied), style = MaterialTheme.typography.labelSmall)
-                        }
-                        // Use the same usable applied revision as the curve, including its legacy/error fallback.
-                        val appliedSteps = night.revisions.lastOrNull()?.takeIf {
-                            runCatching { it.plan() }.getOrNull() != null
-                        }?.steps ?: night.steps
-                        appliedSteps.forEach { step ->
-                            Text(
-                                if (step.mode.usesTemperature) stringResource(R.string.history_step_temp, Format.clock(step.startsAt), blockName(step.block),
-                                    modeName(step.mode), tempText(step.temperature, settings.fahrenheit), step.fanPercent, durationText(step.minutes))
-                                else stringResource(R.string.history_step, Format.clock(step.startsAt), blockName(step.block), modeName(step.mode),
-                                    step.fanPercent, durationText(step.minutes)),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    } else if (night.events.size > 1) {
-                        Text(pluralStringResource(R.plurals.history_events, night.events.size, night.events.size), color = tokens.ink2, fontSize = 12.5.sp)
-                    }
+    val tokens = paletteTokens
+    val largeText = LocalConfiguration.current.fontScale >= 1.5f
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
+        .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)
+        .clickable { open = !open }.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val issues = night.events.count { it.kind == EventKind.ERROR }
+            val comfort = night.events.lastOrNull { it.kind == EventKind.MORNING_FEEDBACK }
+            FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(nightLabel(night, model.now(), activeNight?.recordId == night.id),
+                    if (largeText) Modifier.fillMaxWidth() else Modifier.weight(1f),
+                    color = tokens.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                comfort?.let { feedback ->
+                    HistoryPill(feedback.comfort?.let { stringResource(comfortName(it)) } ?: feedback.detail, tokens.ink2)
+                    feedback.bedding?.let { HistoryPill(stringResource(beddingName(it)), tokens.ink2) }
+                }
+                if (issues > 0) HistoryPill(pluralStringResource(R.plurals.history_issues, issues, issues), tokens.warn,
+                    Modifier.testTag("history-issues-${night.id}"))
             }
-            if (checkingIn) AlertDialog(
-                onDismissRequest = { if (!submitting) checkingIn = false },
-                title = { Text(stringResource(R.string.checkin_title)) },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.checkin_help))
-                        listOf(
-                            MorningComfort.TOO_HOT to R.string.checkin_too_hot,
-                            MorningComfort.JUST_RIGHT to R.string.checkin_just_right,
-                            MorningComfort.TOO_COLD to R.string.checkin_too_cold,
-                        ).forEach { (comfort, label) ->
-                            OutlinedButton(enabled = !submitting, onClick = {
-                                submitting = true
-                                model.recordMorningCheckIn(night.id, comfort) { checkIn ->
-                                    submitting = false
-                                    checkingIn = false
-                                    suggestion = checkIn?.suggestion
-                                    showSuggestion = checkIn?.suggestion != null
-                                }
-                            }) { Text(stringResource(label)) }
-                        }
+            Text(night.profileName, color = tokens.ink2, fontSize = 15.sp)
+            BedJetEvidenceText(night, model.now().zone)
+            historyPlan(night)?.let { StepBar(it) }
+            HealthSleepOverlay(model.graph, night, historyPlan(night), open)
+            MorningCheckInAction(model, night)
+            if (open) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (night.wakeFromAlarm) Icon(painterResource(R.drawable.ic_nc_alarm), stringResource(R.string.parity_history_alarm),
+                        Modifier.padding(end = 6.dp).size(14.dp), tint = tokens.ink2)
+                    Text(stringResource(R.string.sleep_planned_interval, Format.clock(night.startedAt), Format.clock(night.wakeAt)),
+                        color = tokens.ink2, fontSize = 15.sp)
+                }
+                night.events.forEach {
+                    Text(stringResource(R.string.history_event, Format.dayClock(it.at), eventKindName(it.kind), it.detail), color = tokens.ink2, fontSize = 12.5.sp)
+                }
+                // These are saved programme revisions. Separate device reports establish what was observed.
+                if (night.revisions.size > 1) {
+                    night.revisions.forEachIndexed { index, revision ->
+                        Text(stringResource(R.string.history_revision, index + 1, Format.dayClock(revision.wake),
+                            pluralStringResource(R.plurals.history_steps, revision.steps.size, revision.steps.size)),
+                            style = MaterialTheme.typography.bodySmall)
                     }
-                },
-                confirmButton = {},
-                dismissButton = { TextButton(enabled = !submitting, onClick = { checkingIn = false }) { Text(stringResource(R.string.feature_cancel)) } },
-            )
-            availableSuggestion?.takeIf { showSuggestion }?.let { proposal ->
-                val profile = profiles.firstOrNull { it.id == proposal.profileId }
-                AlertDialog(
-                    onDismissRequest = { showSuggestion = false },
-                    title = { Text(stringResource(R.string.checkin_change_title)) },
-                    text = {
-                        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val name = profile?.name ?: stringResource(R.string.checkin_this_profile)
-                            if (proposal.changesFan) {
-                                // Cool or Dry: more fan when too hot, less when too cold.
-                                Text(stringResource(R.string.checkin_change_intro_fan, name,
-                                    stringResource(if (proposal.comfort == MorningComfort.TOO_HOT) R.string.checkin_raise else R.string.checkin_lower)))
-                                val oldQuiet = proposal.expectedMiddle.quietFan
-                                val newQuiet = proposal.proposedMiddle.quietFan
-                                if (proposal.expectedMiddle.fanShape == io.github.willzy12h.nocturne.core.plan.FanShape.QUIET_MIDDLE && oldQuiet != null && newQuiet != null) {
-                                    val delta = newQuiet.settle - oldQuiet.settle
-                                    Text(stringResource(R.string.checkin_all_fan_change, if (delta >= 0) "+" else "−", kotlin.math.abs(delta)))
-                                    Text(stringResource(R.string.checkin_quiet_fan_change, oldQuiet.settle, newQuiet.settle,
-                                        oldQuiet.asleep, newQuiet.asleep, oldQuiet.rise, newQuiet.rise))
-                                } else {
-                                    Text(stringResource(R.string.checkin_fan_start_change, proposal.expectedMiddle.fanStart, proposal.proposedMiddle.fanStart))
-                                    Text(stringResource(R.string.checkin_fan_end_change, proposal.expectedMiddle.fanEnd, proposal.proposedMiddle.fanEnd))
-                                }
-                            } else {
-                                Text(stringResource(R.string.checkin_change_intro, name,
-                                    stringResource(if (proposal.comfort == MorningComfort.TOO_HOT) R.string.checkin_lower else R.string.checkin_raise)))
-                                Text(stringResource(R.string.checkin_start_change, tempText(proposal.expectedMiddle.tempStart, settings.fahrenheit),
-                                    tempText(proposal.proposedMiddle.tempStart, settings.fahrenheit)))
-                                Text(stringResource(R.string.checkin_end_change, tempText(proposal.expectedMiddle.tempEnd, settings.fahrenheit),
-                                    tempText(proposal.proposedMiddle.tempEnd, settings.fahrenheit)))
-                            }
-                            Text(stringResource(R.string.checkin_future_only))
-                        }
-                    },
-                    confirmButton = {
-                        // Keep full, multi-line actions separate at large font scales; the dialog's
-                        // baseline-aligned action flow can overlap these differently sized controls.
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
-                            Button(onClick = {
-                                model.acceptMorningSuggestion(proposal) { showSuggestion = false; suggestion = null }
-                            }) { Text(stringResource(R.string.checkin_apply)) }
-                            TextButton(onClick = { showSuggestion = false }) { Text(stringResource(R.string.checkin_keep)) }
-                        }
-                    },
-                )
+                    Text(stringResource(R.string.history_curve_applied), style = MaterialTheme.typography.labelSmall)
+                }
+                // Use the same usable applied revision as the curve, including its legacy/error fallback.
+                val appliedSteps = night.revisions.lastOrNull()?.takeIf {
+                    runCatching { it.plan() }.getOrNull() != null
+                }?.steps ?: night.steps
+                appliedSteps.forEach { step ->
+                    Text(
+                        if (step.mode.usesTemperature) stringResource(R.string.history_step_temp, Format.clock(step.startsAt), blockName(step.block),
+                            modeName(step.mode), tempText(step.temperature, settings.fahrenheit), step.fanPercent, durationText(step.minutes))
+                        else stringResource(R.string.history_step, Format.clock(step.startsAt), blockName(step.block), modeName(step.mode),
+                            step.fanPercent, durationText(step.minutes)),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            } else if (night.events.size > 1) {
+                Text(pluralStringResource(R.plurals.history_events, night.events.size, night.events.size), color = tokens.ink2, fontSize = 12.5.sp)
             }
+    }
 }
 
 /** "Tonight", "Last night", a weekday within the week, then the date. */
@@ -487,7 +398,7 @@ internal fun historyPlan(night: NightRecord): Plan? =
     night.revisions.lastOrNull()?.let { runCatching { it.plan() }.getOrNull() } ?: planOf(night)
 
 @Composable
-private fun eventKindName(kind: EventKind): String = stringResource(when (kind) {
+internal fun eventKindName(kind: EventKind): String = stringResource(when (kind) {
     EventKind.STARTED -> R.string.event_started
     EventKind.RETIMED -> R.string.event_retimed
     EventKind.TEMPORARY -> R.string.runtime_command_temporary

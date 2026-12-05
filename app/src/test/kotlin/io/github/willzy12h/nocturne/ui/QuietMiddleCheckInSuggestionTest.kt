@@ -65,6 +65,7 @@ class QuietMiddleCheckInSuggestionTest {
         compose.navTab("History")
         compose.onNodeWithText(s(R.string.checkin_button)).performScrollTo().performClick()
         compose.onNodeWithText(s(R.string.checkin_too_hot)).performClick()
+        compose.onNodeWithText(s(R.string.checkin_save)).performClick()
         waitFor("All fan speeds +10%")
         compose.onNodeWithText("Settle: 50% → 60% · asleep: 25% → 35% · rise: 45% → 55%").assertExists()
         assertEquals(cool.middle, graph.repository.profile(cool.id)!!.middle)

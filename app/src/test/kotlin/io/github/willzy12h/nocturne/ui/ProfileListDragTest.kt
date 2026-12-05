@@ -71,7 +71,7 @@ class ProfileListDragTest {
             }
             ui.compose.waitForIdle()
             val actions = firstCard.fetchSemanticsNode().config[SemanticsActions.CustomActions]
-            assertTrue("The held card crossed its neighbour", actions.any { it.label == ui.s(R.string.profiles_move_up) })
+            assertTrue("The held card must cross the visible neighbour: from=$from to=$to, actions=${actions.map { it.label }}", actions.any { it.label == ui.s(R.string.profiles_move_up) })
             assertEquals("Movement alone does not save", stored, ui.graph.repository.profiles.value)
         }
 

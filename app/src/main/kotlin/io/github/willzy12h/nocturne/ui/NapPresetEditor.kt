@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -117,6 +118,7 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
         dismissButton = { NocturneTextButton(onClick = onDismiss) { Text(stringResource(R.string.feature_cancel)) } })
     adding?.let { block ->
         ModalBottomSheet(onDismissRequest = { adding = null }, containerColor = paletteTokens.sheet,
+            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             AddStepContent(block, fahrenheit, onCancel = { adding = null }, groups = listOf(Block.START, Block.AFTER_WAKE)) { group, phase ->
                 val phases = if (group == Block.START) draft.opening else draft.afterWake

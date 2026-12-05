@@ -54,6 +54,7 @@ internal fun ScaledSlider(
     colors: SliderColors = amountSliderColors(),
     /** Labels the ends must have room for besides today's, so a different end label never resizes the bar. */
     edgeLabels: List<String> = emptyList(),
+    trackBrush: Brush? = null,
 ) {
     val style = MaterialTheme.typography.labelMedium
     if (!value.isFinite() || !range.start.isFinite() || !range.endInclusive.isFinite() ||
@@ -77,7 +78,8 @@ internal fun ScaledSlider(
     val inset = with(density) { (edge - thumbRadius).toDp() }
     Column(Modifier.fillMaxWidth()) {
         NocturneSlider(value, onValueChange, modifier = modifier.fillMaxWidth().padding(horizontal = inset),
-            valueRange = range, steps = steps, enabled = enabled, onValueChangeFinished = onValueChangeFinished, colors = colors)
+            valueRange = range, steps = steps, enabled = enabled, onValueChangeFinished = onValueChangeFinished, colors = colors,
+            trackBrush = trackBrush)
         Layout(content = {
             ticks.forEachIndexed { index, (_, text) -> Text(text, style = style, modifier = Modifier.testTag("$tag-tick-$index")) }
         }, modifier = Modifier.fillMaxWidth()) { children, constraints ->
@@ -119,13 +121,16 @@ internal fun NocturneSlider(
     steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
     colors: SliderColors = sliderColors(paletteTokens.accent),
+    trackBrush: Brush? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Slider(value, onValueChange, modifier, enabled = enabled, valueRange = valueRange, steps = steps,
         onValueChangeFinished = onValueChangeFinished, colors = colors, interactionSource = interaction,
         thumb = { SliderThumb(if (enabled) colors.thumbColor else colors.disabledThumbColor) },
         track = { state ->
-            SliderDefaults.Track(state, Modifier.height(SLIDER_TRACK), enabled = enabled, colors = colors,
+            if (enabled && trackBrush != null) {
+                Box(Modifier.fillMaxWidth().height(SLIDER_TRACK).background(trackBrush, CircleShape))
+            } else SliderDefaults.Track(state, Modifier.height(SLIDER_TRACK), enabled = enabled, colors = colors,
                 drawStopIndicator = null, thumbTrackGapSize = 0.dp, trackInsideCornerSize = SLIDER_TRACK / 2)
         })
 }

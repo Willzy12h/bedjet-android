@@ -5,7 +5,7 @@
     <string name="alarm_source_used">Next alarm %1$s · %2$s — used</string>
     <string name="alarm_source_ignored">Alarm %1$s ignored: %2$s — tap to change</string>
     <string name="alarm_source_ignored_details">Alarm %1$s ignored: %2$s</string>
-    <string name="alarm_source_no_alarm">No alarm found — profile wake %1$s</string>
+    <string name="alarm_source_no_alarm">Android reported no next alarm. Using profile wake %1$s.</string>
     <string name="alarm_source_profile_only">Profile wake %1$s — alarms off for this profile</string>
     <string name="alarm_source_override">Tonight-only wake %1$s — alarm not used</string>
     <string name="alarm_source_no_profile">Choose a profile to set a wake time</string>
@@ -21,7 +21,7 @@
     <string name="alarm_source_saved_failed">Saved wake %1$s — wake change failed</string>
     <string name="alarm_source_saved_unknown">Saved wake %1$s — BedJet wake unknown</string>
     <string name="alarm_source_manual">Manual control — no alarm wake programme</string>
-    <string name="alarm_source_none">No alarm found</string>
+    <string name="alarm_source_none">Android reported no next alarm</string>
     <string name="alarm_source_current">Next alarm %1$s from %2$s</string>
     <string name="alarm_source_current_matches">Next alarm %1$s from %2$s matches</string>
     <string name="alarm_source_current_not_applied">Next alarm %1$s from %2$s not applied</string>
@@ -35,7 +35,7 @@
     <string name="alarm_row_saved_alarm">Using the saved alarm wake</string>
     <string name="alarm_row_tonight">Tonight-only wake</string>
     <string name="alarm_row_profile">Using your profile wake</string>
-    <string name="alarm_row_missing">No alarm found · using your profile wake</string>
+    <string name="alarm_row_missing">Android reported no next alarm · using your profile wake</string>
     <string name="alarm_row_unnamed">Unnamed alarm at %1$s</string>
     <string name="alarm_row_with_time">%1$s · %2$s</string>
     <string name="alarm_row_pending">Wake change pending</string>

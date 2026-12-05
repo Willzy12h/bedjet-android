@@ -2,6 +2,8 @@ package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.ButtonColors
@@ -24,7 +26,7 @@ fun NocturneTextButton(
     elevation: ButtonElevation? = null, border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
     interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.TextButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+) = androidx.compose.material3.TextButton(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 
 @Composable
 fun NocturneOutlinedButton(
@@ -34,9 +36,9 @@ fun NocturneOutlinedButton(
     elevation: ButtonElevation? = null, border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+) = androidx.compose.material3.OutlinedButton(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 
-/** Large, bold labels preserve the palette's specified primary/onPrimary pairing. */
+/** Primary actions use the selected palette's accessible label treatment. */
 @Composable
 fun NocturneButton(
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -44,6 +46,8 @@ fun NocturneButton(
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(), border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource) {
-    ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)) { content() }
+) = androidx.compose.material3.Button(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp), enabled, shape, colors, elevation, border, contentPadding, interactionSource) {
+    val label = MaterialTheme.typography.labelLarge
+    // Overcast's white-on-blue action needs a large, bold label to meet the contrast requirement.
+    ProvideTextStyle(if (paletteTokens.dark) label else label.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)) { content() }
 }

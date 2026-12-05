@@ -73,6 +73,8 @@ internal fun quickMatches(status: DeviceStatus?, preset: ActionPreset): Boolean 
 internal fun quickEvidence(model: AppViewModel): DeviceStatus? {
     val status by model.status.collectAsStateWithLifecycle()
     val live by model.hasLiveStatus.collectAsStateWithLifecycle()
+    val recent by model.readingFresh.collectAsStateWithLifecycle()
+    val settings by model.settings.collectAsStateWithLifecycle()
     val link by model.linkState.collectAsStateWithLifecycle()
     val runtime by model.runtime.collectAsStateWithLifecycle()
     val night by model.activeNight.collectAsStateWithLifecycle()
@@ -80,7 +82,7 @@ internal fun quickEvidence(model: AppViewModel): DeviceStatus? {
     val slotWrite = runtime.slotWrite
     // A confirmed Boost/pin journal remains for recovery; it must not hide a later fresh manual receipt.
     val slotSettled = slotWrite == null || slotWrite.confidence == io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED
-    return status.takeIf { live && link == LinkState.READY && slotSettled && owner.runningLabel == null &&
+    return status.takeIf { remoteReportIsCurrent(link, live, settings.demoMode, recent) && slotSettled && owner.runningLabel == null &&
         (it?.mode == Mode.STANDBY || night == null || (night?.trackingManual == true &&
             night?.confidence == io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED)) }
 }

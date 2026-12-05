@@ -140,11 +140,11 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
     if (pendingWake != null) {
         pendingWake.requestedWake?.let {
             TonightRunningFact(if (pendingWake.isPhoneAlarm) R.string.tonight_running_phone_alarm else R.string.tonight_running_requested_wake,
-                Format.clock(it))
+                Format.dayClock(it))
         }
         pendingWake.lastConfirmedPlan?.let {
-            TonightRunningFact(R.string.tonight_running_last_wake, Format.clock(it.wake))
-            TonightRunningFact(R.string.tonight_running_last_off, Format.clock(it.end))
+            TonightRunningFact(R.string.tonight_running_last_wake, Format.dayClock(it.wake))
+            TonightRunningFact(R.string.tonight_running_last_off, Format.dayClock(it.end))
         }
         Note(stringResource(R.string.tonight_running_wake_waiting))
     }
@@ -163,7 +163,7 @@ internal fun TonightRunningFacts(night: ActiveNight, evidence: TonightRunningEvi
         night.wakeOrigin == WakeOrigin.AUTO_START -> R.string.wake_origin_auto_start
         else -> R.string.gpt12_wake_profile_fallback
     }
-    val wake = Format.clock(plan.wake)
+    val wake = Format.dayClock(plan.wake)
     TonightRunningFact(if (night.isNap) R.string.nap_wake else R.string.tonight_running_wake,
         if (wakeSource == null) wake else stringResource(R.string.tonight_running_wake_source, wake, stringResource(wakeSource)),
         Modifier.testTag("tonight-fixed-wake").then(if (onWake == null) Modifier else
@@ -172,7 +172,7 @@ internal fun TonightRunningFacts(night: ActiveNight, evidence: TonightRunningEvi
     if (afterWake.isEmpty()) return
     val first = afterWake.first().step
     val mode = first.mode.takeIf { mode -> afterWake.all { it.step.mode == mode } }
-    val off = Format.clock(plan.end)
+    val off = Format.dayClock(plan.end)
     TonightRunningFact(R.string.tonight_running_after_wake, if (mode == null)
         stringResource(R.string.run_status_planned_off, off)
         else {

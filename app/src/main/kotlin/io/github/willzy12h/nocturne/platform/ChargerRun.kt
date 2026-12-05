@@ -52,7 +52,7 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         }
         // Read bridge for old settings while startup migration is pending. All new schedules use a ticket.
         return repo.profiles.value.mapNotNull { profile -> PlatformPolicy.window(profile.bedtimeMinute, now)?.let { window ->
-            if (settings.resolveProfile(repo.profiles.value, window.bedtime)?.id == profile.id)
+            if (settings.resolveBedtimeProfile(repo.profiles.value, window.bedtime)?.id == profile.id)
                 Candidate(profile, settings.deviceId() ?: return@mapNotNull null, window) else null
         } }.firstOrNull()
     }

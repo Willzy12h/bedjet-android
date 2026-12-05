@@ -97,7 +97,7 @@ class AlarmExplanationActionTest {
 
     @Test fun noAlarmAsksWhetherTheAlarmIsInAnotherApp() {
         show(noAlarm = true)
-        ui.compose.onNodeWithText("No alarm found · using your profile wake").assertIsDisplayed().performClick()
+        ui.compose.onNodeWithText("Android reported no next alarm · using your profile wake").assertIsDisplayed().performClick()
         ui.compose.onNodeWithTag("missing-alarm-dialog").assertExists()
         ui.compose.onNodeWithText("Saved for tonight on this phone.", substring = true)
             .assertExists()
@@ -110,7 +110,7 @@ class AlarmExplanationActionTest {
 
     @Test fun setTonightsWakeFromTheMissingAlarmDialogOpensTheTimePicker() {
         show(noAlarm = true)
-        ui.compose.onNodeWithText("No alarm found · using your profile wake").performClick()
+        ui.compose.onNodeWithText("Android reported no next alarm · using your profile wake").performClick()
         ui.compose.onNodeWithTag("missing-alarm-tonight").performScrollTo().performClick()
         ui.compose.onNodeWithTag("missing-alarm-dialog").assertDoesNotExist()
         ui.compose.waitForIdle()

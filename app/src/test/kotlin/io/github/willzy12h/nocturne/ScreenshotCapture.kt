@@ -260,6 +260,7 @@ class ScreenshotCapture {
         compose.onNodeWithText(s(R.string.checkin_title)).assertIsDisplayed()
         shot("gaps-$look-05-checkin-dialog")
         tap(s(R.string.checkin_too_hot), scroll = false)
+        tap(s(R.string.checkin_save), scroll = false)
         waitFor(s(R.string.checkin_change_title))
         shot("gaps-$look-06-checkin-suggestion")
         tap(s(R.string.checkin_keep), scroll = false)
@@ -545,7 +546,7 @@ class ScreenshotCapture {
         page("Settings", "Settings")
         val pages = listOf("bedjet" to "Your BedJet", "night" to "Night and wake", "appearance" to "Appearance",
             "permissions" to "Permissions", "backups" to "Backups", "notifications" to "Notifications",
-            "sleep" to "Sleep and history", "health" to "Health Connect", "about" to "About")
+            "sleep" to "Night history", "health" to "Health Connect", "about" to "About")
         for ((id, caption) in pages) {
             // Return to the Settings home and bring the row into view; the home list composes lazily.
             repeat(3) {
@@ -572,10 +573,11 @@ class ScreenshotCapture {
         compose.navTab("History")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(s(R.string.checkin_button)))
         compose.onAllNodesWithText(s(R.string.checkin_button))[0].performScrollTo().performClick(); settle()
-        one("Sleep", "Morning check-in")
+        one("Night history", "Morning check-in")
         compose.onNode(hasText(s(R.string.checkin_too_hot)) and hasAnyAncestor(isDialog())).performClick()
+        compose.onNode(hasText(s(R.string.checkin_save)) and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(15_000) { settle(100); compose.onAllNodesWithText(s(R.string.checkin_change_title)).fetchSemanticsNodes().isNotEmpty() }
-        one("Sleep", "A suggested change after a check-in")
+        one("Night history", "A suggested change after a check-in")
         compose.onNode(hasText(s(R.string.checkin_keep)) and hasAnyAncestor(isDialog())).performClick(); settle()
 
         compose.navTab("Settings")
