@@ -286,14 +286,15 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                     WakeOrigin.AUTO_START -> R.string.wake_origin_auto_start
                 }
                 val summary = planSummary(p, settings.fahrenheit)
-                val detail = stringResource(R.string.parity_show_detail)
+                val detailAction = stringResource(if (showDetail) R.string.parity_settings_hide_details else R.string.parity_show_detail)
+                val detailState = stringResource(if (showDetail) R.string.weekly_expanded else R.string.weekly_collapsed)
                 // UX-08: a chevron always shows that the bar opens; it turns when open, instantly under reduced motion.
                 val motion = rememberMotionAllowed()
                 val turn by animateFloatAsState(if (showDetail) 180f else 0f,
                     if (motion) tween(200) else snap(), label = "tonight-detail-chevron")
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).testTag("tonight-detail-toggle")
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = detail) { showDetail = !showDetail }
-                    .semantics(mergeDescendants = true) { contentDescription = summary ?: profileName; stateDescription = if (showDetail) "" else detail },
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = detailAction) { showDetail = !showDetail }
+                    .semantics(mergeDescendants = true) { contentDescription = summary ?: profileName; stateDescription = detailState },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NightBar(p, runningEvidence.markerAt, Modifier.weight(1f), height = 40.dp, minHeight = 48.dp)
                     Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
