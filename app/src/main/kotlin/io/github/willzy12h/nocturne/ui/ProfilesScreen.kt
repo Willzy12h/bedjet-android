@@ -117,14 +117,10 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     val listState = rememberLazyListState()
     val reorder = remember { ProfileReorder() }
     val spacingPx = with(LocalDensity.current) { 12.dp.toPx() }
-    val latestProfiles by rememberUpdatedState(profiles)
     val shown = reorder.order?.let { ids ->
         ids.mapNotNull { id -> profiles.firstOrNull { it.id == id } } + profiles.filterNot { it.id in ids }
     } ?: profiles
-    // Hand back to the saved list once it carries the dropped order, so nothing jumps back in between.
-    LaunchedEffect(profiles, reorder.dragging) {
-        if (reorder.dragging == null && reorder.order?.let { it == profiles.map { p -> p.id } } != false) reorder.order = null
-    }
+    val latestShown by rememberUpdatedState(shown)
     val holdThreshold = with(LocalDensity.current) { 24.dp.toPx() }
     // Near the top or bottom edge the list scrolls under the held card, so a long list can still be reordered.
     LaunchedEffect(reorder.dragging) { scrollWhileHeld(listState, reorder, spacingPx, holdThreshold) }
@@ -192,15 +188,21 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     .heldForReorder(dragged) { reorder.offset }
                     .pointerInput(profile.id) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { reorder.start(profile.id, latestProfiles.map { it.id }) },
+                            onDragStart = { reorder.start(profile.id, latestShown.map { it.id }) },
                             onDrag = { change, amount ->
                                 change.consume()
                                 reorder.offset += amount.y
                                 reorder.travel += amount.y
                                 reorder.swapIfPast(listState, spacingPx)
                             },
-                            onDragEnd = { reorder.finish()?.let(model::reorderProfiles) },
-                            onDragCancel = { reorder.finish()?.let(model::reorderProfiles) },
+                            onDragEnd = {
+                                reorder.finish()?.let { dropped ->
+                                    model.reorderProfiles(dropped) {
+                                        if (reorder.dragging == null && reorder.order === dropped) reorder.order = null
+                                    }
+                                }
+                            },
+                            onDragCancel = { reorder.cancel(profile.id) },
                         )
                     }
                     .semantics {
@@ -432,6 +434,17 @@ internal class ProfileReorder {
         dragging = null; offset = 0f; startOrder = null
         if (result == null) order = null
         return result
+    }
+
+    /** Discard the preview on pointer cancellation or disposal, including after a visible swap. */
+    fun cancel(id: String) {
+        // Other lazy items can leave composition while the held card scrolls.
+        if (dragging != id) return
+        order = null
+        startOrder = null
+        dragging = null
+        offset = 0f
+        travel = 0f
     }
 
     fun swapIfPast(state: androidx.compose.foundation.lazy.LazyListState, spacing: Float) {

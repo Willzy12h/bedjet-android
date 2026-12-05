@@ -91,7 +91,7 @@ internal fun MeasuredTemperatures(reading: DeviceStatus, settings: Settings, rec
                     contentDescription = spokenReadings
                     stateDescription = freshness
                 }, style = fittedStyle, color = tokens.ink, maxLines = 1, softWrap = false)
-                ReadingModeIcon(reading.mode, recent && !settings.simpleView && !settings.demoMode, boost)
+                ReadingModeIcon(reading.mode, recent && !settings.demoMode, boost)
             }
         }
         val roomGroup: @Composable () -> Unit = {

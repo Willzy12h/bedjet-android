@@ -164,7 +164,7 @@ class FinalRemoteLayoutTest {
             ui.compose.runOnUiThread { recent.value = true; report.value = report.value.copy(mode = Mode.STANDBY) }
             moves(false)
             ui.compose.runOnUiThread { report.value = report.value.copy(mode = Mode.COOL); settings.value = settings.value.copy(simpleView = true) }
-            moves(false)
+            moves(true) // A legacy display preference must not override the system motion setting.
             ui.compose.runOnUiThread { settings.value = settings.value.copy(simpleView = false, demoMode = true) }
             moves(false)
             AndroidSettings.Global.putFloat(resolver, scale, 0f)

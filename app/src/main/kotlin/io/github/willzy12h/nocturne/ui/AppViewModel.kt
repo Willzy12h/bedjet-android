@@ -683,7 +683,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _messages.tryEmit(getApplication<Application>().getString(R.string.next_night_saved))
     }
     fun deleteProfile(id: String) = save { repo.deleteProfile(id) }
-    fun reorderProfiles(ids: List<String>) = save { repo.reorderProfiles(ids) }
+    fun reorderProfiles(ids: List<String>, onFinished: () -> Unit = {}) = save {
+        try {
+            repo.reorderProfiles(ids)
+        } finally {
+            onFinished()
+        }
+    }
     /** Moves one profile up ([by] -1) or down (+1): the accessible alternative to dragging. */
     fun moveProfile(id: String, by: Int) {
         val ids = profiles.value.map { it.id }.toMutableList()

@@ -250,6 +250,7 @@ class RepositoryTest {
         repo.reorderProfiles(listOf(secondWednesday.id, firstWednesday.id, fallback.id))
 
         val restarted = repository()
+        assertEquals(listOf(secondWednesday.id, firstWednesday.id, fallback.id), restarted.profiles.value.map { it.id })
         assertEquals(firstWednesday.id, restarted.tonightsProfile(now)?.id)
         assertEquals(fallback.id, restarted.tonightsProfile(now.plusDays(1))?.id)
         assertTrue(restarted.settings.value.fahrenheit)

@@ -185,7 +185,6 @@ private fun readableImportTime(value: String): String = runCatching {
     "themeMode" -> R.string.import_setting_theme
     "scheduledDarkMinute" -> R.string.import_setting_dark_from
     "scheduledLightMinute" -> R.string.import_setting_light_from
-    "simpleView" -> R.string.import_setting_simple
     "quickControlsCollapsed" -> R.string.import_setting_quick_collapsed
     "collapsedTonightSections" -> R.string.import_setting_sections_collapsed
     "tonightSectionOrder" -> R.string.import_setting_section_order

@@ -66,7 +66,6 @@
     <string name="import_setting_theme">Theme</string>
     <string name="import_setting_dark_from">Scheduled dark time</string>
     <string name="import_setting_light_from">Scheduled light time</string>
-    <string name="import_setting_simple">Simple view</string>
     <string name="import_setting_quick_collapsed">Collapsed Quick controls</string>
     <string name="import_setting_sections_collapsed">Collapsed Tonight sections</string>
     <string name="import_setting_section_order">Tonight section order</string>
