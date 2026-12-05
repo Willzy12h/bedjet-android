@@ -11,10 +11,10 @@ Clock alarm goes off, writes it to the BedJet, and lets the BedJet run it on its
 Bluetooth only. No account, no cloud, no internet permission. Not affiliated with or endorsed by BedJet LLC.
 
 <p align="center">
-  <img src="docs/images/tonight.png" width="23%" alt="Tonight screen with tonight's plan and quick presets">
-  <img src="docs/images/remote.png" width="23%" alt="Remote screen with mode, temperature and fan controls">
-  <img src="docs/images/sleep.png" width="23%" alt="Night history joining Health Connect sleep stages with BedJet steps">
-  <img src="docs/images/widget.png" width="23%" alt="Home-screen controls widget">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/tonight.png" width="23%" alt="Tonight screen with tonight's plan and quick presets">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/remote.png" width="23%" alt="Remote screen with mode, temperature and fan controls">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/night-history.png" width="23%" alt="Night history joining Health Connect sleep stages with BedJet steps">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/widget-dark-quick-2x2.png" width="23%" alt="Home-screen controls widget">
 </p>
 <p align="center"><sub>Rendered against the simulated BedJet used by the tests.</sub></p>
 

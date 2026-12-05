@@ -11,6 +11,8 @@ import shutil
 from pathlib import Path
 
 COLUMNS = 3
+# Stable image names for the repository overview, independent of how many scroll captures a page has.
+OVERVIEW_IMAGES = {"Tonight, before bed": "tonight", "Remote, cooling": "remote", "Night history": "night-history"}
 WIDGET_ORDER = ["2x1", "2x2", "3x2", "4x2", "4x3", "4x4"]
 TILE_ORDER = ["TURBO", "HEAT", "COOL", "DRY", "BOOST", "START", "OFF"]
 
@@ -54,6 +56,8 @@ def build(capture, output, commit, repository):
         if not source.is_file():
             raise SystemExit(f"missing capture {source}")
         shutil.copyfile(source, screens / source.name)
+        if caption in OVERVIEW_IMAGES:
+            shutil.copyfile(source, screens / f"{OVERVIEW_IMAGES[caption]}.png")
         sections.setdefault(section, []).append((f"screens/{source.name}", caption, 260))
 
     widgets = []
