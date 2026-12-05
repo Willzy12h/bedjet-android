@@ -28,9 +28,12 @@ class P8ProfilesHeaderTest {
         assertTrue("New profile belongs above the offer", headerBounds.bottom <= offerBounds.top)
         val id = ui.graph.repository.profiles.value.first().id
         ui.compose.onNode(hasScrollToKeyAction()).performScrollToKey(id)
-        val edit = ui.compose.onNodeWithTag("profile-open-$id").performScrollTo()
-        ui.checkControl(edit, "Profile Edit", scroll = false)
-        val editBounds = edit.fetchSemanticsNode().touchBoundsInRoot
+        // At 200% text, the chart and its legend can make the full card taller than the viewport.
+        // The title row remains a reachable hit area inside the card's edit action.
+        ui.compose.onNodeWithTag("profile-open-$id").assertHasClickAction()
+        val edit = ui.compose.onNodeWithTag("profile-header-$id", useUnmergedTree = true).performScrollTo()
+        ui.checkControl(edit, "Profile Edit header", scroll = false)
+        val editBounds = edit.fetchSemanticsNode().boundsInRoot
         assertTrue("New profile must not cover profile controls", !headerBounds.overlaps(editBounds))
         newProfile.performTouchInput { click(center) }
         ui.compose.onNodeWithText(ui.s(R.string.profiles_start_from)).assertIsDisplayed()

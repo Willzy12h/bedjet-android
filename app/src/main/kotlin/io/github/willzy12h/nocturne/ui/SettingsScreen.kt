@@ -78,6 +78,7 @@ import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.R
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -584,6 +585,8 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
                 stringResource(R.string.parity_settings_about, model.version), R.drawable.ic_nc_info),
         ),
     )
+    val configuration = LocalConfiguration.current
+    val compactRows = configuration.screenWidthDp <= 360 && configuration.fontScale >= 1.5f
     val shape = RoundedCornerShape(18.dp)
     groups.forEach { (title, destinations) ->
         Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape).padding(16.dp),
@@ -597,7 +600,7 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
                         .clickable(role = Role.Button) { open(destination.id) }
                         .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(40.dp).testTag("settings-icon-${destination.id}")
+                        if (!compactRows) Box(Modifier.size(40.dp).testTag("settings-icon-${destination.id}")
                             .background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center) {
                             Icon(painterResource(destination.icon), null, Modifier.size(22.dp),

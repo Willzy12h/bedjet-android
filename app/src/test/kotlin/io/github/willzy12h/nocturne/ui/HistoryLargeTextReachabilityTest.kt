@@ -88,7 +88,8 @@ class HistoryLargeTextReachabilityTest(private val look: U06Look) {
         ui.tab("History")
         ui.compose.onNodeWithText(ui.s(R.string.checkin_button)).performScrollTo().performClick()
         ui.compose.onNodeWithText(ui.s(R.string.checkin_too_hot)).performScrollTo().performClick()
-        ui.compose.onNodeWithText(ui.s(R.string.checkin_save)).performScrollTo().performClick()
+        val save = ui.compose.onNode(hasText(ui.s(R.string.checkin_save)) and hasAnyAncestor(isDialog()))
+        ui.checkControl(save, "Save check-in", scroll = false).assertIsEnabled().performClick()
         ui.waitUntil { ui.compose.onAllNodesWithText(ui.s(R.string.checkin_change_title)).fetchSemanticsNodes().isNotEmpty() }
         val apply = ui.compose.onNode(hasText(ui.s(R.string.checkin_apply)) and hasClickAction())
         val keep = ui.compose.onNode(hasText(ui.s(R.string.checkin_keep)) and hasClickAction())

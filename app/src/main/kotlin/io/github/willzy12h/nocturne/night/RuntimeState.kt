@@ -64,7 +64,9 @@ data class CommandRequest(val command: NightActions.Command, val profileId: Stri
     /** The exact quick action reviewed by the caller, including its one-action duration. */
     val actionPreset: io.github.willzy12h.nocturne.core.store.ActionPreset? = null,
     /** Binds a visible external Start approval to the same saved programme after a service wait. */
-    val reviewedProfileHash: String? = null)
+    val reviewedProfileHash: String? = null,
+    /** A two-step wake-and-start approval is valid only for the wake the user just saved. */
+    val reviewedWakeOverride: String? = null)
 
 internal fun reviewedProfileHash(profile: io.github.willzy12h.nocturne.core.plan.Profile): String {
     val bytes = io.github.willzy12h.nocturne.core.store.BackupCodec.json.encodeToString(

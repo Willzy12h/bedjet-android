@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.willzy12h.nocturne.night.CommandRequest
+import io.github.willzy12h.nocturne.night.reviewedProfileHash
 import io.github.willzy12h.nocturne.night.startNowDescription
 import android.app.TimePickerDialog
 import androidx.compose.foundation.background
@@ -156,23 +158,27 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
     val wakeOverride = settings.resolveWakeOverride(now)
     val confirmed = night != null && night.confidence == Confidence.CONFIRMED && nightStatus.confidence == Confidence.CONFIRMED
     val overridable = night == null || (confirmed && !night.trackingManual && !night.isTestRun && !night.isNap)
-    // [then] runs after the chosen wake is saved, so "choose a wake and start" is one step for the user.
-    val pickWakeThen: (then: (() -> Unit)?) -> Unit = { then ->
+    val pickWakeThen: (CommandRequest?) -> Unit = { start ->
         if (overridable) {
             val current = model.now()
             val initial = settings.resolveWakeOverride(current)?.wakeAt?.let(ZonedDateTime::parse) ?: plannedWake ?: current
-            val expectedNight = night?.identity
+            val expectedNight = if (start == null) night?.identity else null
+            val expectedTarget = if (start == null) target else start.deviceId
             val themed = android.view.ContextThemeWrapper(context, if (pickerTokens.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
             TimePickerDialog(themed, { _, hour, minute ->
                 model.setTonightWake(WakeResolver.nextOccurrence(hour * 60 + minute, model.now()), expectedNight,
-                    onFinished = then ?: {})
+                    target = expectedTarget, startAfterSave = start)
             }, initial.hour, initial.minute, Format.twentyFourHour).apply { show(); styleNativeDialog(this, pickerTokens) }
         }
     }
     val pickWake: () -> Unit = { pickWakeThen(null) }
     // A night that would be too long (usually a daytime start) can still start now once it has a wake time that fits.
     val needsWake = night == null && plan == null && preview?.durationProblem != null && overridable
-    var nightWakeOffer by rememberSaveable { mutableStateOf(false) }
+    var wakeOfferProfile by rememberSaveable { mutableStateOf<String?>(null) }
+    var wakeOfferHash by rememberSaveable { mutableStateOf<String?>(null) }
+    var wakeOfferTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val wakeStart = wakeOfferProfile?.let { id -> CommandRequest(Command.START_NIGHT, id, wakeOfferTarget,
+        expected = null, requireIdentity = true, reviewedProfileHash = wakeOfferHash) }
     val explanation = AlarmExplanation.resolve(settings, profile, now, alarm, night, runtime, nightStatus, previewWake = preview?.wake)
     val clockApps by model.clockApps.collectAsStateWithLifecycle()
     val calendarApps = remember { io.github.willzy12h.nocturne.night.ClockApps.calendarApps(context) }
@@ -187,7 +193,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
     if (missingAlarm) MissingAlarmDialog(explanation, onDismiss = { missingAlarm = false },
         onSetTonight = pickWake.takeIf { overridable }, onFixedWake = profile?.let { p -> { onEdit(p) } },
         onChooseAlarmApps = { choosingAlarmApps = true },
-        onUseUnnamed = explanation.unnamedOffer?.takeIf { overridable }?.let { offer -> { model.setTonightWake(offer, night?.identity) } })
+        onUseUnnamed = explanation.unnamedOffer?.takeIf { overridable }?.let { offer -> { model.setTonightWake(offer, night?.identity, target) } })
     val openExplanation = {
         when (explanation.target) {
             AlarmSettingsTarget.ALARM_SOURCES -> { choosingAlarmApps = true }
@@ -317,18 +323,25 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                         }
                     }
                 }
+                if (night != null) TonightRunningWake(night, runningEvidence, now, pickWake.takeIf { overridable })
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (night == null) profile?.let { selected ->
-                        val later = plan?.start?.isAfter(now.plusMinutes(1)) == true
-                        Button(modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                            if (needsWake) nightWakeOffer = true else model.run(Command.START_NIGHT, selected.id)
-                        }, enabled = !busy && (plan != null || needsWake)) {
-                            Text(when {
-                                needsWake -> stringResource(R.string.tonight_choose_wake_and_start)
-                                later -> stringResource(R.string.tonight_start_at, Format.dayClock(plan!!.start))
-                                else -> stringResource(R.string.tonight_start_now)
-                            })
+                    if (night == null) {
+                        profile?.let { selected ->
+                            val later = plan?.start?.isAfter(now.plusMinutes(1)) == true
+                            Button(modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                                if (needsWake) {
+                                    wakeOfferProfile = selected.id
+                                    wakeOfferHash = reviewedProfileHash(selected)
+                                    wakeOfferTarget = target
+                                } else model.run(Command.START_NIGHT, selected.id)
+                            }, enabled = !busy && (plan != null || needsWake)) {
+                                Text(when {
+                                    needsWake -> stringResource(R.string.tonight_choose_wake_and_start)
+                                    later -> stringResource(R.string.tonight_start_at, Format.dayClock(plan!!.start))
+                                    else -> stringResource(R.string.tonight_start_now)
+                                })
+                            }
                         }
                         if (overridable && !needsWake) OutlinedButton(onClick = pickWake) {
                             Text(stringResource(if (wakeOverride == null) R.string.tonight_set_wake else R.string.parity_change_wake))
@@ -431,7 +444,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                     AlarmExplanationLine(explanation, displayedWake, openExplanation)
                 }
                 if (night != null) {
-                    TonightRunningFacts(night, runningEvidence, settings, now, pickWake.takeIf { overridable })
+                    TonightAfterWake(night, runningEvidence, settings, now)
                     if (overridable && !showRunningFacts) AccentLink(stringResource(R.string.parity_change_wake), pickWake)
                 }
                 else plan?.let { p ->
@@ -447,7 +460,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                 val clearWake = wakeOverride != null && overridable
                 val followSchedule = night == null && tonightChoice != null
                 if (clearWake || followSchedule) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (clearWake) TextButton(onClick = { model.setTonightWake(null) }) {
+                    if (clearWake) TextButton(onClick = { model.setTonightWake(null, night?.identity, target) }) {
                         Text(stringResource(R.string.tonight_clear_wake))
                     }
                     if (followSchedule) TextButton(onClick = { model.updateSettings { it.followSchedule() } }) {
@@ -457,11 +470,8 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
             }
         }
 
-        QuickNapControls(model, settings, chosen, alarm, guard, busy, nightWakeOffer, { nightWakeOffer = false }) {
-            val selected = chosen
-            if (selected != null) pickWakeThen {
-                if (model.startPreview(selected).plan != null) model.run(Command.START_NIGHT, selected.id)
-            }
+        QuickNapControls(model, settings, chosen, alarm, guard, busy, wakeStart != null, { wakeOfferProfile = null }) {
+            wakeStart?.let(pickWakeThen)
         }
         wakeOverride?.takeUnless { night?.isNap == true }?.let { override ->
             runCatching { ZonedDateTime.parse(override.expiresAt) }.getOrNull()?.let { lapses ->

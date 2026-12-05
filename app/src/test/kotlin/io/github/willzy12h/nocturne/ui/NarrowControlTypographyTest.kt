@@ -40,7 +40,7 @@ class NarrowControlTypographyTest {
         for (profile in profiles) {
             ui.compose.onNode(hasScrollToKeyAction()).performScrollToKey(profile.id)
             val times = ui.s(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute),
-                Format.clock(ui.model.wakePreview(profile).time))
+                Format.dayClock(ui.model.wakePreview(profile).time))
             assertWholeWords("profile-card-${profile.id}", times)
         }
     }

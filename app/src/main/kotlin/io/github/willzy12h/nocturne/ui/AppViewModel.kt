@@ -605,7 +605,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun text(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
 
     private fun act(hardware: Boolean = true, deferBluetoothCheck: Boolean = false, onFinished: () -> Unit = {},
-        tap: ConnectingCommand? = null, work: suspend () -> CommandOutcome) {
+        tap: ConnectingCommand? = null, onSuccess: (() -> Unit)? = null, work: suspend () -> CommandOutcome) {
         if (tap != null) {
             val prior = _connectingCommand.value
             if (prior != null && (!tap.off || prior.off)) { onFinished(); return }
@@ -623,6 +623,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val target = graph.actions.capture(NightActions.Command.OFF).deviceId
         val feedback = if (hardware) tapHaptics.capture() else null
         if (tap != null) _connectingCommand.value = tap
+        var succeeded = false
         val job = viewModelScope.launch {
             var radio: BluetoothAdmission? = null
             try {
@@ -652,15 +653,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (e: Exception) { CommandOutcome(OutcomeKind.FAILED, e.planMessage(getApplication()) ?: text(R.string.runtime_something_wrong), origin = CommandOrigin.APP) }
                 feedback?.complete(outcome)
                 report(outcome)
+                succeeded = outcome.kind == OutcomeKind.LOCAL || outcome.kind == OutcomeKind.CONFIRMED
             } finally { radio?.close(); feedback?.close(); admission.close() }
         }
         tap?.attach(job)
-        job.invokeOnCompletion {
+        job.invokeOnCompletion { failure ->
             admission.close()
             pendingCommands--
             _busy.value = pendingCommands > 0
             if (tap != null) _connectingCommand.compareAndSet(tap, null)
             onFinished()
+            if (failure == null && succeeded) onSuccess?.invoke()
         }
     }
 
@@ -719,10 +722,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** A native picker retains the displayed night, even if another night starts before its approval. */
     fun setTonightWake(wake: ZonedDateTime?,
         expected: io.github.willzy12h.nocturne.core.night.NightIdentity? = activeNight.value?.identity,
-        onFinished: () -> Unit = {}) {
-        act(hardware = expected != null, onFinished = onFinished) {
+        target: String? = settings.value.deviceId(), startAfterSave: CommandRequest? = null) {
+        act(hardware = expected != null, onSuccess = {
+            if (startAfterSave != null && wake != null) {
+                val profile = repo.tonightsProfile()
+                if (profile != null && profile.id == startAfterSave.profileId && startPreview(profile).plan != null)
+                    runCaptured(startAfterSave.copy(reviewedWakeOverride = wake.toString()))
+            }
+        }) {
             if (activeNight.value?.identity != expected) refusal(text(R.string.runtime_wake_night_changed))
-            else graph.actions.setWakeOverride(wake, expected)
+            else graph.actions.setWakeOverride(wake, expected, target, startAfterSave)
         }
     }
 

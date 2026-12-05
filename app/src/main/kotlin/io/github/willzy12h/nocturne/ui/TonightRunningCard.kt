@@ -152,8 +152,7 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
 }
 
 @Composable
-internal fun TonightRunningFacts(night: ActiveNight, evidence: TonightRunningEvidence, settings: Settings,
-    now: ZonedDateTime, onWake: (() -> Unit)?) {
+internal fun TonightRunningWake(night: ActiveNight, evidence: TonightRunningEvidence, now: ZonedDateTime, onWake: (() -> Unit)?) {
     val plan = evidence.confirmedPlan?.takeIf { it.end.isAfter(now) } ?: return
     if (night.isTestRun) return
     val wakeSource = when {
@@ -167,7 +166,14 @@ internal fun TonightRunningFacts(night: ActiveNight, evidence: TonightRunningEvi
     TonightRunningFact(if (night.isNap) R.string.nap_wake else R.string.tonight_running_wake,
         if (wakeSource == null) wake else stringResource(R.string.tonight_running_wake_source, wake, stringResource(wakeSource)),
         Modifier.testTag("tonight-fixed-wake").then(if (onWake == null) Modifier else
-            Modifier.clickable(role = Role.Button, onClick = onWake).heightIn(min = 48.dp)))
+            Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.parity_change_wake), onClick = onWake)
+                .heightIn(min = 48.dp)))
+}
+
+@Composable
+internal fun TonightAfterWake(night: ActiveNight, evidence: TonightRunningEvidence, settings: Settings, now: ZonedDateTime) {
+    val plan = evidence.confirmedPlan?.takeIf { it.end.isAfter(now) } ?: return
+    if (night.isTestRun) return
     val afterWake = plan.steps.filter { it.block == Block.AFTER_WAKE }
     if (afterWake.isEmpty()) return
     val first = afterWake.first().step
