@@ -11,16 +11,16 @@ Clock alarm goes off, writes it to the BedJet, and lets the BedJet run it on its
 Bluetooth only. No account, no cloud, no internet permission. Not affiliated with or endorsed by BedJet LLC.
 
 <p align="center">
-  <img src="docs/images/tonight.png" width="23%" alt="Tonight screen with tonight's plan and quick presets">
-  <img src="docs/images/remote.png" width="23%" alt="Remote screen with mode, temperature and fan controls">
-  <img src="docs/images/sleep.png" width="23%" alt="Sleep page joining Health Connect sleep stages with BedJet steps">
-  <img src="docs/images/widget.png" width="23%" alt="Home-screen controls widget">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/tonight.png" width="23%" alt="Tonight screen with tonight's plan and quick presets">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/remote.png" width="23%" alt="Remote screen with mode, temperature and fan controls">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/night-history.png" width="23%" alt="Night history joining Health Connect sleep stages with BedJet steps">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/widget-dark-quick-2x2.png" width="23%" alt="Home-screen controls widget">
 </p>
 <p align="center"><sub>Rendered against the simulated BedJet used by the tests.</sub></p>
 
 **[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** An HTML version of the app you can
 tap through in a browser, with a pretend BedJet and a clock you can run through the night. It isn't the app itself and
-may lag behind the latest build.
+starts at 02:00 with a 10:00 morning alarm. In the Simulator you can also preview a running night or the morning recap.
 
 **[See every screen →](https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md)** Every tab, page, sheet,
 menu and widget in the Midnight Ink palette. It is re-rendered automatically after each change to `main`.
@@ -47,7 +47,7 @@ first, so you can compare and download it; the app never checks or downloads any
   inside. Seasonal presets are included to start from.
 - **Follows your alarm.** Nocturne reads the next alarm from the apps you choose: your clock apps by default, plus
   any other app you tick, such as a white-noise or sleep app. Calendar and reminder alarms are ignored. If you move
-  the alarm during the night, the plan on the BedJet is rewritten. With no alarm it uses the profile's own wake time.
+  the alarm during the night, the plan on the BedJet is rewritten. With no alarm it uses the profile's own wake time. A manual start before noon uses the previous evening's profile. Tonight shows the date and source of the wake target.
 - **Runs on the BedJet itself.** Tonight's plan goes into one BedJet programme slot (slot 3 by default). The first
   time a slot is overwritten, what was in it is saved so you can put it back.
 - **Waits for the BedJet.** Commands connect first and only count as done when the BedJet reports back. If it
@@ -56,7 +56,7 @@ first, so you can compare and download it; the app never checks or downloads any
   plus **Boost** (Turbo, then Heat).
 - **Morning check-in.** Tell it the night was too hot, just right or too cold, and it offers to adjust that
   profile's *Middle* for future nights: 1 °C cooler or warmer, or for a Cool or Dry *Middle*, 10% more or less fan.
-  Nothing changes unless you accept.
+  You can also record whether you used a Cloud Sheet or ran the BedJet under the duvet. A profile changes only when you accept its suggestion.
 - **Wake-up notification** with up to three buttons you choose: snooze or extend warm or cool, or Off.
 - **Widgets**: a controls widget that grows from one button to a full list, and a single-button widget. When the
   BedJet is out of range the widget goes grey; a tap reconnects and then runs what you tapped (an action that
@@ -68,7 +68,7 @@ first, so you can compare and download it; the app never checks or downloads any
   before it starts. Moving the alarm on the same wake date keeps the skip, and later nights follow your usual schedule.
 - **Keep a profile on the BedJet.** Write a profile to a spare programme slot as a fixed programme the BedJet
   keeps. What was in the slot is saved first so you can restore it.
-- **Sleep page** showing your BedJet nights over 7 days, 30 days or 3 months, with Health Connect sleep stages
+- **Night history** showing your BedJet nights over 7 days, 30 days or 3 months, with Health Connect sleep stages
   alongside if you turn that on. You choose how long nights are kept (7 days to 1 year); they are stored only on the phone.
 - **Palettes and themes**: seven colour palettes, separate night and day palettes on a schedule, and Light, Dark or
   System theme.
@@ -76,7 +76,7 @@ first, so you can compare and download it; the app never checks or downloads any
 
 If a full backup cannot be saved, keep the existing installation. Very large libraries from earlier versions
 may exceed the 5 MiB archive limit or another import limit. Share individual profiles from Profiles, and use
-Sleep to export a readable history CSV. The CSV cannot restore nights, settings or original BedJet slot contents.
+Night history to export a readable history CSV. The CSV cannot restore nights, settings or original BedJet slot contents.
 
 ## Permissions
 
@@ -89,7 +89,7 @@ Sleep to export a readable history CSV. The CSV cannot restore nights, settings 
 | Ignore battery optimisation | Lets overnight alarm changes reach the BedJet. Recommended on Samsung phones. |
 | Run at start-up | Re-arm tonight's schedule after the phone restarts. |
 | Companion device presence | Optional. Lets Android tell Nocturne when your BedJet comes back into range, so the widget wakes up. |
-| Health Connect (read sleep) | Optional and off by default. Shows your sleep stages on the Sleep page beside your BedJet nights. Nocturne only reads; it never writes to Health Connect. |
+| Health Connect (read sleep) | Optional and off by default. Shows tracker sessions and sleep stages on Tonight and Night history beside your BedJet nights. Nocturne only reads; it never writes to Health Connect. |
 
 Android libraries add two more: keep the processor awake briefly for background work (wake lock) and read whether
 the phone has a network (network state). There is no internet permission.

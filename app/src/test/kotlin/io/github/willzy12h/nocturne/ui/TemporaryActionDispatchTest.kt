@@ -80,7 +80,7 @@ class TemporaryActionDispatchTest {
         assertEquals(5, temporary.steps.sumOf { it.minutes })
         assertTrue(temporary.steps.all { it.temperature == 60 && it.fanPercent == 25 })
         assertEquals(30, graph.repository.settings.value.extendWarm.minutes)
-        val planned = ui.s(R.string.temporary_planned, Format.clock(temporary.until))
+        val planned = ui.s(R.string.temporary_planned, Format.dayClock(temporary.until))
         ui.compose.onNodeWithText(planned).performScrollTo().assertIsDisplayed()
         val history = graph.repository.history.value
         graph.clock = Clock.fixed(ZonedDateTime.parse(temporary.until).plusMinutes(1).toInstant(), graph.clock.zone)
@@ -220,6 +220,6 @@ class TemporaryActionDispatchTest {
             temporary = TemporaryOverride(previous.applied, listOf(prefix), until))
         runBlocking { graph.repository.setActiveNight(uncertain) }
         ui.compose.waitForIdle()
-        ui.compose.onNodeWithText(ui.s(R.string.temporary_planned, Format.clock(until))).assertDoesNotExist()
+        ui.compose.onNodeWithText(ui.s(R.string.temporary_planned, Format.dayClock(until))).assertDoesNotExist()
     }
 }

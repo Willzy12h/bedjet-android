@@ -46,9 +46,10 @@ private val ReadingCoolTravel = 2.dp
 private val ReadingIconSpacing = 6.dp
 
 /** Reserve the air reading and icon together, including when the units or number of digits change. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun MeasuredTemperatures(reading: DeviceStatus, settings: Settings, recent: Boolean, tag: String,
-    boost: Boolean = false) {
+    boost: Boolean = false, compact: Boolean = false) {
     val tokens = paletteTokens
     val air = tempText(reading.actualTemperature, settings.fahrenheit)
     val room = tempText(reading.ambientTemperature, settings.fahrenheit)
@@ -59,6 +60,22 @@ internal fun MeasuredTemperatures(reading: DeviceStatus, settings: Settings, rec
         recent -> R.string.reading_recent
         else -> R.string.remote_last_reported
     })
+    if (compact) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(roomLabel, Modifier.testTag("$tag-reading-context"), style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+                Text(air, Modifier.testTag("$tag-temperature").semantics {
+                    contentDescription = spokenReadings
+                    stateDescription = freshness
+                }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = tokens.ink)
+            }
+            Text(stringResource(R.string.reading_room, room), Modifier.testTag("$tag-room"),
+                style = MaterialTheme.typography.bodyMedium, color = tokens.ink)
+            if (!recent && !settings.demoMode) Text(freshness, style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+        }
+        return
+    }
     val density = LocalDensity.current
     val largeText = density.fontScale >= 1.5f
     val measurer = rememberTextMeasurer()
@@ -91,7 +108,7 @@ internal fun MeasuredTemperatures(reading: DeviceStatus, settings: Settings, rec
                     contentDescription = spokenReadings
                     stateDescription = freshness
                 }, style = fittedStyle, color = tokens.ink, maxLines = 1, softWrap = false)
-                ReadingModeIcon(reading.mode, recent && !settings.simpleView && !settings.demoMode, boost)
+                ReadingModeIcon(reading.mode, recent && !settings.demoMode, boost)
             }
         }
         val roomGroup: @Composable () -> Unit = {

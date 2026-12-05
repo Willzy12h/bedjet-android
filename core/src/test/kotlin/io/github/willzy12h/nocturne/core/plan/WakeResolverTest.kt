@@ -57,7 +57,34 @@ class WakeResolverTest {
     fun previewUsesTonightsBedtime() {
         val afternoon = at(2026, 10, 21, 15, 0)
         assertEquals(at(2026, 10, 21, 22, 30), WakeResolver.nextBedtime(profile, afternoon))
-        // Shortly after bedtime the night is starting now, not tomorrow.
-        assertEquals(now.plusMinutes(40), WakeResolver.nextBedtime(profile, now.plusMinutes(40)))
+        assertEquals(now.plusDays(1), WakeResolver.nextBedtime(profile, now.plusMinutes(40)))
+    }
+
+    @Test
+    fun afterMidnightStartUsesTodaysAlarmAndEditorUsesTheFollowingMorning() {
+        val saturday = at(2026, 10, 24, 2, 0)
+        val alarm = saturday.withHour(10)
+        val settings = io.github.willzy12h.nocturne.core.store.Settings(alarmPackages = setOf("clock"))
+        val manual = NightPreview.forStartNow(profile, saturday, alarm, settings = settings, alarmOrigin = "clock")
+        assertEquals(alarm, manual.plan!!.wake)
+        assertTrue(manual.wake.fromAlarm)
+        val bedtime = WakeResolver.nextBedtime(profile, saturday)
+        assertEquals(at(2026, 10, 24, 22, 30), bedtime)
+        assertEquals(at(2026, 10, 25, 7, 0), WakeResolver.resolve(profile, bedtime, alarm, AlarmPolicy(settings), "clock").time)
+        for (candidate in listOf(null, alarm)) {
+            val fallback = NightPreview.forStartNow(profile, saturday, candidate, settings = settings, alarmOrigin = "excluded")
+            assertEquals(at(2026, 10, 24, 7, 0), fallback.plan!!.wake)
+            assertFalse(fallback.wake.fromAlarm)
+        }
+    }
+
+    @Test
+    fun bothOccurrencesOfAnAutumnClockTimeAndASpringGapHaveRealInstants() {
+        val first = ZonedDateTime.parse("2026-10-25T01:45+01:00[Europe/London]")
+        val second = ZonedDateTime.parse("2026-10-25T01:30Z[Europe/London]")
+        assertEquals(second, WakeResolver.nextOccurrence(90, first))
+        assertEquals(second, WakeResolver.nextOccurrence(90, second))
+        val spring = at(2026, 3, 29, 0, 30)
+        assertEquals(at(2026, 3, 29, 2, 30), WakeResolver.nextOccurrence(90, spring))
     }
 }

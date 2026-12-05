@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bedding_optional">Bedding · optional</string>
+    <string name="bedding_cloud_sheet">Cloud Sheet</string>
+    <string name="bedding_under_duvet">Airflow under duvet</string>
+    <string name="bedding_skip">Skip tag</string>
+    <string name="checkin_edit">Edit check-in</string>
+    <string name="checkin_save">Save check-in</string>
+    <string name="temporary_change_heading">Temporary change</string>
+    <string name="temporary_review_change">Review change</string>
+    <string name="temporary_resume_profile">Resume %1$s afterwards.</string>
+    <string name="scheduled_bedtime_preview">Next scheduled bedtime</string>
+    <string name="wake_profile_fallback_at">Profile wake %1$s</string>
+</resources>

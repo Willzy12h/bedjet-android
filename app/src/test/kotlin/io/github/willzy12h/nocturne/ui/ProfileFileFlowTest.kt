@@ -1,8 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
@@ -63,7 +63,7 @@ class ProfileFileFlowTest {
     private val output = AtomicReference<ByteArray?>()
     private lateinit var original: Profile
     private lateinit var before: BackupBundle
-    private val uri = Uri.parse("content://test/profile.json")
+    private val uri = writableTestDocument("profile.json")
 
     @Before fun setup() {
         graph = graphs.fresh { Graph(app, repositoryFactory = { scope, now ->
@@ -108,6 +108,7 @@ class ProfileFileFlowTest {
     private fun requestCode(action: String): Int {
         val launch = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
         assertEquals(action, launch.intent.action)
+        if (action == Intent.ACTION_CREATE_DOCUMENT) assertTrue(launch.intent.hasCategory(Intent.CATEGORY_OPENABLE))
         return launch.requestCode
     }
     private fun deliver(code: Int) {

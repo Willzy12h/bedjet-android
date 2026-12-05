@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -53,9 +54,9 @@ fun PalettePicker(label: String, selected: Palette, tagPrefix: String, inUse: Bo
     val order = Palette.entries.sortedBy { if (it.tokens.dark == night) 0 else 1 }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionLabel(label, Modifier.padding(start = 2.dp).semantics { heading() })
+            Text(label, Modifier.weight(1f, fill = false).semantics { heading() }, color = tokens.ink, style = MaterialTheme.typography.titleLarge)
             if (inUse) Text(stringResource(R.string.appearance_in_use), Modifier.testTag("$tagPrefix-palette-in-use"),
-                color = tokens.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                color = tokens.readableText(tokens.accent), style = MaterialTheme.typography.bodyMedium)
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
             .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)
@@ -67,8 +68,8 @@ fun PalettePicker(label: String, selected: Palette, tagPrefix: String, inUse: Bo
                     val swatch = palette.tokens
                     val isSelected = palette == selected
                     Canvas(
-                        Modifier.size(44.dp)
-                            .testTag("$tagPrefix-palette-${palette.name}")
+                        Modifier.size(48.dp)
+                            .testTag("$tagPrefix-palette-${palette.name}").nocturneFocusRing(inside = true)
                             .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(palette) })
                             .semantics { contentDescription = name },
                     ) {

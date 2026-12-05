@@ -4,7 +4,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Button
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.height
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -78,6 +78,7 @@ import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.R
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -150,7 +151,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
     var quickDefaultsOpen by remember { mutableStateOf(false) }
     var licencesOpen by remember { mutableStateOf(false) }
     var confirmResetControls by remember { mutableStateOf(false) }
-    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::export) }
+    val exporter = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri -> uri?.let(model::export) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::import) }
 
     pendingTheme?.let { requested ->
@@ -164,21 +165,23 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             dismissButton = { TextButton(onClick = { pendingTheme = null }) { Text(stringResource(R.string.feature_cancel)) } })
     }
 
-    // Sleep (the nights' history) has its own lazy list, so it replaces the settings column rather than nesting in it.
+    val homeScroll = rememberScrollState()
+    // Night history owns its lazy list and replaces the settings column.
     if (page == "sleep") {
         HistoryScreen(model, modifier, onBack = { page = "home" }, onOpenPage = { page = it })
         return
     }
     var alarmDetails by rememberSaveable { mutableStateOf(false) }
-    val settingsScroll = rememberScrollState()
+    val settingsScroll = if (page == "home") homeScroll else key(page) { rememberScrollState() }
     var settingsViewportHeight by remember { mutableIntStateOf(0) }
-    Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(16.dp).padding(bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(16.dp).padding(bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (page == "home") {
-            Text(stringResource(R.string.settings_title), color = paletteTokens.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.settings_title), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.semantics { heading() })
             SettingsHome(model) { page = it }
         } else Column {
             AccentLink("‹ " + stringResource(R.string.settings_nav_back), { page = "home" }, Modifier.testTag("settings-back"), fontSize = 15.sp)
-            Text(stringResource(pageTitle(page)), color = paletteTokens.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+            Text(stringResource(pageTitle(page)), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
         }
         if (page == "permissions") OutlinedButton(onClick = model::openSetupChecklist, modifier = Modifier.testTag("open-setup-checklist")) {
@@ -219,12 +222,18 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                 DayNightBar(settings.scheduledDarkMinute, settings.scheduledLightMinute)
                 Text(stringResource(R.string.settings_scheduled_help), color = paletteTokens.ink2, fontSize = 12.5.sp)
             }
-            val darkNow = settings.isDarkTheme(model.now(), systemDark)
-            PalettePicker(stringResource(R.string.settings_night_palette), settings.nightPalette, "night", inUse = darkNow) { palette ->
+            val nightSlot = LocalNightPaletteSlot.current
+            val shown = LocalRenderedPalette.current
+            val heldDark = shown != (if (nightSlot) settings.nightPalette else settings.dayPalette)
+            if (heldDark) Text(stringResource(R.string.appearance_held_dark, stringResource(paletteName(shown))),
+                color = paletteTokens.ink2, fontSize = 13.sp)
+            PalettePicker(stringResource(R.string.settings_night_palette), settings.nightPalette, "night",
+                inUse = shown == settings.nightPalette && (nightSlot || heldDark)) { palette ->
                 if (settings.isDarkTheme(model.now(), systemDark)) chooseAppearance(settings.copy(nightPalette = palette))
                 else saveAppearance(settings.copy(nightPalette = palette))
             }
-            PalettePicker(stringResource(R.string.settings_day_palette), settings.dayPalette, "day", inUse = !darkNow) { palette ->
+            PalettePicker(stringResource(R.string.settings_day_palette), settings.dayPalette, "day",
+                inUse = shown == settings.dayPalette && (!nightSlot || heldDark)) { palette ->
                 if (!settings.isDarkTheme(model.now(), systemDark)) chooseAppearance(settings.copy(dayPalette = palette))
                 else saveAppearance(settings.copy(dayPalette = palette))
             }
@@ -510,7 +519,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
 }
 
 private data class SettingsDestination(val id: String, val label: String, val subtitle: String, val icon: Int,
-    val iconColor: Color? = null, val ok: Boolean = false)
+    val iconColor: Color? = null)
 
 @Composable
 private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
@@ -544,50 +553,66 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
     }
     val allowed = checks.count { it.ok }
     val health = settings.platform.healthSleepOverlay
-    val green = if (tokens.dark) Color(0xFF4CD889) else Color(0xFF1F9D57)
     val groups = listOf(
-        listOf(SettingsDestination("bedjet", name?.let { stringResource(R.string.parity_settings_bedjet_named, it) } ?: stringResource(R.string.settings_nav_bedjet),
-            stringResource(R.string.parity_settings_slot, bedjetState, slot), R.drawable.ic_nc_bt, tokens.cool)),
-        listOf(SettingsDestination("night", stringResource(R.string.settings_nav_night),
+        R.string.settings_group_bedside to listOf(
+            SettingsDestination("bedjet", name?.let { stringResource(R.string.parity_settings_bedjet_named, it) } ?: stringResource(R.string.settings_nav_bedjet),
+                stringResource(R.string.parity_settings_slot, bedjetState, slot), R.drawable.ic_nc_bt),
+            SettingsDestination("appearance", stringResource(R.string.settings_nav_appearance),
+                "${stringResource(themeName(settings.themeMode))} · $palettes", R.drawable.ic_nc_sun),
+            SettingsDestination("notifications", stringResource(R.string.settings_nav_notifications),
+                if (notices.isEmpty()) stringResource(R.string.parity_settings_no_notices)
+                else pluralStringResource(R.plurals.parity_settings_notices, notices.size, notices.size), R.drawable.ic_nc_bell),
+        ),
+        R.string.settings_group_night_planning to listOf(
+            SettingsDestination("night", stringResource(R.string.settings_nav_night),
                 stringResource(R.string.parity_settings_night,
                     stringResource(if (settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE || settings.alarmPackages.isEmpty())
                         R.string.parity_settings_alarm_ignored else R.string.parity_settings_clock_alarm),
                     stringResource(if (autoStart) R.string.parity_settings_on else R.string.parity_settings_off).lowercase()), R.drawable.ic_nc_alarm),
-            SettingsDestination("appearance", stringResource(R.string.settings_nav_appearance),
-                "${stringResource(themeName(settings.themeMode))} · $palettes", R.drawable.ic_nc_sun),
+            SettingsDestination("sleep", stringResource(R.string.settings_nav_sleep),
+                if (nights == 0) stringResource(R.string.settings_sleep_none)
+                else pluralStringResource(R.plurals.settings_sleep_nights, nights, nights), R.drawable.ic_nc_moon),
+            SettingsDestination("health", stringResource(R.string.settings_nav_health),
+                stringResource(if (health) R.string.parity_settings_on else R.string.parity_settings_off), R.drawable.ic_nc_heart),
+        ),
+        R.string.settings_group_app_data to listOf(
             SettingsDestination("permissions", stringResource(R.string.settings_nav_permissions),
                 if (allowed == checks.size) pluralStringResource(R.plurals.parity_settings_all_allowed, checks.size, checks.size)
                 else pluralStringResource(R.plurals.parity_settings_some_allowed, allowed, allowed, checks.size),
-                R.drawable.ic_nc_shield, if (allowed == checks.size) green else tokens.warn, ok = allowed == checks.size)),
-        listOf(SettingsDestination("backups", stringResource(R.string.settings_nav_backups), stringResource(R.string.parity_settings_backups), R.drawable.ic_nc_box),
-            SettingsDestination("notifications", stringResource(R.string.settings_nav_notifications),
-                if (notices.isEmpty()) stringResource(R.string.parity_settings_no_notices)
-                else pluralStringResource(R.plurals.parity_settings_notices, notices.size, notices.size), R.drawable.ic_nc_bell),
-            SettingsDestination("sleep", stringResource(R.string.settings_nav_sleep),
-                if (nights == 0) stringResource(R.string.settings_sleep_none)
-                else pluralStringResource(R.plurals.settings_sleep_nights, nights, nights), R.drawable.ic_nc_moon, tokens.accent),
-            SettingsDestination("health", stringResource(R.string.settings_nav_health),
-                stringResource(if (health) R.string.parity_settings_on else R.string.parity_settings_off), R.drawable.ic_nc_heart)),
-        listOf(SettingsDestination("about", stringResource(R.string.settings_nav_about),
-            stringResource(R.string.parity_settings_about, model.version), R.drawable.ic_nc_info)),
+                R.drawable.ic_nc_shield, if (allowed == checks.size) tokens.connected else tokens.warn),
+            SettingsDestination("backups", stringResource(R.string.settings_nav_backups), stringResource(R.string.parity_settings_backups), R.drawable.ic_nc_box),
+            SettingsDestination("about", stringResource(R.string.settings_nav_about),
+                stringResource(R.string.parity_settings_about, model.version), R.drawable.ic_nc_info),
+        ),
     )
-    groups.forEach { group ->
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
-            .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)) {
-            group.forEachIndexed { index, destination ->
-                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.hairline)
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("settings-page-${destination.id}")
-                    .clickable(role = Role.Button) { open(destination.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tokens.surface2), contentAlignment = Alignment.Center) {
-                        Icon(painterResource(destination.icon), null, Modifier.size(20.dp), tint = destination.iconColor ?: tokens.ink2)
+    val configuration = LocalConfiguration.current
+    val compactRows = configuration.screenWidthDp <= 360 && configuration.fontScale >= 1.5f
+    val shape = RoundedCornerShape(18.dp)
+    groups.forEach { (title, destinations) ->
+        Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(title), color = tokens.ink, style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() })
+            Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, tokens.outline, shape)) {
+                destinations.forEachIndexed { index, destination ->
+                    if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.hairline)
+                    Row(Modifier.fillMaxWidth().testTag("settings-page-${destination.id}").nocturneFocusRing(inside = true)
+                        .clickable(role = Role.Button) { open(destination.id) }
+                        .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!compactRows) Box(Modifier.size(40.dp).testTag("settings-icon-${destination.id}")
+                            .background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(painterResource(destination.icon), null, Modifier.size(22.dp),
+                                tint = tokens.visible(destination.iconColor ?: tokens.accent, tokens.surface.compositeOver(tokens.ground)))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(destination.label, color = tokens.ink, style = MaterialTheme.typography.labelLarge)
+                            Text(destination.subtitle, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Icon(painterResource(R.drawable.ic_nc_chevron_next), null, Modifier.size(16.dp)
+                            .testTag("settings-chevron-${destination.id}"), tint = tokens.ink2)
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(destination.label, color = tokens.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(destination.subtitle, color = tokens.ink2, fontSize = 14.sp)
-                    }
-                    if (destination.ok) Icon(painterResource(R.drawable.ic_nc_check), null, Modifier.size(18.dp), tint = green)
-                    Text(stringResource(R.string.settings_nav_chevron), color = tokens.ink2, fontSize = 16.sp)
                 }
             }
         }
@@ -605,19 +630,19 @@ private fun themeName(mode: ThemeMode) = when (mode) {
 @Composable
 private fun Group(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel(title, modifier.semantics { heading() })
+        Text(title, modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = paletteTokens.ink)
         SettingsCard(content = content)
     }
 }
 
-/** The design's settings card: surface, radius 18, the palette's edge. */
+/** Shared surface for settings within a destination. */
 @Composable
-private fun SettingsCard(spacing: Int = 10, content: @Composable () -> Unit) {
+private fun SettingsCard(spacing: Int = 12, content: @Composable () -> Unit) {
     val tokens = paletteTokens
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
         .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)
-        .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(spacing.dp)) {
-        ProvideTextStyle(TextStyle(color = tokens.ink2, fontSize = 14.sp, lineHeight = 20.sp)) { content() }
+        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(spacing.dp)) {
+        ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(color = tokens.ink2)) { content() }
     }
 }
 

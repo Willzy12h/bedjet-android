@@ -1,7 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,7 +28,7 @@ internal fun DiagnosticsExport(model: AppViewModel) {
     var reviewedReport by rememberSaveable { mutableStateOf<String?>(null) }
     var choosingFile by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val picker = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri ->
         choosingFile = false
         if (uri != null) {
             reviewedReport?.let { model.exportReviewedDiagnostics(uri, it) }

@@ -86,8 +86,8 @@ class HistoryRevisionsTest {
         compose.navTab("History")
         compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50)); compose.onAllNodesWithText("Mine", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Mine", substring = true).performClick()
-        compose.onNodeWithText(s(R.string.history_revision, 1, "07:00", compose.activity.resources.getQuantityString(R.plurals.history_steps, 2, 2))).assertExists()
-        compose.onNodeWithText(s(R.string.history_revision, 2, "06:30", compose.activity.resources.getQuantityString(R.plurals.history_steps, 2, 2))).assertExists()
+        compose.onNodeWithText(s(R.string.history_revision, 1, Format.dayClock("2026-10-23T07:00Z"), compose.activity.resources.getQuantityString(R.plurals.history_steps, 2, 2))).assertExists()
+        compose.onNodeWithText(s(R.string.history_revision, 2, Format.dayClock("2026-10-23T06:30Z"), compose.activity.resources.getQuantityString(R.plurals.history_steps, 2, 2))).assertExists()
         compose.onNodeWithText(s(R.string.history_curve_applied)).assertExists()
         compose.onNode(hasText(s(R.string.event_retimed), substring = true) and hasText("Alarm moved to 06:30", substring = true)).assertExists()
     }

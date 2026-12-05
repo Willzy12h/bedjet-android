@@ -23,10 +23,10 @@ internal fun headerConnection(demo: Boolean, selected: Boolean, released: Boolea
     else -> HeaderConnection.DISCONNECTED
 }
 
-/** Fixed high-contrast symbol colours; the accompanying text uses onSurface, never colour alone. */
-internal fun connectionSymbolColour(state: HeaderConnection, dark: Boolean): Color = when (state) {
-    HeaderConnection.CONNECTED -> if (dark) Color(0xFF5ED39A) else Color(0xFF146C2E)
-    HeaderConnection.CONNECTING -> if (dark) Color(0xFFFFD166) else Color(0xFF735500)
-    HeaderConnection.BLUETOOTH_OFF -> if (dark) Color(0xFFFF9BA3) else Color(0xFFAF2030)
-    else -> if (dark) Color(0xFFA3ACC6) else Color(0xFF4F5A73)
+/** A status dot is always accompanied by the explicit connection text. */
+internal fun connectionSymbolColour(state: HeaderConnection, tokens: PaletteTokens): Color = when (state) {
+    HeaderConnection.CONNECTED -> tokens.visible(tokens.connected)
+    HeaderConnection.CONNECTING -> tokens.visible(tokens.warn)
+    HeaderConnection.BLUETOOTH_OFF -> tokens.visible(tokens.outOfReach)
+    HeaderConnection.DISCONNECTED, HeaderConnection.DEMO -> tokens.ink2
 }

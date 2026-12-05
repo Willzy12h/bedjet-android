@@ -1,0 +1,34 @@
+<resources>
+    <string name="remote_operating_mode">Operating mode</string>
+    <string name="remote_fine_adjustments">Fine adjustments</string>
+    <string name="remote_target_temperature">Target temperature</string>
+    <string name="remote_run_duration">Run duration</string>
+    <string name="remote_reported_remaining">%1$s remaining</string>
+    <string name="remote_fixed_turbo">Fixed in Turbo</string>
+    <string name="remote_boost_then_off">Turbo %1$s, then Off</string>
+    <string name="remote_boost_then_heat">Turbo %1$s, then Heat %2$s</string>
+    <string name="remote_boost_details">Boost details</string>
+    <string name="remote_boost_start">Start Boost</string>
+    <string name="remote_boost_first">First · %1$s</string>
+    <string name="remote_boost_then">Then · %1$s</string>
+    <string name="remote_boost_finish">Then · Off</string>
+    <string name="remote_device_report">BedJet report</string>
+    <string name="remote_report_target">Reported target · %1$s</string>
+    <string name="remote_report_age">Last report · %1$s</string>
+    <string name="remote_step_c">0.5°C</string>
+    <string name="remote_step_f">0.9°F</string>
+    <string name="remote_step_down">−%1$s</string>
+    <string name="remote_step_up">+%1$s</string>
+    <string name="remote_decrease">Decrease %1$s by %2$s</string>
+    <string name="remote_increase">Increase %1$s by %2$s</string>
+    <string name="remote_details">Details</string>
+    <string name="remote_close">Close</string>
+    <string name="remote_boost_profile_limit">Boost exceeds the current profile limits.</string>
+    <string name="remote_last_target">Last reported target · %1$s</string>
+    <string name="remote_duration_preview">Finishes %1$s · %2$s</string>
+    <string name="remote_stale_controls">Last reported settings. Waiting for a fresh BedJet reading.</string>
+    <string name="remote_night_running">A night is running.</string>
+    <string name="remote_duration_max_prefix">Max ·</string>
+    <string name="remote_boost_return">A temporary Boost returns to your night afterwards. Ending the night runs Boost and then turns Off.</string>
+    <string name="remote_report_age_unavailable">Last report time unavailable</string>
+</resources>

@@ -30,7 +30,7 @@ class UatHeaderStatesTest {
     }
     @Test fun allConnectionSymbolsExceedThreeToOneContrastInEveryPalette() {
         for (palette in Palette.entries) for (state in HeaderConnection.entries) {
-            val symbol = connectionSymbolColour(state, palette.tokens.dark)
+            val symbol = connectionSymbolColour(state, palette.tokens)
             val background = palette.tokens.ground
             val a = symbol.compositeOver(background).luminance(); val b = background.luminance()
             assertTrue("$palette $state", (maxOf(a,b)+.05f)/(minOf(a,b)+.05f) >= 3f)

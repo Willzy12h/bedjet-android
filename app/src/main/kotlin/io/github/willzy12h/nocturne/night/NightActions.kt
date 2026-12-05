@@ -456,8 +456,11 @@ class NightActions(private val graph: Graph) {
             if (profile == null) return refused(if (request.profileId == null) R.string.runtime_add_profile else R.string.runtime_profile_deleted)
             if (request.reviewedProfileHash != null && request.reviewedProfileHash != reviewedProfileHash(profile))
                 return stale(R.string.shortcut_changed)
-            advanceGeneration()
             val s = repo.settings.value
+            if (request.reviewedWakeOverride != null &&
+                (s.resolveWakeOverride(graph.now())?.wakeAt != request.reviewedWakeOverride || repo.tonightsProfile()?.id != profile.id))
+                return stale(R.string.runtime_wake_night_changed)
+            advanceGeneration()
             val old = repo.activeNight.value
             val alarm = AlarmSource.describe(context, s)
             val explicit = s.resolveWakeOverride(graph.now())
@@ -2035,10 +2038,16 @@ class NightActions(private val graph: Graph) {
         }
         reconcile()
     }
-    suspend fun setWakeOverride(wake: ZonedDateTime?, expected: NightIdentity? = repo.activeNight.value?.identity): CommandOutcome =
-        owned(text(R.string.runtime_override_label), repo.settings.value.deviceId(), if (expected != null) MIN_BUDGET_MS else 0) {
+    suspend fun setWakeOverride(wake: ZonedDateTime?, expected: NightIdentity? = repo.activeNight.value?.identity,
+        target: String? = repo.settings.value.deviceId(), startAfterSave: CommandRequest? = null): CommandOutcome =
+        owned(text(R.string.runtime_override_label), target, if (expected != null) MIN_BUDGET_MS else 0) {
         val n = repo.activeNight.value
         if (n?.identity != expected) return@owned stale()
+        if (startAfterSave != null) {
+            val profile = repo.tonightsProfile()
+            if (n != null || profile == null || profile.id != startAfterSave.profileId ||
+                reviewedProfileHash(profile) != startAfterSave.reviewedProfileHash) return@owned stale(R.string.shortcut_changed)
+        }
         if (n?.isNap == true) return@owned refused(R.string.nap_fixed_wake)
         if (n?.isTestRun == true) return@owned refused(R.string.short_test_fixed_plan)
         if (n != null && (n.confidence != Confidence.CONFIRMED || n.trackingManual)) return@owned refused(R.string.runtime_reconcile_needed)

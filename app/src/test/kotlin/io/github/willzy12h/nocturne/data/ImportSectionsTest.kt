@@ -29,10 +29,11 @@ class ImportSectionsTest {
 
     @Test fun settingsPreviewDistinguishesProtectedLocalPreferencesFromImportedChanges() {
         val current = bundle().copy(settings = Settings(targetDevice = device, tonightChoice = TonightChoice("local", at)))
-        val incoming = bundle().copy(settings = Settings(fahrenheit = true, targetDevice = "ble:11:22:33:44:55:66",
+        val incoming = bundle().copy(settings = Settings(fahrenheit = true, simpleView = false, targetDevice = "ble:11:22:33:44:55:66",
             tonightChoice = TonightChoice("foreign", at)))
         val result = current.copy(settings = current.settings.copy(fahrenheit = true))
         val entries = importSections(current, incoming, result).first { it.area == ImportArea.SETTINGS }.entries.associateBy { it.id }
+        assertFalse("Retired display preferences do not appear in a restore", "simpleView" in entries)
         assertEquals(ImportDisposition.REPLACED, entries.getValue("fahrenheit").disposition)
         assertEquals(ImportDisposition.PRESERVED, entries.getValue("targetDevice").disposition)
         assertEquals(ImportDisposition.PRESERVED, entries.getValue("tonightChoice").disposition)

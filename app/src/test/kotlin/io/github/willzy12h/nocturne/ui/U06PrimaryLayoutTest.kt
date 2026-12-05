@@ -144,19 +144,25 @@ class U06PrimaryLayoutTest(look: U06Look) {
             .performSemanticsAction(SemanticsActions.Dismiss) { assertTrue(it()) }
         ui.waitUntil { ui.compose.onAllNodesWithText(warmFeedback).fetchSemanticsNodes().isEmpty() }
         ui.tab(ui.s(R.string.tab_remote))
-        ui.waitUntil { ui.compose.onAllNodesWithText(ui.s(R.string.remote_run_for)).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil { ui.compose.onAllNodesWithText(ui.s(R.string.remote_run_duration)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("The unit limits 40°C Heat at 30% fan to two hours", 120, graph.link.status.value?.maxRuntimeMinutes)
         withAndWithoutFeedback {
             listOf(R.string.mode_cool, R.string.mode_heat, R.string.mode_long_heat,
                 R.string.mode_turbo, R.string.mode_dry, R.string.mode_off).forEach { ui.control(ui.s(it)) }
-            listOf(15, 30).forEach { ui.control(ui.s(R.string.minutes_short, it)) }
+            listOf(15, 30, 45).forEach { ui.control(ui.s(R.string.minutes_short, it)) }
             listOf(1, 2).forEach { ui.control(ui.s(R.string.duration_hours, it)) }
             listOf(4, 8).forEach {
                 ui.compose.onAllNodes(hasText(ui.s(R.string.duration_hours, it)) and hasClickAction()).assertCountEquals(0)
             }
-            // Boost lives on Tonight's Quick Presets only; Remote has no Boost of its own.
-            ui.compose.onNodeWithTag("quick-mode-BOOST").assertDoesNotExist()
+            ui.checkControl(ui.compose.onNodeWithTag("remote-boost-details"), "Boost details").assertHasClickAction()
         }
+        ui.control(ui.s(R.string.minutes_short, 45)).performClick()
+        ui.waitUntil {
+            val report = graph.link.latestSourcedStatus()?.status
+            !ui.model.busy.value && report?.mode == Mode.HEAT && report.remainingSeconds in 45 * 60 - 5..45 * 60
+        }
+        ui.control(ui.s(R.string.mode_off)).performClick()
+        ui.waitUntil { !ui.model.busy.value && graph.link.latestSourcedStatus()?.status?.mode == Mode.STANDBY }
     }
 
     @PrimarySeed(PrimaryScenario.IDLE)

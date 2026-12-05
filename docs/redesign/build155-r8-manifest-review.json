@@ -1,0 +1,54 @@
+{
+  "r8": {
+    "usage_sha256": "d111c48ecb68c6fb9f36f2c78e25fbcf9ebff12eb8f6e9c11098b03c5eeef2bb",
+    "mapping_sha256": "d34fbf5e56fafdd05bc84fd582490f251541ced12d623e3f7cb1fd40fd748599",
+    "classRemoved": {
+      "com.google.common.io.Files": true,
+      "com.google.common.io.FileBackedOutputStream": true,
+      "com.google.common.collect.CompactHashMap": true,
+      "com.google.common.collect.CompactHashSet": true,
+      "com.google.common.collect.MapMakerInternalMap": true
+    },
+    "classMapped": {
+      "com.google.common.io.Files": false,
+      "com.google.common.io.FileBackedOutputStream": false,
+      "com.google.common.collect.CompactHashMap": false,
+      "com.google.common.collect.CompactHashSet": false,
+      "com.google.common.collect.MapMakerInternalMap": false
+    },
+    "passed": true
+  },
+  "release_manifest": {
+    "equal": {
+      "package": true,
+      "sdk": true,
+      "application": true,
+      "uses_permissions": true,
+      "defined_permissions": true,
+      "components": true
+    },
+    "candidate_gate_pass": true,
+    "requested_permissions": 13,
+    "components": 44,
+    "exported": 14,
+    "application": {
+      "name": "io.github.willzy12h.nocturne.App",
+      "allowBackup": "false",
+      "appComponentFactory": "androidx.core.app.CoreComponentFactory",
+      "dataExtractionRules": "@xml/data_extraction_rules",
+      "extractNativeLibs": "false",
+      "fullBackupContent": "@xml/backup_rules",
+      "icon": "@mipmap/ic_launcher",
+      "label": "@string/app_name",
+      "theme": "@style/Theme.Nocturne"
+    },
+    "versionName": "1.3.0-beta.1-permanent-test.155",
+    "versionCode": "20261282"
+  },
+  "compiled_apk": {
+    "sha256": "f391d1df76965001ab82af9493d07516d42c573b238412de816d02b5fa168f2a",
+    "baseline_sha256": "322947f6ece3572b3078441b458fa0a39b1897da7fcb62846f25f3553f16e204",
+    "permissions_equal": true,
+    "manifest_equal_excluding_version_and_resource_ids": true
+  }
+}

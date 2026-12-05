@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
@@ -19,10 +21,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.sp
 import io.github.willzy12h.nocturne.R
 import androidx.compose.foundation.rememberScrollState
@@ -33,11 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SettingsRemote
-import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,12 +63,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -191,10 +190,10 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
     var parkedDrafts by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // Tonight's "Restore" opens Settings at the snapshots.
     var backupsRequest by remember { mutableIntStateOf(0) }
-    // Tapping Settings while already on it returns to its home, out of any page such as Sleep.
+    // Tapping Settings while already on it returns to its home, out of any page such as Night history.
     var settingsHomeRequest by remember { mutableIntStateOf(0) }
     var alarmsRequest by remember { mutableIntStateOf(0) }
-    // Tonight's "Last night" card opens Settings at the Sleep page.
+    // Tonight's "Last night" card opens Settings at Night history.
     var sleepRequest by remember { mutableIntStateOf(0) }
     val editDraft: (Profile, Boolean) -> Unit = { profile, futureStartsOnly ->
         val parked = parkedDrafts.firstOrNull { Json.decodeFromString<ProfileDraft>(it).original.id == profile.id }
@@ -262,7 +261,21 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
     }
     Scaffold(
         topBar = {
-            Box(Modifier.fillMaxWidth().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                val tokens = paletteTokens
+                Row(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Row(Modifier.heightIn(min = 56.dp).nocturneFocusRing(inside = true).clickable(role = Role.Button,
+                        onClickLabel = stringResource(R.string.tab_tonight)) { closeSchedule(); tab = Tab.TONIGHT },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(32.dp).background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_nc_moon), null,
+                                Modifier.size(22.dp), tint = tokens.visible(tokens.accent))
+                        }
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
+                    }
+                }
+                HorizontalDivider(color = tokens.outline)
                 ConnectionActionStatus(model, Modifier.widthIn(max = MaxContentWidth).padding(horizontal = 16.dp))
             }
         },
@@ -303,25 +316,49 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
                     }) { Text(androidx.compose.ui.res.stringResource(io.github.willzy12h.nocturne.R.string.main_resume_draft)) }
                 }
                 val tokens = paletteTokens
-                NavigationBar(containerColor = tokens.ground, tonalElevation = 0.dp,
-                    modifier = Modifier.drawBehind {
-                        drawLine(tokens.hairline, androidx.compose.ui.geometry.Offset(0f, 0f),
-                            androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
-                    }.testTag("main-navigation")) {
-                    Tab.entries.forEach {
-                        val label = androidx.compose.ui.res.stringResource(it.label)
-                        NavigationBarItem(
-                            selected = tab == it,
-                            onClick = { if (tab == it && it == Tab.SETTINGS) settingsHomeRequest++; closeSchedule(); tab = it },
-                            modifier = if (compactNavigation) Modifier.semantics { contentDescription = label } else Modifier,
-                            icon = { Icon(androidx.compose.ui.res.painterResource(it.icon), null, Modifier.size(22.dp)) },
-                            label = if (compactNavigation) null else { { Text(label, fontSize = 12.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) } },
-                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                                selectedIconColor = tokens.ink, selectedTextColor = tokens.ink,
-                                unselectedIconColor = tokens.ink2, unselectedTextColor = tokens.ink2,
-                                indicatorColor = Color.Transparent),
-                        )
+                val chooseTab: (Tab) -> Unit = { chosen ->
+                    if (tab == chosen && chosen == Tab.SETTINGS) settingsHomeRequest++
+                    closeSchedule()
+                    tab = chosen
+                }
+                val navigation = Modifier.fillMaxWidth().background(tokens.ground).drawBehind {
+                    drawLine(tokens.outline, androidx.compose.ui.geometry.Offset.Zero,
+                        androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
+                }.testTag("main-navigation")
+                val selectedFill = tokens.accent.copy(alpha = .15f).compositeOver(tokens.ground)
+                val selectedInk = tokens.readableText(tokens.accent, selectedFill)
+                if (compactNavigation) {
+                    Column(navigation.navigationBarsPadding().selectableGroup().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Tab.entries.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth()) {
+                                pair.forEach { item ->
+                                    val selected = tab == item
+                                    Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                                        .background(if (selected) selectedFill else tokens.ground, RoundedCornerShape(12.dp))
+                                        .nocturneFocusRing(inside = true).selectable(selected, role = Role.Tab) { chooseTab(item) }.padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                        Text(stringResource(item.label), color = if (selected) selectedInk else tokens.ink2,
+                                            textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    NavigationBar(containerColor = tokens.ground, tonalElevation = 0.dp, modifier = navigation) {
+                        Tab.entries.forEach { item ->
+                            NavigationBarItem(
+                                modifier = Modifier.nocturneFocusRing(inside = true),
+                                selected = tab == item, onClick = { chooseTab(item) },
+                                icon = { Icon(androidx.compose.ui.res.painterResource(item.icon), null, Modifier.size(24.dp)) },
+                                label = { Text(stringResource(item.label), style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+                                colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                    selectedIconColor = selectedInk, selectedTextColor = selectedInk,
+                                    unselectedIconColor = tokens.ink2, unselectedTextColor = tokens.ink2,
+                                    indicatorColor = selectedFill),
+                            )
+                        }
                     }
                 }
             }

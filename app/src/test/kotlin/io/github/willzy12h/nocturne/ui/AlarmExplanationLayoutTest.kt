@@ -19,7 +19,7 @@ class AlarmExplanationLayoutTest(private val look: U06Look) {
 
     @Test fun sourceExplanationRemainsCompleteAndActionableAt320DpAnd200Percent() {
         ui.checkControl(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake source explanation")
-            .assertTextEquals("No alarm found · using your profile wake")
+            .assertTextEquals("Android reported no next alarm · using your profile wake")
     }
 
     companion object {

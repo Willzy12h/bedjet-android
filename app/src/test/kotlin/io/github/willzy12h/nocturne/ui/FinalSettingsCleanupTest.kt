@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.store.BackupCodec
 import io.github.willzy12h.nocturne.notify.Notifications
@@ -23,6 +25,29 @@ class FinalSettingsCleanupTest {
     @get:Rule val rules = ui.rules
 
     private fun settings() = ui.tab("Settings")
+
+    @Test fun longSettingsRowsAndVisibleTabLabelsFitAtTwoHundredPercent() {
+        settings()
+        listOf("Night and wake-up", "Profiles and backups", "Night history").forEach { label ->
+            ui.checkLayout(ui.compose.onNodeWithText(label, useUnmergedTree = true), label)
+        }
+        val summary = ui.s(R.string.parity_settings_no_notices)
+        for (text in listOf(ui.s(R.string.settings_nav_notifications), summary)) {
+            val node = ui.compose.onNodeWithText(text, useUnmergedTree = true)
+            ui.checkLayout(node, text)
+            val results = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val layout = results.single()
+            Regex("\\S+").findAll(text).forEach { word ->
+                assertEquals("Keep '${word.value}' together", layout.getLineForOffset(word.range.first),
+                    layout.getLineForOffset(word.range.last))
+            }
+        }
+        listOf("Tonight", "Remote", "Profiles", "Settings").forEach { label ->
+            ui.compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("main-navigation")))
+                .assertIsDisplayed().assertHasClickAction()
+        }
+    }
 
     @Test fun theAlertsChannelDescribesOnlyTheRemainingNotificationFeatures() {
         val context = ui.compose.activity

@@ -83,7 +83,7 @@ class ProfileEditorInteractionTest {
         val curve = ui.compose.onNodeWithTag("night-curve")
         curve.performTouchInput { click(Offset(width * 0.03f, height / 2f)) }
         ui.compose.onNodeWithTag("curve-phase-detail").assertIsDisplayed()
-        ui.compose.onNodeWithTag("curve-phase-detail").assertTextContains("23:30–00:00", substring = true)
+        ui.compose.onNodeWithTag("curve-phase-detail").assertTextContains("22:30–23:00", substring = true)
         ui.compose.onNodeWithTag("curve-phase-detail").assertTextContains("22°C", substring = true)
     }
 

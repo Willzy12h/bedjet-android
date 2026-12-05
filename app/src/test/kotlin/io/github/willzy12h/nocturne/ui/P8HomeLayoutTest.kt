@@ -26,13 +26,18 @@ class P8HomeLayoutTest {
         assertTrue("Tonight's Start should precede Quick presets", startBounds.bottom < quickBounds.top)
     }
 
-    @Test fun liveTemperatureUsesTheProminentReadingStyle() {
+    @Test fun liveTemperatureIsCompactAndTheWakeTimeLeads() {
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
         val results = mutableListOf<TextLayoutResult>()
         ui.compose.onNodeWithTag("home-temperature", useUnmergedTree = true).performScrollTo()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         val style = results.single().layoutInput.style
-        assertEquals(64f, style.fontSize.value, .01f)
+        assertEquals(14f, style.fontSize.value, .01f)
+        val wakeLayouts = mutableListOf<TextLayoutResult>()
+        ui.compose.onNodeWithTag("tonight-hero-wake").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(wakeLayouts)
+        }
+        assertEquals(56f, wakeLayouts.single().layoutInput.style.fontSize.value, .01f)
         assertEquals(FontWeight.Bold, style.fontWeight)
     }
 }

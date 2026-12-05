@@ -71,6 +71,8 @@ internal fun importSections(current: BackupBundle, incoming: BackupBundle, resul
         val encoded = BackupCodec.json.encodeToJsonElement(Settings.serializer(), settings).jsonObject
         return buildMap {
             encoded.forEach { (key, value) ->
+                // Older backups retain this field, but it no longer changes any display preference.
+                if (key == "simpleView") return@forEach
                 if (key == "platform" && value is JsonObject) value.forEach { (name, child) ->
                     put("platform.$name", child)
                 } else put(key, value)

@@ -73,7 +73,7 @@ class RedesignHomeTest {
         ui.compose.onNodeWithTag("home-temperature", useUnmergedTree = true).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         assertEquals(Format.temp(expected, false), results.single().layoutInput.text.text)
-        assertTrue("Home reading should be prominent", results.single().layoutInput.style.fontSize.value >= 48f)
+        assertEquals("Air is a compact reading in the wake panel", 14f, results.single().layoutInput.style.fontSize.value, .01f)
         ui.compose.onNodeWithTag("home-reading-context", useUnmergedTree = true)
             .assertTextEquals("Air from the BedJet")
     }

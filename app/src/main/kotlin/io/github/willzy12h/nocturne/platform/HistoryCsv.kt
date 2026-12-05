@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.platform
 
+import io.github.willzy12h.nocturne.core.store.Bedding
 import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.core.store.RecordedStep
 import java.time.ZonedDateTime
@@ -60,7 +61,14 @@ object HistoryCsv {
                 emit("revision", r.start, r.wake, r.revision.toString())
                 r.steps.forEach { step(it, r.revision.toString()) }
             }
-            n.events.forEach { emit("event", it.at, detail="${it.kind}: ${it.detail}") }
+            n.events.forEach { event ->
+                val bedding = when (event.bedding) {
+                    Bedding.CLOUD_SHEET -> " · Cloud Sheet"
+                    Bedding.UNDER_DUVET -> " · Airflow under duvet"
+                    null -> ""
+                }
+                emit("event", event.at, detail = "${event.kind}: ${event.detail}$bedding")
+            }
             n.temperatures.forEach {
                 emit("room sample", it.at, temp=it.room)
                 emit("air sample", it.at, temp=it.air)

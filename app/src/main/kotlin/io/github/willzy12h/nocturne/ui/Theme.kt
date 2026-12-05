@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -107,7 +110,7 @@ fun PaletteTokens.materialScheme(): ColorScheme {
 
 fun PaletteTokens.nocturneColors(): NocturneColors = NocturneColors(
     dark = dark, cool = cool, heat = ember[1], gentleHeat = ember[0], turbo = ember[3],
-    dry = dry, idle = off, connected = if (dark) Color(0xFF5ED39A) else Color(0xFF1E8A55), accent = accent,
+    dry = dry, idle = off, connected = connected, accent = accent,
 )
 
 val MidnightInkColors = Palette.MIDNIGHT_INK.tokens.nocturneColors()
@@ -117,26 +120,38 @@ private val displayFont = FontFamily(Font(R.font.bricolage_bold, FontWeight.Bold
 private val bodyFont = FontFamily(Font(R.font.figtree_regular, FontWeight.Normal),
     Font(R.font.figtree_medium, FontWeight.Medium), Font(R.font.figtree_semibold, FontWeight.SemiBold),
     Font(R.font.figtree_bold, FontWeight.Bold))
+private val nocturneShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(24.dp),
+)
 private val baseTypography = Typography()
 private val nocturneTypography = baseTypography.copy(
-    displayLarge = baseTypography.displayLarge.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
+    displayLarge = baseTypography.displayLarge.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold,
+        fontSize = 56.sp, lineHeight = 60.sp, letterSpacing = (-2.8).sp),
     displayMedium = baseTypography.displayMedium.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
     displaySmall = baseTypography.displaySmall.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
-    headlineLarge = baseTypography.headlineLarge.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
+    headlineLarge = baseTypography.headlineLarge.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold,
+        fontSize = 36.sp, lineHeight = 40.sp, letterSpacing = (-1.6).sp),
     headlineMedium = baseTypography.headlineMedium.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
     headlineSmall = baseTypography.headlineSmall.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
-    titleLarge = baseTypography.titleLarge.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold),
-    titleMedium = baseTypography.titleMedium.copy(fontFamily = bodyFont),
-    titleSmall = baseTypography.titleSmall.copy(fontFamily = bodyFont),
-    bodyLarge = baseTypography.bodyLarge.copy(fontFamily = bodyFont),
-    bodyMedium = baseTypography.bodyMedium.copy(fontFamily = bodyFont),
-    bodySmall = baseTypography.bodySmall.copy(fontFamily = bodyFont),
-    labelLarge = baseTypography.labelLarge.copy(fontFamily = bodyFont),
-    labelMedium = baseTypography.labelMedium.copy(fontFamily = bodyFont),
-    labelSmall = baseTypography.labelSmall.copy(fontFamily = bodyFont),
+    titleLarge = baseTypography.titleLarge.copy(fontFamily = displayFont, fontWeight = FontWeight.Bold,
+        fontSize = 20.sp, lineHeight = 24.sp, letterSpacing = (-0.7).sp),
+    titleMedium = baseTypography.titleMedium.copy(fontFamily = bodyFont, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    titleSmall = baseTypography.titleSmall.copy(fontFamily = bodyFont, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    bodyLarge = baseTypography.bodyLarge.copy(fontFamily = bodyFont,
+        fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.sp),
+    bodyMedium = baseTypography.bodyMedium.copy(fontFamily = bodyFont,
+        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+    bodySmall = baseTypography.bodySmall.copy(fontFamily = bodyFont, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+    labelLarge = baseTypography.labelLarge.copy(fontFamily = bodyFont, fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.sp),
+    labelMedium = baseTypography.labelMedium.copy(fontFamily = bodyFont, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp),
+    labelSmall = baseTypography.labelSmall.copy(fontFamily = bodyFont, fontWeight = FontWeight.Medium,
+        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
 )
 
-val LocalPaletteTokens = staticCompositionLocalOf { Palette.MIDNIGHT_INK.tokens }
+internal val LocalRenderedPalette = staticCompositionLocalOf { Palette.MIDNIGHT_INK }
+internal val LocalNightPaletteSlot = staticCompositionLocalOf { true }
 val LocalNocturneColors = staticCompositionLocalOf { MidnightInkColors }
 
 /** Shared unit preference for curve descriptions; standalone previews default to Celsius. */
@@ -153,34 +168,36 @@ fun ThemeMode.isDark(systemDark: Boolean): Boolean = when (this) {
 @Composable
 fun NocturneTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
     val dark = mode.isDark(isSystemInDarkTheme())
-    NocturnePalette((if (dark) Palette.MIDNIGHT_INK else Palette.OVERCAST).tokens, content)
+    NocturnePalette(if (dark) Palette.MIDNIGHT_INK else Palette.OVERCAST, dark, content)
 }
 
 @Composable
 fun NocturneTheme(settings: Settings, at: ZonedDateTime, dark: Boolean? = null, paletteOverride: Palette? = null, content: @Composable () -> Unit) {
     val systemDark = isSystemInDarkTheme()
-    val palette = paletteOverride ?: if (dark == null) settings.palette(at, systemDark)
-        else if (dark) settings.nightPalette else settings.dayPalette
+    val nightSlot = dark ?: settings.isDarkTheme(at, systemDark)
+    val palette = paletteOverride ?: if (nightSlot) settings.nightPalette else settings.dayPalette
     CompositionLocalProvider(LocalTemperatureFahrenheit provides settings.fahrenheit) {
-        NocturnePalette(palette.tokens, content)
+        NocturnePalette(palette, nightSlot, content)
     }
 }
 
 @Composable
-private fun NocturnePalette(tokens: PaletteTokens, content: @Composable () -> Unit) {
+private fun NocturnePalette(palette: Palette, nightSlot: Boolean, content: @Composable () -> Unit) {
+    val tokens = palette.tokens
     val scheme = remember(tokens) { tokens.materialScheme() }
     val colors = remember(tokens) { tokens.nocturneColors() }
     CompositionLocalProvider(
-        LocalPaletteTokens provides tokens,
+        LocalRenderedPalette provides palette,
+        LocalNightPaletteSlot provides nightSlot,
         LocalNocturneColors provides colors,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = nocturneTypography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = nocturneTypography, shapes = nocturneShapes, content = content)
     }
 }
 
 /** The selected palette's tokens, from inside [NocturneTheme]. */
 val paletteTokens: PaletteTokens
-    @Composable @ReadOnlyComposable get() = LocalPaletteTokens.current
+    @Composable @ReadOnlyComposable get() = LocalRenderedPalette.current.tokens
 
 /** The palette's extra colours, from inside [NocturneTheme]. */
 val nocturneColors: NocturneColors

@@ -7,6 +7,8 @@ import io.github.willzy12h.nocturne.ui.openSettingsPage
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -300,7 +302,10 @@ class AppSmokeTest {
             compose.navTab("History")
             waitForText("Morning check-in", controller.get())
             compose.onNodeWithText("Morning check-in").performScrollTo().performClick()
-            compose.onNodeWithText("Just right").performClick()
+            val justRight = compose.onNode(hasText(s(R.string.checkin_just_right)) and hasAnyAncestor(isDialog()))
+            justRight.performClick()
+            justRight.assertIsSelected()
+            compose.onNode(hasText(s(R.string.checkin_save)) and hasAnyAncestor(isDialog())).assertIsEnabled().performClick()
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
                 graph.repository.history.value.any { night ->
@@ -342,21 +347,31 @@ class AppSmokeTest {
     @Test
     @Config(qualifiers = "w320dp-h891dp-xhdpi")
     fun largeTextNavigationKeepsEveryTabReachable() {
-        val navigation = compose.onNodeWithTag("main-navigation").fetchSemanticsNode().boundsInRoot
+        val bar = hasTestTag("main-navigation")
+        val navigation = compose.onNode(bar).fetchSemanticsNode().boundsInRoot
         val density = compose.activity.resources.displayMetrics.density
-        assertTrue("Compact navigation must fit in its bar", navigation.height <= 90f * density)
-        // Remote replaced History in the bar; Sleep (the nights' history) is under Settings.
-        listOf("Tonight", "Remote", "Profiles", "Settings").forEach { label ->
-            val destination = compose.onNodeWithContentDescription(label)
-            destination.assertIsDisplayed()
-            val bounds = destination.fetchSemanticsNode().boundsInRoot
-            assertTrue("$label is clipped by the navigation bar", bounds.top >= navigation.top && bounds.bottom <= navigation.bottom)
+        val labels = listOf("Tonight", "Remote", "Profiles", "Settings")
+        fun tab(label: String) = compose.onNode(hasAnyAncestor(bar) and hasClickAction() and hasText(label))
+        val bounds = labels.associateWith { label ->
+            tab(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.also { rect ->
+                assertTrue("$label must fit within the navigation bar", rect.left >= navigation.left &&
+                    rect.right <= navigation.right && rect.top >= navigation.top && rect.bottom <= navigation.bottom)
+                assertTrue("$label needs a full touch target", rect.height >= 48f * density && rect.width >= 48f * density)
+            }
+        }
+        val (first, second, third, fourth) = labels.map(bounds::getValue)
+        assertTrue("Each pair shares a row without overlap", first.top == second.top && first.right <= second.left &&
+            third.top == fourth.top && third.right <= fourth.left)
+        assertTrue("The two rows must not overlap", maxOf(first.bottom, second.bottom) <= minOf(third.top, fourth.top))
+        labels.forEach { label ->
+            val destination = tab(label)
             destination.performClick()
             compose.waitForIdle()
+            destination.assertIsSelected()
             when (label) {
                 "Tonight" -> compose.onNodeWithText("Start night now").performScrollTo().assertIsDisplayed()
                 "Profiles" -> compose.onNodeWithTag("profiles-new", useUnmergedTree = true).assertIsDisplayed()
-                "Remote" -> compose.onNodeWithText("Remote", useUnmergedTree = true).assertExists()
+                "Remote" -> compose.onNodeWithTag("remote-report-strip").assertIsDisplayed()
                 "Settings" -> compose.onNodeWithTag("settings-page-bedjet").assertIsDisplayed()
             }
         }

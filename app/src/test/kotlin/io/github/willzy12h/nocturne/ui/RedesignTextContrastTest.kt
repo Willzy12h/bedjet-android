@@ -285,7 +285,7 @@ class RedesignTextContrastTest {
             ui.compose.runOnIdle { palette.value = choice }
             ui.compose.waitForIdle()
             val t = choice.tokens
-            checkText("$choice profile action", layout(ui.s(R.string.parity_start)), t.surface.compositeOver(t.ground))
+            checkText("$choice profile action", layout(ui.s(R.string.profiles_use_tonight)), t.surface.compositeOver(t.ground))
         }
     }
 

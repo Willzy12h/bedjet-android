@@ -1,8 +1,8 @@
 package io.github.willzy12h.nocturne.data
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import android.app.Application
 import android.content.ContextWrapper
-import android.net.Uri
 import io.github.willzy12h.nocturne.core.store.BackupCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +32,7 @@ class ProfileShareRequestTest {
     @get:Rule val temp = TemporaryFolder()
     private val scopes = mutableListOf<CoroutineScope>()
     private var openedOutputs = 0
-    private val uri = Uri.parse("content://test/shared-profile.json")
+    private val uri = writableTestDocument("shared-profile.json")
     private val context by lazy {
         object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getFilesDir(): File = temp.root

@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import io.github.willzy12h.nocturne.R
@@ -41,6 +43,18 @@ class TonightLayoutTest {
         ui.waitUntil { ui.graph.link.status.value?.mode == io.github.willzy12h.nocturne.core.protocol.Mode.HEAT }
     }
 
+    @Test fun holdingHeatOpensItsEditorAndLeavesTheBedJetIdle() {
+        val heat = ui.compose.onNodeWithTag("quick-mode-HEAT")
+        val initialMode = ui.graph.link.status.value?.mode
+        heat.performScrollTo().performTouchInput { longClick() }
+        ui.compose.onNodeWithTag("quick-hours").assertExists()
+        ui.compose.onNodeWithText(ui.s(R.string.uat_quick_cancel)).performClick()
+        ui.compose.waitForIdle()
+        assertEquals(initialMode, ui.graph.link.status.value?.mode)
+        assertNull(ui.graph.actions.busy.value.runningLabel)
+        assertEquals(0, ui.graph.actions.busy.value.queuedCount)
+    }
+
     @Test fun wakeScrollsWithItsCardAndRemainsReachableOnTheRight() {
         val wake = ui.compose.onNodeWithTag("tonight-fixed-wake").performScrollTo()
         val before = wake.getUnclippedBoundsInRoot()
@@ -54,13 +68,22 @@ class TonightLayoutTest {
     }
 
     @Test fun detailExpansionSurvivesActivityRecreationAndCanCollapseAgain() {
+        val toggle = ui.compose.onNodeWithTag("tonight-detail-toggle")
+        fun assertToggle(state: Int, action: Int) {
+            val config = toggle.fetchSemanticsNode().config
+            assertEquals(ui.s(state), config[SemanticsProperties.StateDescription])
+            assertEquals(ui.s(action), config[SemanticsActions.OnClick].label)
+        }
+        assertToggle(R.string.weekly_collapsed, R.string.parity_show_detail)
         ui.compose.onNodeWithTag("night-timeline").assertDoesNotExist()
         ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("night-timeline").performScrollTo().assertIsDisplayed()
         ui.compose.activityRule.scenario.recreate()
+        assertToggle(R.string.weekly_expanded, R.string.parity_settings_hide_details)
         ui.compose.onNodeWithTag("night-timeline").performScrollTo().assertIsDisplayed()
         ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("night-timeline").assertDoesNotExist()
+        assertToggle(R.string.weekly_collapsed, R.string.parity_show_detail)
         ui.compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().assertIsDisplayed()
     }
 
@@ -119,7 +142,7 @@ class TonightLayoutTest {
         val selected = requireNotNull(ui.model.tonightsProfile())
         val renamed = selected.copy(name = "Renamed current profile")
         ui.compose.runOnUiThread { runBlocking { ui.graph.repository.saveProfile(renamed) } }
-        ui.compose.onNodeWithText(renamed.name, substring = true, ignoreCase = true).assertExists()
+        ui.compose.onNodeWithTag("tonight-profile-scope").assertTextContains(renamed.name, substring = true)
         ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("night-timeline").performScrollTo().performTouchInput {
             longClick(Offset(width / 2f, 24f))

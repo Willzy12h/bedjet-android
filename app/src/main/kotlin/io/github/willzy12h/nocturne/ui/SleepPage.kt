@@ -2,7 +2,6 @@ package io.github.willzy12h.nocturne.ui
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -734,7 +733,7 @@ internal fun SleepHistorySettings(model: AppViewModel, modifier: Modifier, onBac
     val keep = History.keepDays(settings.historyKeepDays)
     var shrinkTo by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf(false) }
-    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let(model::export) }
+    val exporter = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri -> uri?.let(model::export) }
     val health = settings.platform.healthSleepOverlay
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column {

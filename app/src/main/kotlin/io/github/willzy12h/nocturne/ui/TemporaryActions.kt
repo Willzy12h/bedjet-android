@@ -95,5 +95,5 @@ internal fun presetDetail(context: Context, preset: ActionPreset, fahrenheit: Bo
 internal fun temporaryReturn(context: Context, preview: TemporaryActionPreview): String? {
     val plan = preview.plan ?: return null
     val until = plan.steps.lastOrNull { it.block == Block.TEMPORARY }?.endsAt ?: return null
-    return context.getString(R.string.temporary_return, Format.clock(until), Format.clock(plan.wake))
+    return context.getString(R.string.temporary_return, Format.dayClock(until), Format.dayClock(plan.wake))
 }

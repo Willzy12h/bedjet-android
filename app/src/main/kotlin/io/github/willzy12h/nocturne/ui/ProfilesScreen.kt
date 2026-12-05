@@ -66,6 +66,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableIntStateOf
@@ -117,14 +120,10 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     val listState = rememberLazyListState()
     val reorder = remember { ProfileReorder() }
     val spacingPx = with(LocalDensity.current) { 12.dp.toPx() }
-    val latestProfiles by rememberUpdatedState(profiles)
     val shown = reorder.order?.let { ids ->
         ids.mapNotNull { id -> profiles.firstOrNull { it.id == id } } + profiles.filterNot { it.id in ids }
     } ?: profiles
-    // Hand back to the saved list once it carries the dropped order, so nothing jumps back in between.
-    LaunchedEffect(profiles, reorder.dragging) {
-        if (reorder.dragging == null && reorder.order?.let { it == profiles.map { p -> p.id } } != false) reorder.order = null
-    }
+    val latestShown by rememberUpdatedState(shown)
     val holdThreshold = with(LocalDensity.current) { 24.dp.toPx() }
     // Near the top or bottom edge the list scrolls under the held card, so a long list can still be reordered.
     LaunchedEffect(reorder.dragging) { scrollWhileHeld(listState, reorder, spacingPx, holdThreshold) }
@@ -134,7 +133,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::importProfiles) }
     var sharing by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmRestore by rememberSaveable { mutableStateOf(false) }
-    val sharer = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val sharer = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri ->
         val request = sharing; sharing = null
         if (uri != null && request != null) model.shareProfile(uri, BackupCodec.json.decodeFromString<ProfileShareRequest>(request))
     }
@@ -145,20 +144,17 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
         FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.profiles_title), (if (largeText) Modifier.fillMaxWidth() else Modifier.weight(1f)).align(Alignment.CenterVertically),
-                fontSize = 26.sp, fontWeight = FontWeight.Bold, color = tokens.ink)
+                style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
             Pill(stringResource(R.string.parity_import), tokens.surface2, tokens.ink, R.drawable.ic_nc_import,
                 enabled = !settings.demoMode && !importApplying, tag = "profiles-import") {
                 importer.launch(arrayOf("application/json", "*/*"))
             }
-            Pill(stringResource(R.string.parity_new), tokens.ink, tokens.ground, tag = "profiles-new",
+            Pill(stringResource(R.string.parity_new), tokens.primary, tokens.onPrimary, tag = "profiles-new",
                 description = stringResource(R.string.profiles_new)) { adding = true }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = FeedbackClearance),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (profiles.size > 1) item(key = ProfilesListItem.REORDER_HINT) {
-                Text(stringResource(R.string.profiles_reorder_hint), color = tokens.ink2, fontSize = 13.sp)
-            }
             item(key = ProfilesListItem.WEEKLY_SCHEDULE) {
                 val today = model.now()
                 val selected = settings.resolveScheduledProfile(profiles, today)
@@ -166,6 +162,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     .clickable(role = Role.Button, onClick = onOpenSchedule).testTag("profiles-weekly-schedule")
                     .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(painterResource(R.drawable.ic_nc_alarm), null, Modifier.size(20.dp), tint = tokens.ink2)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stringResource(R.string.weekly_schedule), color = tokens.ink, fontWeight = FontWeight.SemiBold)
                         Text("${weekdayName(today.dayOfWeek)} · ${selected?.name ?: stringResource(R.string.weekly_no_default)}",
@@ -174,6 +171,11 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
                         Modifier.size(16.dp).rotate(-90f), tint = tokens.ink2)
                 }
+            }
+            item(key = ProfilesListItem.REORDER_HINT) {
+                Text(stringResource(R.string.midnight_profiles_saved), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
+                if (profiles.size > 1) Text(stringResource(R.string.profiles_reorder_hint),
+                    style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
             }
             items(shown, key = { it.id }) { profile ->
                 var more by remember(profile.id) { mutableStateOf(false) }
@@ -189,20 +191,29 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                 Box(Modifier.fillMaxWidth().testTag("profile-card-${profile.id}")
                     // The held card follows the finger; the others slide into their new places as it passes.
                     .then(if (dragged) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
-                    .heldForReorder(dragged) { reorder.offset }
                     .pointerInput(profile.id) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { reorder.start(profile.id, latestProfiles.map { it.id }) },
+                            onDragStart = { reorder.start(profile.id, latestShown.map { it.id }) },
                             onDrag = { change, amount ->
                                 change.consume()
-                                reorder.offset += amount.y
-                                reorder.travel += amount.y
-                                reorder.swapIfPast(listState, spacingPx)
+                                if (reorder.dragging == profile.id) {
+                                    reorder.offset += amount.y
+                                    reorder.travel += amount.y
+                                    reorder.swapIfPast(listState, spacingPx)
+                                }
                             },
-                            onDragEnd = { reorder.finish()?.let(model::reorderProfiles) },
-                            onDragCancel = { reorder.finish()?.let(model::reorderProfiles) },
+                            onDragEnd = {
+                                reorder.finish(profile.id)?.let { dropped ->
+                                    model.reorderProfiles(dropped) {
+                                        if (reorder.dragging == null && reorder.order === dropped) reorder.order = null
+                                    }
+                                }
+                            },
+                            onDragCancel = { reorder.cancel(profile.id) },
                         )
                     }
+                    // Measure gesture deltas in list pixels, outside the held card’s 1.02x visual scale.
+                    .heldForReorder(dragged) { reorder.offset }
                     .semantics {
                         customActions = listOfNotNull(
                             if (position > 0) CustomAccessibilityAction(moveUp) { model.moveProfile(profile.id, -1); true } else null,
@@ -210,26 +221,29 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         )
                     }) {
                 Column(Modifier.fillMaxWidth().testTag("profile-open-${profile.id}").clip(shape).background(tokens.surface)
-                    .sideStripe(stripe, tokens, width = 5.dp, level = TintLevel.PROFILE)
+                    .drawBehind {
+                        drawRect(Brush.horizontalGradient(listOf(stripe.copy(alpha = .09f), Color.Transparent), endX = size.width * .8f))
+                        drawRect(stripe, size = Size(3.dp.toPx(), size.height))
+                    }
                     .then(when {
                         selected -> Modifier.border(1.5.dp, tokens.accent, shape)
                         tokens.edge != null -> Modifier.border(1.dp, tokens.edge, shape)
-                        else -> Modifier
+                        else -> Modifier.border(1.dp, tokens.outline, shape)
                     })
-                    .clickable(role = Role.Button) { onEdit(profile) }
+                    .nocturneFocusRing(18.dp, inside = true).clickable(role = Role.Button) { if (reorder.dragging == null) onEdit(profile) }
                     .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val actions: @Composable () -> Unit = {
                         if (selected) Pill(stringResource(R.string.profiles_tonight), tokens.ink, tokens.ground,
                             tag = "profile-tonight-${profile.id}", compact = true, onClick = null)
-                        else Pill(stringResource(R.string.parity_start), tokens.surface2, tokens.ink2,
+                        else Pill(stringResource(R.string.profiles_use_tonight), tokens.surface2, tokens.ink2,
                             tag = "profile-use-${profile.id}", compact = true,
                             description = stringResource(R.string.profiles_use_tonight)) {
-                            model.updateSettings { it.chooseTonight(profile.id, model.now()) }
+                            if (reorder.dragging == null) model.updateSettings { it.chooseTonight(profile.id, model.now()) }
                         }
                         Box {
                             val moreLabel = stringResource(R.string.recovery_more)
-                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { more = true }
+                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { if (reorder.dragging == null) more = true }
                                 .semantics { contentDescription = moreLabel }.testTag("profile-more-${profile.id}"),
                                 contentAlignment = Alignment.Center) {
                                 Text("⋯", color = tokens.ink2, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -267,7 +281,11 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     Column(Modifier.fillMaxWidth().testTag("profile-header-${profile.id}")) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(painterResource(R.drawable.ic_nc_fav), null, Modifier.size(20.dp), tint = tokens.accent)
+                            if (schedule.fallbackProfileId == profile.id)
+                                Icon(painterResource(R.drawable.ic_nc_fav), stringResource(R.string.weekly_default_title),
+                                    Modifier.size(20.dp), tint = tokens.accent)
+                            else Icon(painterResource(modeIcon(profile.middle.mode)), null, Modifier.size(20.dp),
+                                tint = tokens.visible(stripe, tokens.surface))
                             Text(profile.name, Modifier.weight(1f), color = tokens.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             if (!largeText) actions()
                         }
@@ -276,17 +294,17 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     }
                     val wake = model.wakePreview(profile)
                     val description = profileSummary(profile)
-                    val wakeDescription = stringResource(R.string.wake_time) + " " + Format.clock(wake.time)
+                    val wakeDescription = stringResource(R.string.wake_time) + " " + Format.dayClock(wake.time)
                     model.previewPlan(profile).getOrNull()?.let {
                         NightBar(it, null, Modifier.testTag("profile-timeline-${profile.id}")
-                            .semantics { contentDescription = "$description. $wakeDescription" }, height = 22.dp)
+                            .semantics { contentDescription = "$description. $wakeDescription" }, fahrenheit = settings.fahrenheit)
                     }
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.clock(wake.time))
+                        val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.dayClock(wake.time))
                         val wakeText = if (wake.fromAlarm) stringResource(R.string.profiles_wake_alarm, Format.clock(wake.time))
                             else stringResource(R.string.profiles_wake_default, Format.clock(wake.time), Format.clockOfDay(profile.wakeSource.defaultWakeMinute))
-                        Text(times, Modifier.weight(1f).align(Alignment.CenterVertically).semantics { contentDescription = "$times. $wakeText" },
+                        Text(times, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp).semantics { contentDescription = "$times. $wakeText" },
                             color = tokens.ink2, fontSize = 15.sp)
                         Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, fontSize = 13.sp)
                     }
@@ -414,7 +432,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
 
 /**
  * The drag in progress: which card is held, how far it has moved from its laid-out place, and the order so far.
- * A swap happens when the held card's centre passes a neighbour's centre, using the real heights of both rows.
+ * At a scroll edge the reachable part of the neighbouring card is its drop target.
  */
 internal class ProfileReorder {
     var dragging by mutableStateOf<String?>(null)
@@ -424,32 +442,57 @@ internal class ProfileReorder {
     var travel = 0f
     private var startOrder: List<String>? = null
 
-    fun start(id: String, ids: List<String>) { dragging = id; offset = 0f; travel = 0f; order = ids; startOrder = ids }
+    fun start(id: String, ids: List<String>) {
+        if (dragging != null) return
+        dragging = id
+        offset = 0f
+        travel = 0f
+        order = ids
+        startOrder = ids
+    }
 
     /** Ends the drag; returns the new order when it changed, for saving. */
-    fun finish(): List<String>? {
+    fun finish(id: String? = dragging): List<String>? {
+        if (id == null || id != dragging) return null
         val result = order?.takeIf { it != startOrder }
         dragging = null; offset = 0f; startOrder = null
         if (result == null) order = null
         return result
     }
 
+    /** Discard the preview on pointer cancellation or disposal, including after a visible swap. */
+    fun cancel(id: String) {
+        // Other lazy items can leave composition while the held card scrolls.
+        if (dragging != id) return
+        order = null
+        startOrder = null
+        dragging = null
+        offset = 0f
+        travel = 0f
+    }
+
     fun swapIfPast(state: androidx.compose.foundation.lazy.LazyListState, spacing: Float) {
         val id = dragging ?: return
         val ids = order ?: return
-        val visible = state.layoutInfo.visibleItemsInfo
+        val layout = state.layoutInfo
+        val visible = layout.visibleItemsInfo
+        fun visibleCentre(item: androidx.compose.foundation.lazy.LazyListItemInfo): Float {
+            val top = maxOf(item.offset, layout.viewportStartOffset)
+            val bottom = minOf(item.offset + item.size, layout.viewportEndOffset)
+            return (top + bottom) / 2f
+        }
         val current = visible.firstOrNull { it.key == id } ?: return
         val at = ids.indexOf(id)
         val centre = current.offset + current.size / 2f + offset
         if (offset > 0 && at < ids.lastIndex) {
             val next = visible.firstOrNull { it.key == ids[at + 1] } ?: return
-            if (centre > next.offset + next.size / 2f) {
+            if (centre > visibleCentre(next)) {
                 order = ids.toMutableList().apply { add(at + 1, removeAt(at)) }
                 offset -= next.size + spacing
             }
         } else if (offset < 0 && at > 0) {
             val previous = visible.firstOrNull { it.key == ids[at - 1] } ?: return
-            if (centre < previous.offset + previous.size / 2f) {
+            if (centre < visibleCentre(previous)) {
                 order = ids.toMutableList().apply { add(at - 1, removeAt(at)) }
                 offset += previous.size + spacing
             }
@@ -462,7 +505,7 @@ internal class ProfileReorder {
 private fun Pill(text: String, container: Color, content: Color, icon: Int? = null, enabled: Boolean = true,
     tag: String, compact: Boolean = false, description: String? = null, onClick: (() -> Unit)?) {
     Box(Modifier.heightIn(min = 48.dp)
-        .then(onClick?.let { Modifier.clickable(enabled = enabled, role = Role.Button, onClick = it) } ?: Modifier)
+        .then(onClick?.let { Modifier.nocturneFocusRing().clickable(enabled = enabled, role = Role.Button, onClick = it) } ?: Modifier)
         .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
         .testTag(tag), contentAlignment = Alignment.Center) {
         Row(Modifier.heightIn(min = if (compact) 36.dp else 48.dp).clip(RoundedCornerShape(50)).background(container)

@@ -44,6 +44,7 @@ object Format {
     fun clockOfDay(minuteOfDay: Int): String = clock(java.time.LocalTime.of(minuteOfDay / 60 % 24, minuteOfDay % 60))
     /** A short day name and the time: "Wed 07:00". */
     fun dayClock(time: ZonedDateTime): String = "${format("EEE").format(time)} ${clock(time)}"
+    fun dayClock(iso: String): String = runCatching { dayClock(ZonedDateTime.parse(iso)) }.getOrDefault("--:--")
     /** A saved moment, on the phone's clock: "Sun 9 Nov 2026, 20:13". The raw text if it cannot be read. */
     fun savedAt(iso: String): String = runCatching {
         val time = ZonedDateTime.parse(iso).withZoneSameInstant(java.time.ZoneId.systemDefault())

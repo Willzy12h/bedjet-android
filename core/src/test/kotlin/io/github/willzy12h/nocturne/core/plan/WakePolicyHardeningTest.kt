@@ -59,7 +59,7 @@ class WakePolicyHardeningTest {
         val settings = Settings().chooseTonight(Presets.winterWarm.id, now)
         assertEquals(Presets.winterWarm, settings.resolveProfile(profiles, now))
         assertEquals(scheduled, settings.resolveProfile(profiles, now.plusDays(1).withHour(12)))
-        assertEquals(scheduled, settings.followSchedule().resolveProfile(profiles, now.plusHours(3)))
+        assertEquals(Presets.winterWarm, settings.followSchedule().resolveProfile(profiles, now.plusHours(3)))
     }
     @Test fun `legacy selection migrates to an expiring choice when resolved`() {
         val legacy = Json.decodeFromString<Settings>("""{"selectedProfileId":"preset-winter"}""")

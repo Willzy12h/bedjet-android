@@ -29,7 +29,7 @@ object BedtimeReminders {
         // A weekday may be the sole assignment, with a reminder due on the preceding calendar day.
         val next=(0L..7L).mapNotNull { offset ->
             val date=firstDate.plusDays(offset)
-            val profile=settings.resolveProfile(profiles,date.atTime(12,0).atZone(now.zone)) ?: return@mapNotNull null
+            val profile=settings.resolveBedtimeProfile(profiles,date.atTime(12,0).atZone(now.zone)) ?: return@mapNotNull null
             val bedtime=date.atStartOfDay().plusMinutes(profile.bedtimeMinute.toLong()).atZone(now.zone)
             val due=bedtime.minusMinutes(leadMinutes)
             if (due.isAfter(now)) Triple(profile,bedtime,due) else null
@@ -43,7 +43,7 @@ object BedtimeReminders {
         if (!settings.platform.bedtimeReminder || settings.platform.validationErrors().isNotEmpty() ||
             now.isBefore(due) || !now.isBefore(bedtime.plusMinutes(120)) ||
             profile.bedtimeMinute != bedtime.hour*60+bedtime.minute ||
-            settings.resolveProfile(repo.profiles.value,bedtime)?.id != profileId || !PlatformNotifications.available(graph.context)) return false
+            settings.resolveBedtimeProfile(repo.profiles.value,bedtime)?.id != profileId || !PlatformNotifications.available(graph.context)) return false
         if (!repo.claimAutomation("reminder:${bedtime.toLocalDate()}")) return false
         val preview=Intent(graph.context,PlatformActionActivity::class.java).putExtra("profile",profileId)
         val builder=NotificationCompat.Builder(graph.context,PlatformNotifications.CHANNEL).setSmallIcon(R.drawable.ic_notification)

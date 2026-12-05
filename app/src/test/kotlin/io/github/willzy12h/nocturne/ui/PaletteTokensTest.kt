@@ -44,9 +44,21 @@ class PaletteTokensTest {
         Palette.entries.filter { it.dark }.forEach {
             assertEquals(it.name, Color(0xFF232740), it.tokens.menu)
             assertEquals(it.name, Color(0xFFFF9B91), it.tokens.bad)
-            assertEquals(it.name, null, it.tokens.edge)
+            if (it != Palette.MIDNIGHT_INK) assertEquals(it.name, null, it.tokens.edge)
             assertTrue("${it.name} bad on ground", contrast(it.tokens.bad, it.tokens.ground) >= 4.5)
         }
+    }
+
+    @Test
+    fun midnightUsesTheApprovedSolidSurfacesAndActionPair() {
+        val tokens = Palette.MIDNIGHT_INK.tokens
+        assertEquals(Color(0xFF21232F), tokens.surface)
+        assertEquals(Color(0xFF2B2E3C), tokens.surface2)
+        assertEquals(Color(0xFF404350), tokens.outline)
+        assertEquals(Color(0xFFD5C5FF), tokens.primary)
+        assertEquals(Color(0xFF251B40), tokens.onPrimary)
+        assertEquals(Color(0xFF85CFB2), tokens.connected)
+        assertTrue(contrast(tokens.onPrimary, tokens.primary) >= 4.5)
     }
 
     @Test

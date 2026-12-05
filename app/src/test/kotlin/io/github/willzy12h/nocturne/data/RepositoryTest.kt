@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.data
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
@@ -249,6 +250,7 @@ class RepositoryTest {
         repo.reorderProfiles(listOf(secondWednesday.id, firstWednesday.id, fallback.id))
 
         val restarted = repository()
+        assertEquals(listOf(secondWednesday.id, firstWednesday.id, fallback.id), restarted.profiles.value.map { it.id })
         assertEquals(firstWednesday.id, restarted.tonightsProfile(now)?.id)
         assertEquals(fallback.id, restarted.tonightsProfile(now.plusDays(1))?.id)
         assertTrue(restarted.settings.value.fahrenheit)
@@ -709,6 +711,26 @@ class RepositoryTest {
         assertEquals(otherActive, restarted.activeNight.value)
     }
 
+    @Test
+    fun editableBeddingIsOptionalAndAStaleCheckInCannotReplaceANewerRating() = runBlocking {
+        val repo = repository()
+        repo.addRecord(completedNight())
+        val first = repo.recordMorningCheckIn("completed", MorningComfort.TOO_HOT)!!
+        val original = first.night.events.last()
+        assertNull(original.bedding)
+        val revised = repo.recordMorningCheckIn("completed", MorningComfort.JUST_RIGHT,
+            io.github.willzy12h.nocturne.core.store.Bedding.CLOUD_SHEET, original)!!
+        assertEquals(1, revised.night.events.count { it.kind == EventKind.MORNING_FEEDBACK })
+        assertNull(repo.recordMorningCheckIn("completed", MorningComfort.TOO_COLD, expectedFeedback = original))
+        assertFalse(repo.acceptMorningSuggestion(first.suggestion!!))
+        val restored = repository()
+        val saved = restored.morningCheckIn("completed")!!.night.events.last()
+        assertEquals(io.github.willzy12h.nocturne.core.store.Bedding.CLOUD_SHEET, saved.bedding)
+        assertEquals(MorningComfort.JUST_RIGHT, saved.comfort)
+        val cleared = restored.recordMorningCheckIn("completed", MorningComfort.JUST_RIGHT, expectedFeedback = saved)!!
+        assertNull(cleared.night.events.last().bedding)
+    }
+
     /** P5: a Cool or Dry Middle has no temperature, so the suggestion moves its fan by 10 per cent, within the limits. */
     @Test
     fun aCoolMiddleIsSuggestedAFanChangeTheUserMustAccept() = runBlocking {
@@ -905,7 +927,7 @@ class RepositoryTest {
             }
         }
         val repo = repository(writer = Repository.defaultWriter(), openOutput = { gated })
-        val export = async(Dispatchers.IO) { repo.exportTo(Uri.parse("content://slow-provider/export")) }
+        val export = async(Dispatchers.IO) { repo.exportTo(writableTestDocument("export")) }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             withTimeout(3_000) { repo.updateRuntime { it.copy(reason = "night state saved") } }
@@ -1336,7 +1358,7 @@ class RepositoryTest {
         repo.setActiveNight(ActiveNight("still-running", "p", at, now.toString(), false, 2, at, now.toString()))
         clock = clock.plusDays(2)
         assertEquals(listOf("still-running"), repo.historyForExport().map { it.id })
-        repo.exportTo(Uri.parse("content://test.documents/export.json"))
+        repo.exportTo(writableTestDocument("export.json"))
         assertEquals(listOf("still-running"), repo.importFrom(output.toByteArray().inputStream()).history.map { it.id })
         repo.snapshotNow("After the cutoff")
         val id = repo.snapshotList.value.single { it.manual }.id
@@ -1449,7 +1471,7 @@ class RepositoryTest {
         var opens = 0
         val repo = repository(openOutput = { opens++; java.io.ByteArrayOutputStream() })
         repo.addRecord(NightRecord("bad", "profile", "Night", now.toString(), "broken time", false))
-        val result = runCatching { repo.exportTo(Uri.parse("content://test.documents/export.json")) }
+        val result = runCatching { repo.exportTo(writableTestDocument("export.json")) }
         assertTrue(result.exceptionOrNull() is BackupException)
         assertEquals(0, opens)
         val before = repo.profiles.value
@@ -1463,7 +1485,7 @@ class RepositoryTest {
         File(dir, "profiles.json").writeText(BackupCodec.json.encodeToString(ListSerializer(Profile.serializer()), oldLibrary))
         val output = java.io.ByteArrayOutputStream()
         val repo = repository(openOutput = { output })
-        repo.exportTo(Uri.parse("content://test.documents/export.json"))
+        repo.exportTo(writableTestDocument("export.json"))
         val decoded = repo.importFrom(output.toByteArray().inputStream())
         assertEquals(emptyList<String>(), BackupValidator.validate(decoded))
         assertEquals(oldLibrary, decoded.profiles)
@@ -1483,7 +1505,7 @@ class RepositoryTest {
         var opens = 0
         val output = java.io.ByteArrayOutputStream()
         val repo = repository(openOutput = { opens++; output })
-        val destination = Uri.parse("content://test.documents/export.json")
+        val destination = writableTestDocument("export.json")
         assertTrue(runCatching { repo.exportTo(destination) }.exceptionOrNull() is BackupException)
         assertEquals(0, opens)
         assertEquals(library, repo.profiles.value)
@@ -1502,7 +1524,7 @@ class RepositoryTest {
         val event = HistoryEvent(at, EventKind.RETIMED, "x".repeat(2_000))
         val night = NightRecord("first", "p", "P", at, at, false, events = List(1_000) { event })
         repeat(3) { repo.addRecord(night.copy(id = "n$it")) }
-        val failure = runCatching { repo.exportTo(Uri.parse("content://test.documents/existing.json")) }.exceptionOrNull()
+        val failure = runCatching { repo.exportTo(writableTestDocument("existing.json")) }.exceptionOrNull()
         assertEquals(BackupFailure.TOO_LARGE, (failure as? BackupException)?.failure)
         assertEquals(0, opens)
         assertEquals(3, repo.history.value.size)
@@ -1526,7 +1548,7 @@ class RepositoryTest {
         assertFalse(BackupCodec.encode(repo.bundle()).contains("ghp_secret"))
         repo.snapshotNow("Mine")
         val file = File(dir, "export.json")
-        val uri = Uri.parse("content://test.documents/export.json")
+        val uri = writableTestDocument("export.json")
         org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication().contentResolver).registerOutputStream(uri, java.io.FileOutputStream(file))
         repo.exportTo(uri)
         assertTrue(file.readText().contains("\"schema\""))

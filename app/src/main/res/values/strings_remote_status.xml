@@ -5,7 +5,6 @@
     <string name="status_demo">Demo</string>
     <string name="status_demo_device">Demo</string>
     <string name="status_no_device">No BedJet selected</string>
-    <string name="remote_fan_minimum">The lowest running fan speed is 5%.</string>
     <string name="remote_percent_tick">%1$d%%</string>
     <string name="remote_custom">Custom…</string>
     <string name="remote_custom_title">Custom run duration</string>

@@ -137,14 +137,14 @@ class TonightAcceptanceTest {
 
     @Test fun acceptedAlarmAlongsideAProfileThatUsesAFixedWake() {
         ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
-        ui.compose.onNodeWithText("Next phone alarm 06:30").assertExists()
+        ui.compose.onNodeWithText("Next phone alarm Fri 06:30").assertExists()
         assertEquals("The displayed phone alarm must not silently rewrite the profile", false,
             ui.model.tonightsProfile()!!.wakeSource.useAlarm)
     }
 
     @Test fun acceptedAlarmAlongsideTheStoredNightEndWithoutClaimingARetime() {
         ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
-        ui.compose.onNodeWithText("Next phone alarm 06:30").assertExists()
+        ui.compose.onNodeWithText("Next phone alarm Fri 06:30").assertExists()
         assertEquals("2026-10-23T07:00Z", ui.graph.repository.activeNight.value!!.wakeAt)
     }
 

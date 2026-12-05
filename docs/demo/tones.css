@@ -1,0 +1,50 @@
+/* Shared tile geometry lets longer labels wrap without crowding their icons. */
+.standalone :is(.runMode,.quick) {
+  box-sizing:border-box;min-width:0;min-height:84px;padding:12px;
+  display:grid;grid-template-rows:24px auto;align-content:center;justify-items:center;
+  gap:6px;text-align:center;line-height:1.22;
+}
+.standalone :is(.runMode,.quick) span {min-width:0;overflow-wrap:break-word}
+.tone-current [data-mode=turbo]{--mode-ink:#ff8983}
+.tone-current [data-mode=heat]{--mode-ink:#ffab87}
+.tone-current [data-mode=ext]{--mode-ink:#ecc3a0}
+.tone-current [data-mode=cool]{--mode-ink:#91d3ff}
+.tone-current [data-mode=dry]{--mode-ink:#e9cd76}
+.tone-current [data-mode=boost]{--mode-ink:#f6a9b8}
+.tone-current [data-mode=off]{--mode-ink:#b2bdce}
+.tone-current [data-palette=midnight] :is(.runMode,.quick) {
+  background:linear-gradient(150deg,color-mix(in srgb,var(--mode-ink) 20%,var(--ground)),color-mix(in srgb,var(--mode-ink) 8%,var(--ground)));
+  border-color:color-mix(in srgb,var(--mode-ink) 31%,var(--ground));
+}
+.tone-current [data-palette=midnight] :is(.modeIcon,.quick i){color:var(--mode-ink,currentColor)}
+.tone-current [data-palette=midnight] .runMode.selected {
+  background:color-mix(in srgb,var(--mode-ink) 27%,var(--ground));
+  box-shadow:inset 0 0 0 2px var(--mode-ink);
+}
+.tone-current [data-palette=midnight] .profileGrid .profile-card {
+  background:linear-gradient(110deg,color-mix(in srgb,var(--profile-accent,var(--accent)) 9%,var(--panel)),var(--panel) 80%);
+  border-inline-start:3px solid color-mix(in srgb,var(--profile-accent,var(--accent)) 60%,var(--panel));
+}
+.tone-current .noctHero.dawn {background-image:url(dawn-lake.webp);background-position:65% 54%}
+.tone-current .noctHero.dawn::before {background:linear-gradient(90deg,#191b30e8,#22263caf 46%,#32314918 85%)}
+.programmeFigure {margin:12px 0;text-align:start}
+.fanPlot {display:flex;gap:6px;align-items:stretch}
+.fanScale {display:flex;flex-direction:column;justify-content:space-between;font:500 .71rem/1 Figtree,sans-serif;color:var(--ink2);text-align:end}
+.fanBars {height:40px;flex:1;min-width:0;display:flex;border:0;position:relative;
+  background:repeating-linear-gradient(to top,var(--edge) 0 1px,transparent 1px 50%);box-shadow:inset 0 1px var(--edge)}
+.fanStage {position:relative;display:flex;align-items:flex-end;min-width:0;height:100%}
+.fanStage i {display:block;min-width:0;box-sizing:border-box;border-radius:2px 2px 0 0;box-shadow:inset -1px 0 var(--panel)}
+.fanStage+.fanStage::before {content:"";position:absolute;top:0;bottom:0;left:0;width:2px;background:var(--panel);border-left:1px solid var(--ink3);pointer-events:none}
+.fanStage.active {background:color-mix(in srgb,var(--ring) 14%,transparent);outline:2px solid var(--ring);outline-offset:1px;z-index:1;border-radius:3px}
+.standalone .programmeFigure .planlegend {margin:8px 0 0;gap:4px 12px;font-size:.8125rem}
+@media(max-width:359px){.standalone .modeSet,.standalone .presetGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fanCaption {margin-bottom:5px;color:var(--ink2);font-size:.8125rem;font-weight:600;line-height:1.3}
+
+/* Keep the icon and chevron equally inset while the full Settings row stays tappable. */
+.tone-current .settingsGrid .listrow {
+  padding-inline: 16px;
+  column-gap: 12px;
+}
+.tone-current .settingsGrid .listrow .grow {
+  overflow-wrap: anywhere;
+}

@@ -13,9 +13,13 @@ enum class EventKind { STARTED, RETIMED, SNOOZED, EXTENDED, STOPPED, ENDED, UNIT
 @Serializable
 enum class MorningComfort { TOO_HOT, JUST_RIGHT, TOO_COLD }
 
+@Serializable
+enum class Bedding { CLOUD_SHEET, UNDER_DUVET }
+
 /** Times are ISO-8601 zoned date-times, as `ZonedDateTime.toString()` writes them. */
 @Serializable
-data class HistoryEvent(val at: String, val kind: EventKind, val detail: String, val comfort: MorningComfort? = null)
+data class HistoryEvent(val at: String, val kind: EventKind, val detail: String, val comfort: MorningComfort? = null,
+    val bedding: Bedding? = null)
 
 @Serializable
 data class RecordedStep(val block: Block, val mode: Mode, val temperature: Int, val fanPercent: Int, val startsAt: String, val minutes: Int)

@@ -19,7 +19,7 @@ class BedJetReadingEvidenceTest {
         assertEquals(R.drawable.ic_nc_ramp, readingModeIcon(Mode.HEAT, true))
         assertEquals(R.drawable.ic_nc_dry, readingModeIcon(Mode.DRY, false))
         assertEquals(R.drawable.ic_nc_heat, readingModeIcon(Mode.HEAT, false))
-        assertEquals(R.drawable.ic_nc_heat, readingModeIcon(Mode.EXTENDED_HEAT, false))
+        assertEquals(R.drawable.ic_nc_long_heat, readingModeIcon(Mode.EXTENDED_HEAT, false))
     }
 
     @Test fun plannedChangesRequireTheBedJetToReportTheExpectedStepAndControls() {

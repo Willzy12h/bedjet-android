@@ -14,9 +14,6 @@ object WakeResolver {
     /** An alarm later than this belongs to another night. */
     val MAX_NIGHT: Duration = Duration.ofHours(18)
 
-    /** Shortly after bedtime the night is starting now; later than this, previews look at tomorrow's bedtime. */
-    private val BEDTIME_GRACE: Duration = Duration.ofHours(3)
-
     /**
      * The one place a night's wake time is chosen from its alarm and the profile, for previews and real starts alike.
      * [policy] carries the person's alarm-app choices; [alarmOrigin] is the app that set [alarm], when known.
@@ -35,16 +32,17 @@ object WakeResolver {
      */
     fun earliestAlarm(nightStart: ZonedDateTime): ZonedDateTime = nightStart.plus(MIN_NIGHT)
 
-    /** When tonight's night would start, for showing a profile's wake time before it runs. */
-    fun nextBedtime(profile: Profile, now: ZonedDateTime): ZonedDateTime {
-        val last = nextOccurrence(profile.bedtimeMinute, now.minus(BEDTIME_GRACE))
-        return if (last.isAfter(now)) last else now
-    }
+    /** A reusable profile preview begins at the next scheduled bedtime. Manual starts use the current instant. */
+    fun nextBedtime(profile: Profile, now: ZonedDateTime): ZonedDateTime = nextOccurrence(profile.bedtimeMinute, now)
 
     /** The first time of day [minuteOfDay] at or after [from]. */
     fun nextOccurrence(minuteOfDay: Int, from: ZonedDateTime): ZonedDateTime {
         val time = LocalTime.of(minuteOfDay / 60 % 24, minuteOfDay % 60)
-        val sameDay = from.with(time).withSecond(0).withNano(0)
-        return if (sameDay.isBefore(from)) from.toLocalDate().plusDays(1).atTime(time).atZone(from.zone) else sameDay
+        val local = from.toLocalDate().atTime(time)
+        val first = local.atZone(from.zone)
+        if (!first.isBefore(from)) return first
+        // The clock may show this time a second time when daylight saving ends.
+        val second = first.withLaterOffsetAtOverlap()
+        return if (!second.isBefore(from)) second else local.plusDays(1).atZone(from.zone)
     }
 }

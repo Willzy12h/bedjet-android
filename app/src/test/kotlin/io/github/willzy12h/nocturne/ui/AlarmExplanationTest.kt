@@ -1,5 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.TimePickerDialog
@@ -64,7 +67,7 @@ class AlarmExplanationTest(private val scenario: Scenario) {
         TOO_LATE("Alarm 16:31 ignored: too late — beyond tonight’s 18 hours — tap to change"),
         MINIMUM_BOUNDARY("Next alarm 23:30 · Samsung Clock — used", "23:30"),
         MAXIMUM_BOUNDARY("Next alarm 16:30 · Samsung Clock — used", "16:30"),
-        NO_ALARM("No alarm found — profile wake 07:00"),
+        NO_ALARM("Android reported no next alarm. Using profile wake Fri 07:00."),
         PROFILE_ONLY("Alarm 06:30 ignored: alarms off for this profile — tap to change"),
         PROFILE_ONLY_NO_ALARM("Profile wake 07:00 — alarms off for this profile"),
         OVERRIDE("Tonight-only wake 06:45 — alarm not used", "06:45"),
@@ -185,7 +188,7 @@ class AlarmExplanationTest(private val scenario: Scenario) {
         val alarmRow = ui.compose.onNodeWithTag("tonight-alarm-row").assertExists().assertHasClickAction()
         when (scenario) {
             Scenario.SAMSUNG -> alarmRow.assertTextEquals("Using your next alarm")
-            Scenario.NO_ALARM -> alarmRow.assertTextEquals("No alarm found · using your profile wake")
+            Scenario.NO_ALARM -> alarmRow.assertTextEquals("Android reported no next alarm · using your profile wake")
             Scenario.NULL_ALLOWED -> {
                 alarmRow.assertTextEquals("Unnamed alarm at 06:30")
                 ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("Profile wake time", substring = true)
@@ -227,7 +230,8 @@ class AlarmExplanationTest(private val scenario: Scenario) {
             ui.compose.onNodeWithTag("missing-alarm-dialog").assertExists()
         } else {
             ui.compose.onNodeWithTag("alarm-row-details").assertExists()
-            ui.compose.onNodeWithText(scenario.expected.removeSuffix(" — tap to change")).assertExists()
+            ui.compose.onNode(hasText(scenario.expected.removeSuffix(" — tap to change")) and
+                hasAnyAncestor(hasTestTag("alarm-row-details"))).assertExists()
         }
         if (scenario in setOf(Scenario.TOO_SOON, Scenario.TOO_LATE, Scenario.OVERRIDE, Scenario.SAVED_OVERRIDE, Scenario.SAVED_OVERRIDE_NO_ALARM)) {
             ui.compose.onNodeWithTag("alarm-row-open-settings").performClick()

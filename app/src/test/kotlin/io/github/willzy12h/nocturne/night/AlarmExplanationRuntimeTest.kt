@@ -81,6 +81,21 @@ class AlarmExplanationRuntimeTest {
         assertEquals(WakeExplanationState.SAVED, result.state)
     }
 
+    @Test fun manualSaturdayMorningUsesTheReportedAlarmOrExplainsItsProfileFallback() {
+        val at = ZonedDateTime.parse("2026-10-24T02:00:00Z")
+        val samsung = alarm.copy(time = at.withHour(10))
+        val configured = profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = true, defaultWakeMinute = 435))
+        val eligible = AlarmExplanation.resolve(settings, configured, at, samsung)
+        assertEquals(samsung.time, eligible.wakeAt)
+        assertEquals(WakeOrigin.ALARM, eligible.wakeOrigin)
+        val missing = AlarmExplanation.resolve(settings, configured, at, null)
+        assertEquals(AlarmReason.NO_ALARM, missing.reason)
+        assertEquals(WakeOrigin.PROFILE_DEFAULT, missing.wakeOrigin)
+        assertEquals(at.withHour(7).withMinute(15), missing.wakeAt)
+        assertEquals("Android reported no next alarm. Using profile wake Sat 07:15.",
+            missing.description(RuntimeEnvironment.getApplication()))
+    }
+
     @Test fun runningNightUsesItsOriginalWindowAfterMidnight() {
         val next = alarm.copy(time = ZonedDateTime.parse("2026-10-23T18:00:00Z"))
         val result = AlarmExplanation.resolve(settings, profile, ZonedDateTime.parse("2026-10-23T04:30:00Z"), next,

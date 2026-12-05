@@ -26,6 +26,7 @@ import io.github.willzy12h.nocturne.core.store.BackupValidator
 import io.github.willzy12h.nocturne.core.store.History
 import io.github.willzy12h.nocturne.core.store.HistoryEvent
 import io.github.willzy12h.nocturne.core.store.EventKind
+import io.github.willzy12h.nocturne.core.store.Bedding
 import io.github.willzy12h.nocturne.core.store.MorningComfort
 import io.github.willzy12h.nocturne.core.store.LoggedNotice
 import io.github.willzy12h.nocturne.core.store.NoticeKind
@@ -676,20 +677,24 @@ class Repository(
     private fun Long.saturatedIncrement(): Long = if (this == Long.MAX_VALUE) this else this + 1
 
     /** Feedback is linked to a completed record. Rating alone never edits a reusable profile. */
-    suspend fun recordMorningCheckIn(nightId: String, comfort: MorningComfort): MorningCheckIn? = serially {
+    suspend fun recordMorningCheckIn(nightId: String, comfort: MorningComfort, bedding: Bedding? = null,
+        expectedFeedback: HistoryEvent? = null): MorningCheckIn? = serially {
         val night = _history.value.firstOrNull { it.id == nightId } ?: return@serially null
         if (night.isTestRun) return@serially null
-        if (_activeNight.value?.recordId == nightId || night.events.any { it.kind == EventKind.MORNING_FEEDBACK }) return@serially null
+        if (_activeNight.value?.recordId == nightId ||
+            night.events.lastOrNull { it.kind == EventKind.MORNING_FEEDBACK } != expectedFeedback) return@serially null
         val end = night.events.lastOrNull { it.kind == EventKind.ENDED || it.kind == EventKind.STOPPED } ?: return@serially null
         val detail = context.getString(when (comfort) {
             MorningComfort.TOO_HOT -> R.string.checkin_too_hot
             MorningComfort.JUST_RIGHT -> R.string.checkin_just_right
             MorningComfort.TOO_COLD -> R.string.checkin_too_cold
         })
-        val updated = History.addEvent(_history.value, nightId, HistoryEvent(now().toString(), EventKind.MORNING_FEEDBACK, detail, comfort))
+        val feedback = HistoryEvent(now().toString(), EventKind.MORNING_FEEDBACK, detail, comfort, bedding)
+        val revised = night.copy(events = night.events.filterNot { it.kind == EventKind.MORNING_FEEDBACK } + feedback)
+        val updated = _history.value.map { if (it.id == nightId) revised else it }
         writeValue(HISTORY, ListSerializer(NightRecord.serializer()), updated)
         _history.value = updated
-        makeMorningCheckIn(updated.first { it.id == nightId }, end.at, comfort)
+        makeMorningCheckIn(revised, end.at, comfort)
     }
 
     /** Rebuilds the preview after screen recreation; an applied suggestion is no longer offered. */

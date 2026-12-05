@@ -86,7 +86,7 @@ object AutoStartSchedule {
     fun settings(graph: Graph): AutoStartSettings {
         val saved = graph.repository.settings.value
         saved.platform.autoStart?.let { return it }
-        val profile = saved.resolveProfile(graph.repository.profiles.value, graph.now())
+        val profile = saved.resolveBedtimeProfile(graph.repository.profiles.value, graph.now())
         return AutoStartSettings(enabled = saved.platform.chargerAutoStart,
             fixedMinute = profile?.bedtimeMinute ?: 22 * 60 + 30, profileId = profile?.id,
             deviceId = saved.platform.chargerDevice ?: saved.targetDevice,
@@ -171,7 +171,11 @@ object AutoStartSchedule {
         repeat(blocked.size + 1) {
             val candidate = next(graph, after) ?: return null
             if (candidate.key !in blocked) return candidate
-            after = candidate.startAt.plusNanos(1)
+            // A skip belongs to a local date, including both instances of a repeated wall-clock time.
+            // Relative starts are keyed by their wake date, which may differ from their start date.
+            val wake = candidate.wakeAt
+            val nextDate = (wake ?: candidate.startAt).toLocalDate().plusDays(1).atStartOfDay(after.zone)
+            after = if (wake == null) nextDate else nextDate.minusMinutes(candidate.settings.minutesBeforeWake.toLong())
         }
         return null
     }

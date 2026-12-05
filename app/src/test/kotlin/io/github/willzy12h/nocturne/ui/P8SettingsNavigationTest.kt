@@ -2,6 +2,9 @@ package io.github.willzy12h.nocturne.ui
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import io.github.willzy12h.nocturne.R
@@ -19,12 +22,12 @@ class P8SettingsNavigationTest {
     private val rows = listOf(
         "bedjet" to "BedJet", "night" to "Night and wake-up", "appearance" to "Appearance",
         "permissions" to "Permissions", "backups" to "Profiles and backups", "notifications" to "Notifications",
-        "health" to "Health Connect", "about" to "Help and about",
+        "sleep" to "Night history", "health" to "Health Connect", "about" to "Help and about",
     )
     private fun settings() = ui.compose.onNode(hasText(ui.s(R.string.tab_settings)) and hasClickAction()).performClick()
     private fun row(id: String) = ui.compose.onNodeWithTag("settings-page-$id").performScrollTo()
 
-    @Test fun rootShowsEightNamedChoicesAndEachOpensARealPage() {
+    @Test fun eachOfTheNineSettingsDestinationsOpensItsPage() {
         settings()
         val titles = mapOf(
             "bedjet" to R.string.settings_nav_bedjet,
@@ -33,6 +36,7 @@ class P8SettingsNavigationTest {
             "permissions" to R.string.settings_nav_permissions,
             "backups" to R.string.settings_nav_backups,
             "notifications" to R.string.settings_nav_notifications,
+            "sleep" to R.string.history_title,
             "health" to R.string.settings_nav_health,
             "about" to R.string.settings_nav_about,
         )
@@ -41,6 +45,33 @@ class P8SettingsNavigationTest {
             ui.compose.onNode(hasText(ui.s(titles.getValue(id))) and isHeading()).assertIsDisplayed()
             ui.compose.onNodeWithTag("settings-back").performClick()
             row(id).assertExists()
+        }
+    }
+
+    @Test fun settingsGroupsHaveOneFullRowPerDestinationAndEqualInsets() {
+        settings()
+        val sections = listOf(
+            "Bedside" to listOf("bedjet", "appearance", "notifications"),
+            "Night planning" to listOf("night", "sleep", "health"),
+            "App & data" to listOf("permissions", "backups", "about"),
+        )
+        // Use unclipped geometry so scrolling to later cards cannot hide a broken group order.
+        var previousBottom = 0.dp
+        for ((heading, ids) in sections) {
+            val title = ui.compose.onNode(hasText(heading) and isHeading())
+            val titleBounds = title.getUnclippedBoundsInRoot()
+            assertTrue(titleBounds.top >= previousBottom)
+            previousBottom = titleBounds.bottom
+            for (id in ids) {
+                val row = ui.compose.onNodeWithTag("settings-page-$id").assertHasClickAction().getUnclippedBoundsInRoot()
+                val icon = ui.compose.onNodeWithTag("settings-icon-$id", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                val chevron = ui.compose.onNodeWithTag("settings-chevron-$id", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertTrue("$id follows its heading", row.top >= previousBottom)
+                assertTrue("$id has room for touch", row.bottom - row.top >= 60.dp)
+                assertEquals(16.dp, icon.left - row.left)
+                assertEquals(16.dp, row.right - chevron.right)
+                previousBottom = row.bottom
+            }
         }
     }
 

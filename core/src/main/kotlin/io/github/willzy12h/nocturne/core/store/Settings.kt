@@ -5,6 +5,8 @@ import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.TonightChoice
 import io.github.willzy12h.nocturne.core.plan.TonightOverride
 import io.github.willzy12h.nocturne.core.protocol.Mode
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.ZonedDateTime
 import io.github.willzy12h.nocturne.core.plan.NapPreset
 import kotlinx.serialization.Serializable
@@ -183,15 +185,28 @@ data class Settings(
     fun migrateWeeklySchedule(profiles: List<Profile>): Settings =
         if (weeklySchedule == null) copy(weeklySchedule = effectiveWeeklySchedule(profiles)) else this
 
-    fun resolveScheduledProfile(profiles: List<Profile>, at: ZonedDateTime): Profile? {
+    /** A manual night belongs to its starting evening until local noon. Schedules use the calendar date. */
+    fun manualNightDate(at: ZonedDateTime): LocalDate =
+        if (at.hour < 12) at.toLocalDate().minusDays(1) else at.toLocalDate()
+
+    fun resolveScheduledProfile(profiles: List<Profile>, at: ZonedDateTime): Profile? =
+        profileForDay(profiles, at.dayOfWeek)
+
+    private fun profileForDay(profiles: List<Profile>, day: DayOfWeek): Profile? {
         val schedule = effectiveWeeklySchedule(profiles)
-        val assignedId = schedule.profileIdFor(at.dayOfWeek)
+        val assignedId = schedule.profileIdFor(day)
         return profiles.firstOrNull { it.id == assignedId } ?: profiles.firstOrNull { it.id == schedule.fallbackProfileId }
     }
 
-    fun resolveProfile(profiles: List<Profile>, at: ZonedDateTime): Profile? =
+    private fun chosenProfile(profiles: List<Profile>, at: ZonedDateTime): Profile? =
         resolveTonightChoice(at)?.profileId?.let { id -> profiles.firstOrNull { it.id == id } }
-            ?: resolveScheduledProfile(profiles, at)
+
+    fun resolveProfile(profiles: List<Profile>, at: ZonedDateTime): Profile? =
+        chosenProfile(profiles, at) ?: profileForDay(profiles, manualNightDate(at).dayOfWeek)
+
+    /** A bedtime reminder or pre-migration schedule honours its existing choice and uses the calendar weekday. */
+    fun resolveBedtimeProfile(profiles: List<Profile>, at: ZonedDateTime): Profile? =
+        chosenProfile(profiles, at) ?: resolveScheduledProfile(profiles, at)
 
     /**
      * The controls back to how a new install has them: the wake notification's buttons, Snooze and Extend, Boost and

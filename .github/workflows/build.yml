@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, gpt/nocturne-independent-fixes]
+    branches: [main, gpt/nocturne-independent-fixes, codex/nocturne-permanent-test-acceptance]
     tags: ["v*"]
   # Every pull request reports the "build" check, so it can be a required check. Docs-only changes (README, demo,
   # policy text, images) cannot affect the app: their "build" passes without the Android jobs (see prepare).
@@ -39,6 +39,7 @@ jobs:
     outputs:
       version-name: ${{ steps.version.outputs.name }}
       version-code: ${{ steps.version.outputs.code }}
+      permanent-test: ${{ steps.version.outputs.permanent-test }}
       release: ${{ steps.version.outputs.release }}
       candidate: ${{ steps.version.outputs.candidate }}
       prerelease: ${{ steps.version.outputs.prerelease }}
@@ -76,6 +77,10 @@ jobs:
         run: |
           RELEASE=false
           CANDIDATE=false
+          PERMANENT_TEST=false
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/codex/nocturne-permanent-test-acceptance ]]; then
+            PERMANENT_TEST=true
+          fi
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]] \
             || [[ "$GITHUB_EVENT_NAME" == pull_request && "$PR_HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]]; then
             # A merge into main publishes release.properties' version once, if its tag doesn't exist yet.
@@ -98,6 +103,12 @@ jobs:
           if [[ "$RELEASE" == true || "$CANDIDATE" == true ]]; then
             VERSION_NAME="$FILE_NAME"
             VERSION_CODE="$FILE_CODE"
+          elif [[ "$PERMANENT_TEST" == true ]]; then
+            BASE_VERSION="$(sed -n 's/^versionName=//p' release.properties)"
+            VERSION_NAME="$BASE_VERSION-permanent-test.$GITHUB_RUN_NUMBER"
+            BASE_CODE="$(sed -n 's/^versionCode=//p' release.properties)"
+            [[ "$BASE_CODE" =~ ^[1-9][0-9]{0,9}$ ]]
+            VERSION_CODE="$((BASE_CODE + GITHUB_RUN_NUMBER))"
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             RELEASE=true
             if ! [[ "$RELEASE_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || (( RELEASE_VERSION_CODE > 2100000000 )); then
@@ -116,6 +127,7 @@ jobs:
             VERSION_CODE="$((20261027 + GITHUB_RUN_NUMBER))"
           fi
           printf 'VERSION_NAME=%s\nVERSION_CODE=%s\n' "$VERSION_NAME" "$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "permanent-test=$PERMANENT_TEST" >> "$GITHUB_OUTPUT"
           PRERELEASE=false
           if [[ "$VERSION_NAME" == *-* ]]; then PRERELEASE=true; fi
           printf 'name=%s\ncode=%s\nrelease=%s\ncandidate=%s\nprerelease=%s\n' "$VERSION_NAME" "$VERSION_CODE" "$RELEASE" "$CANDIDATE" "$PRERELEASE" >> "$GITHUB_OUTPUT"
@@ -132,6 +144,7 @@ jobs:
           python3 -B .github/workflows/test_release_manifest.py
           python3 -B .github/workflows/test_release_screenshots.py
           python3 -B .github/workflows/test_permanent_test_signing.py
+          python3 -B .github/workflows/test_verify_permanent_test_receipt.py
           python3 -B .github/workflows/release-serialization-test.py
 
       - name: Changed files
@@ -139,6 +152,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PERMANENT_TEST: ${{ steps.version.outputs.permanent-test }}
+          PREVIOUS_SHA: ${{ github.event.before }}
         run: |
           ANDROID=true
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -153,6 +168,14 @@ jobs:
             then
               ANDROID=false
               echo "Docs-only change: the Android jobs are skipped."
+            fi
+          elif [[ "$PERMANENT_TEST" == true && "$PREVIOUS_SHA" =~ ^[a-f0-9]{40}$ && "$PREVIOUS_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            # A handover containing only docs refers back to its frozen, tested source.
+            # An unavailable or truncated comparison takes the full verification path.
+            if gh api "repos/$GITHUB_REPOSITORY/compare/$PREVIOUS_SHA...$SOURCE_SHA" --jq '
+              .files | length > 0 and length < 300 and all(.[];
+                (.filename | startswith("docs/")) and ((.previous_filename // .filename) | startswith("docs/")))' | grep -qx true; then
+              ANDROID=false
             fi
           fi
           echo "android=$ANDROID" >> "$GITHUB_OUTPUT"
@@ -268,6 +291,8 @@ jobs:
 
   # Debug build and lint, then the shrunk release: unsigned, fail-closed signing probes and a throwaway test signature.
   release-build:
+    outputs:
+      built-attempt: ${{ github.run_attempt }}
     needs: prepare
     if: needs.prepare.outputs.android == 'true' && needs.prepare.outputs.reuse-run-id == ''
     runs-on: ubuntu-latest
@@ -276,7 +301,7 @@ jobs:
       VERSION_NAME: ${{ needs.prepare.outputs.version-name }}
       VERSION_CODE: ${{ needs.prepare.outputs.version-code }}
       # An APK that may be published is built from scratch: no build cache and no Gradle home a pull request wrote.
-      PUBLISHABLE: ${{ needs.prepare.outputs.release == 'true' || needs.prepare.outputs.candidate == 'true' }}
+      PUBLISHABLE: ${{ needs.prepare.outputs.release == 'true' || needs.prepare.outputs.candidate == 'true' || needs.prepare.outputs.permanent-test == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -294,7 +319,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-disabled: ${{ env.PUBLISHABLE == 'true' && github.event_name == 'pull_request' }}
+          cache-disabled: ${{ needs.prepare.outputs.permanent-test == 'true' || (env.PUBLISHABLE == 'true' && github.event_name == 'pull_request') }}
           cache-read-only: ${{ env.PUBLISHABLE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) }}
 
       - name: Record runner Android SDK inventory
@@ -430,6 +455,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Transfer permanent TEST signing input
+        if: needs.prepare.outputs.permanent-test == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nocturne-permanent-test-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/nocturne-release/unsigned/app-release-unsigned.apk
+            ${{ runner.temp }}/nocturne-release/unsigned/release-metadata.json
+          retention-days: 3
+          if-no-files-found: error
+
       # The production job signs this, from this run or, for a merge, from the pull request run that passed the same tree.
       - name: Transfer unsigned production input
         if: needs.prepare.outputs.release == 'true' || needs.prepare.outputs.candidate == 'true'
@@ -549,6 +585,115 @@ jobs:
             printf 'unsigned-run-id=%s\nunsigned-attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           fi
           echo "verified=true" >> "$GITHUB_OUTPUT"
+
+  # Scope the four dedicated credentials to this branch in the permanent-test environment.
+  # No candidate scripts or PR jobs receive them.
+  permanent-test:
+    environment: permanent-test
+    needs: [prepare, release-build, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/nocturne-permanent-test-acceptance' && needs.prepare.outputs.android == 'true' && needs.build.outputs.verified == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION_NAME: ${{ needs.prepare.outputs.version-name }}
+      VERSION_CODE: ${{ needs.prepare.outputs.version-code }}
+    steps:
+      - name: Get the checked commit for provenance
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          path: checked-source
+          sparse-checkout: release.properties
+          sparse-checkout-cone-mode: false
+
+      - name: Get the reviewed signing tools independently of the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 0b0d4cbd99483dacc4aa85dd83d0bd7c3bd5811d
+          persist-credentials: false
+          path: trusted-signing
+          sparse-checkout: .github/workflows
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - run: sdkmanager "build-tools;35.0.0"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nocturne-permanent-test-input-${{ github.run_id }}-${{ needs.release-build.outputs.built-attempt }}
+          path: ${{ runner.temp }}/nocturne-unsigned
+
+      - name: Verify the unsigned APK against the build's provenance and digest
+        working-directory: checked-source
+        run: |
+          python3 -B "$GITHUB_WORKSPACE/trusted-signing/.github/workflows/release_artifacts.py" metadata \
+            --apk "$RUNNER_TEMP/nocturne-unsigned/app-release-unsigned.apk" --tools "$ANDROID_HOME/build-tools/35.0.0" \
+            --expected-source "$SOURCE_SHA" --identity unsigned --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+            --output "$RUNNER_TEMP/recheck/release-metadata.json"
+          cmp "$RUNNER_TEMP/nocturne-unsigned/release-metadata.json" "$RUNNER_TEMP/recheck/release-metadata.json"
+          if grep -qx application-debuggable "$RUNNER_TEMP/recheck/apk-badging.txt"; then
+            echo "::error::Refusing to sign a debuggable APK"
+            exit 1
+          fi
+
+      - name: Sign with the pinned permanent TEST identity
+        id: sign
+        env:
+          NOCTURNE_TEST_KEYSTORE_B64: ${{ secrets.NOCTURNE_TEST_KEYSTORE_B64 }}
+          NOCTURNE_TEST_KEYSTORE_PASSWORD: ${{ secrets.NOCTURNE_TEST_KEYSTORE_PASSWORD }}
+          NOCTURNE_TEST_KEY_ALIAS: ${{ secrets.NOCTURNE_TEST_KEY_ALIAS }}
+          NOCTURNE_TEST_KEY_PASSWORD: ${{ secrets.NOCTURNE_TEST_KEY_PASSWORD }}
+        run: |
+          python3 -I -B "$GITHUB_WORKSPACE/trusted-signing/.github/workflows/permanent_test_signing.py" \
+            --unsigned "$RUNNER_TEMP/nocturne-unsigned/app-release-unsigned.apk" --sdk "$ANDROID_HOME" \
+            --version-code "$VERSION_CODE" --output-dir "$RUNNER_TEMP/permanent-test"
+
+      - name: Report unavailable permanent TEST signing
+        if: steps.sign.outputs.signed != 'true'
+        run: |
+          echo "::error::Permanent TEST signing requires all four dedicated NOCTURNE_TEST secrets. No upgrade APK was produced."
+          exit 1
+
+      - name: Verify signed payload and record the source, version, checksum and signatures
+        working-directory: checked-source
+        run: |
+          python3 -I -B - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path(os.environ["GITHUB_WORKSPACE"]) / "trusted-signing/.github/workflows"))
+          from permanent_test_signing import EXPECTED_CERT_SHA256, certificate_digest
+          from release_artifacts import command, write_metadata
+          from release_signing import apk_payload
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          output = root / "permanent-test"
+          code = os.environ["VERSION_CODE"]
+          apk = output / f"nocturne-{code}-PERMANENT-TEST.apk"
+          if apk_payload(apk) != apk_payload(root / "nocturne-unsigned/app-release-unsigned.apk"):
+              raise SystemExit("Signed APK contents differ from the verified unsigned build")
+          tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
+          write_metadata(apk, tools, output / "release-metadata.json", os.environ["SOURCE_SHA"],
+                         "permanent-test", EXPECTED_CERT_SHA256, code, os.environ["VERSION_NAME"])
+          command(tools / "zipalign", "-c", "-P", "16", "4", apk)
+          signature = command(tools / "apksigner", "verify", "--verbose", "--print-certs",
+                              "--min-sdk-version", "24", apk)
+          if certificate_digest(signature) != EXPECTED_CERT_SHA256:
+              raise SystemExit("Permanent TEST signature verification failed")
+          (output / "signature.txt").write_text(signature)
+          PY
+
+      - name: Upload verified update-compatible permanent TEST APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nocturne-PERMANENT-TEST-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/permanent-test/
+          if-no-files-found: error
+          retention-days: 30
 
   # Production credentials are never present in the check jobs or in PR runs.
   production:

@@ -152,6 +152,48 @@ class WakePickerIdentityTest {
 
     @Test fun aPickerOpenedWhileIdleCannotAdoptANightThatStartsBeforeApproval() = rejectAfterNightChange(false)
 
+    private fun openWakeAndStart(): TimePickerDialog {
+        val now = graph.now()
+        compose.runOnUiThread { runBlocking {
+            graph.repository.updateSettings { it.setWakeOverride(now.plusMinutes(20), now) }
+        } }
+        compose.onNodeWithText(compose.activity.getString(R.string.tonight_choose_wake_and_start))
+            .performScrollTo().performClick()
+        compose.onNodeWithTag("nap-range-regular").performClick()
+        return (ShadowDialog.getLatestDialog() as TimePickerDialog).also { dialog ->
+            compose.runOnUiThread { dialog.updateTime(7, 30) }
+        }
+    }
+
+    @Test fun refusedWakeAndStartCannotAdoptAnotherSelectedProfile() {
+        val dialog = openWakeAndStart()
+        compose.runOnUiThread { runBlocking {
+            graph.repository.updateSettings { it.clearWakeOverride().chooseTonight(replacement.id, graph.now()) }
+        } }
+        collectFeedback()
+        writes.clear()
+        approve(dialog)
+        assertNull(graph.repository.settings.value.tonightOverride)
+        assertNull(graph.repository.activeNight.value)
+        assertTrue(writes.isEmpty())
+        assertEquals(listOf(compose.activity.getString(R.string.shortcut_changed)), messages.toList())
+    }
+
+    @Test fun blockedWakeSaveCannotStartUsingThePreviousWake() {
+        val dialog = openWakeAndStart()
+        compose.runOnUiThread { runBlocking {
+            graph.repository.updateSettings { it.clearWakeOverride() }
+        } }
+        collectFeedback()
+        writes.clear()
+        val importing = requireNotNull(graph.repository.operationAdmission.tryImport())
+        try { approve(dialog) } finally { importing.close() }
+        assertNull(graph.repository.settings.value.tonightOverride)
+        assertNull(graph.repository.activeNight.value)
+        assertTrue(writes.isEmpty())
+        assertEquals(listOf(compose.activity.getString(R.string.import_command_blocked)), messages.toList())
+    }
+
     @Test fun anUnchangedNightStillAppliesTheExplicitPickerChoice() {
         collectFeedback()
         val running = start(original)
