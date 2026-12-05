@@ -10,7 +10,7 @@ const CLOCK_MIN = 18 * 60, CLOCK_MAX = 36 * 60;          // Monday 18:00 to Tues
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const TODAY = new Date(2026, 10, 9);                         // Monday 9 November 2026
+const TODAY = new Date(2026, 11, 4);                         // Monday 9 November 2026
 
 const MODES = {
   turbo: { label: 'Turbo', short: 'Turbo', min: 43, max: 43 },
@@ -45,7 +45,7 @@ const TRY = [
   ['checkin', 'Answer the morning check-in'],
   ['editstep', 'Open a profile and change a step'],
   ['remote', 'Change the mode on Remote'],
-  ['sleep', 'Open a night on the Sleep page'],
+  ['sleep', 'Open a night in Night history'],
   ['palette', 'Pick another palette in Settings → Appearance'],
   ['widget', 'Use a widget on the home screen'],
 ];
@@ -90,7 +90,7 @@ function rng(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 function dateLabel(offsetDays) {
-  const d = new Date(TODAY); d.setDate(d.getDate() + offsetDays);
+  const d = new Date(2026,11,4); d.setDate(d.getDate() + offsetDays);
   return `${DAY_NAMES[(d.getDay() + 6) % 7]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 const storage = {
@@ -217,8 +217,8 @@ function freshState() {
 /* ---------------- Navigation ----------------
  * A route is { tab, paths: { tab: [page, ...] }, overlay }. Every navigation pushes a browser
  * history entry, so the phone's back arrow and the browser's back/forward both work. */
-const NAV = { list: [], i: -1, push: true };
-let R;
+const NAV = { list: [], i: -1, push: window.parent === window };
+let R; NAV.push = window.parent === window;
 const ROOT = () => ({ tab: 'tonight', paths: { tonight: [{ p: 'home' }], remote: [{ p: 'home' }], profiles: [{ p: 'home' }], settings: [{ p: 'home' }] }, overlay: null, home: false });
 const curPage = () => { const st = R.paths[R.tab]; return st[st.length - 1]; };
 function hashOf(r) {
@@ -231,7 +231,7 @@ function commit(next, anim, replace = false) {
   R = next;
   if (replace) NAV.list[NAV.i] = clone(R);
   else { NAV.list = NAV.list.slice(0, NAV.i + 1); NAV.list.push(clone(R)); NAV.i++; }
-  if (NAV.push) {
+  if (NAV.push && window.parent === window) {
     try { (replace ? history.replaceState : history.pushState).call(history, { demo: NAV.i }, '', hashOf(R)); } catch { NAV.push = false; }
   }
   render(anim, prevKey !== overlayKey());
@@ -291,22 +291,23 @@ function tick(k) {
 let sendEpoch = 0; // Reset bumps this so a send still in flight is dropped.
 function send(label, apply, quiet = false) {
   if (S.outOfRange) { toast("Can't reach the BedJet. Nothing was sent."); return false; }
+  if(S.link==='sending')return false;
   S.link = 'sending'; render();
   const epoch = sendEpoch;
-  setTimeout(() => { if (epoch !== sendEpoch) return; apply(); S.link = 'ok'; render(); if (!quiet) toast(label); }, 420);
+  setTimeout(() => { if (epoch !== sendEpoch) return; if(S.outOfRange){S.link='ok';render();toast('Connection lost. Outcome unknown.');return;} if(S.refuseNext){S.refuseNext=false;S.link='ok';render();toast('BedJet declined the change.');return;} apply(); S.link = 'ok'; render(); if (!quiet) toast(label); }, 420);
   return true;
 }
 function runPreset(pr) {
   if (pr.id === 'off') return send('BedJet off', () => { S.bedjet = { ...S.bedjet, mode: 'off', endsAt: null, then: null, queue: null }; stopNight(); });
   if (pr.id === 'boost') {
     return send(`Boost: Turbo, then Heat for ${S.boost.heatMin} min`, () => {
-      stopNight();
+      stopNight();Object.assign(S.remote,{mode:'turbo',temp:43,fan:100,runFor:10});
       S.bedjet = { mode: 'turbo', temp: 43, fan: 100, endsAt: S.clock + 10, then: S.boost.heatMin ? { mode: 'heat', temp: S.boost.temp, fan: 50, dur: S.boost.heatMin } : null };
     });
   }
   return send(`${stepName(pr)} for ${dur(pr.dur)}`, () => {
     stopNight();
-    S.bedjet = { mode: pr.mode, temp: pr.temp, fan: pr.fan, endsAt: S.clock + pr.dur, then: null };
+    S.bedjet = { mode: pr.mode, temp: pr.temp, fan: pr.fan, endsAt: S.clock + Math.min(pr.dur,maxDuration(pr.mode,pr.temp,pr.fan)), then: null };Object.assign(S.remote,{mode:pr.mode,temp:pr.temp,fan:pr.fan,runFor:S.bedjet.endsAt-S.clock});
   });
 }
 function segAt(segs, t) { return segs.find((s) => t >= s.a && t < s.b) || null; }
@@ -331,6 +332,7 @@ function nightSegs() {
 
 function simulateMinute() {
   const bj = S.bedjet;
+  if (S.night && S.outOfRange) return;
   if (S.night) {
     const segs = nightSegs();
     const s = segAt(segs, S.clock);
@@ -389,19 +391,20 @@ function startNight(auto = false) {
   const p = tonightProfile();
   const go = () => {
     const w = wakeFor(p);
-    S.night = { profile: clone(p), bed: Math.round(S.clock), wake: w.at, src: w.src === 'Profile fallback' ? "Profile's wake time" : w.src, extras: [], notified: false, startAir: S.air };
-    simulateMinute();
+    S.night = { profile: clone(p), bed: Math.round(S.clock), wake: w.at, src: w.src === 'Profile fallback' ? "Profile's wake time" : w.src, extras: [], notified: false, startAir: S.air,events:[[dayTime(S.clock),'Night started'],[dayTime(S.clock),'Wake set for '+dayTime(w.at)]] };
+    S.morning=false;simulateMinute();
     tick('start');
   };
+  if (S.night||S.link==='sending')return;
   if (S.outOfRange) { toast("Can't reach the BedJet. Nothing was sent."); return; }
   if (auto) { go(); toast('Auto-start: tonight is on the BedJet'); return; }
   send(auto ? 'Auto-start: tonight is on the BedJet' : `Tonight is on the BedJet in slot ${S.settings.slot}`, go);
-  if (!auto) setTimeout(() => { if (S.night && !S.playing) toast('Press ▶ on Demo time to run the night'); }, 3100);
+
 }
 function rewriteNight(msg) {
   if (!S.night) return;
   const w = wakeFor(S.night.profile);
-  send(msg, () => { if (!S.night) return; S.night.wake = w.at; S.night.src = w.src; simulateMinute(); });
+  send(msg, () => { if (!S.night) return; S.night.wake = w.at; S.night.src = w.src; (S.night.events??=[]).push([dayTime(S.clock),'Wake '+dayTime(w.at)+' confirmed']); simulateMinute(); });
 }
 function stopNight() { if (S.night) { S.night = null; } }
 function finishNight(early = false) {
@@ -410,15 +413,16 @@ function finishNight(early = false) {
   const wake = Math.max(n.bed, early ? S.clock : (wakeAt(segs) ?? n.wake));
   const r = rng(Math.round(n.bed * 7 + wake));
   const st = makeStages(r, n.bed, wake);
-  S.nights.unshift({ id: `n${Date.now()}`, date: dateLabel(0), bed: n.bed, wake, ...st, feel: null, profile: n.profile.name, segs, fresh: true });
+  S.nights.unshift({ id: `n${Date.now()}`, date: dateLabel(S.clock>=DAY?1:0), bed: n.bed, wake, ...st, feel: null, profile: n.profile.name, segs, fresh: true, reviewEnd:early?'Night ended early':'Standby observed',events:[...(n.events||[]),[dayTime(S.clock),early?'Programme ended early':'Standby observed']] });
   S.sleepSel = 0;
+  S.morning = true;
   S.night = null;
   S.bedjet = { ...S.bedjet, mode: 'off', endsAt: null, then: null, queue: null };
   S.playing = false;
   S.notif = null; renderNotif();
   tick('timelapse');
   if (R.home) nav((x) => { x.home = false; }, 'fade');
-  nav((x) => { x.tab = 'tonight'; x.overlay = { k: 'checkin' }; }, null);
+  nav((x) => { x.tab = 'tonight'; x.paths.tonight=[{p:'home'}]; x.overlay = { k: 'checkin' }; }, null);
 }
 
 /* ---------------- Rendering: shared bits ---------------- */
@@ -470,7 +474,7 @@ function slider(key, label, val, min, max, stepv, fmt, opts = {}) {
   const pct = ((val - min) / (max - min)) * 100;
   return `<div class="slider-wrap" data-fmt="${fmt}">
     <div class="slider-head"><span class="small muted">${esc(label)}</span><span class="v">${FMT[fmt](val)}</span></div>
-    <input class="slider" type="range" aria-label="${esc(label)}" data-in="${key}" min="${min}" max="${max}" step="${stepv}" value="${val}" style="--pct:${pct}%;${opts.fill ? `--fill:${opts.fill}` : ''}" ${opts.disabled ? 'disabled' : ''}>
+    <input class="slider" type="range" aria-label="${esc(label)}" aria-valuetext="${esc(FMT[fmt](val))}" data-in="${key}" min="${min}" max="${max}" step="${stepv}" value="${val}" style="--pct:${pct}%;${opts.fill ? `--fill:${opts.fill}` : ''}" ${opts.disabled ? 'disabled' : ''}>
     ${opts.ends ? `<div class="slider-ends"><span>${opts.ends[0]}</span><span>${opts.ends[1]}</span></div>` : ''}
   </div>`;
 }
@@ -522,7 +526,7 @@ function tonightIdle() {
     <div class="row between"><span class="kicker">${esc(last.date)}</span>${feelPill(last.feel)}</div>
     <div style="font-weight:700;font-size:18px;margin:6px 0 8px">${dur(last.asleep, true)} asleep · woke ${last.wakes} time${last.wakes === 1 ? '' : 's'}</div>
     ${stageBar(last)}
-    <div class="row between small" style="margin-top:10px"><span class="faint">This week average ${dur(sum(week, (n) => n.asleep) / week.length, true)}</span><span class="link">Sleep ›</span></div>
+    <div class="row between small" style="margin-top:10px"><span class="faint">This week average ${dur(sum(week, (n) => n.asleep) / week.length, true)}</span><span class="link">Night history ›</span></div>
   </button>`;
 }
 function presetTile(pr) {
@@ -597,7 +601,7 @@ PAGES.sleep = () => {
   const sel = S.nights[S.sleepSel] || S.nights[0];
   const h = (v) => clamp((v - 240) / (560 - 240), .06, 1) * 100;
   return `${topbar(R.tab === 'settings' ? 'Settings' : 'Tonight')}
-  <h1 class="h-page">Sleep</h1>
+  <h1 class="h-page">Night history</h1>
   <div class="seg" role="tablist">${[[7, '7 days'], [30, '30 days'], [90, '3 months']].map(([v, l]) => `<button class="${rng7 === v ? 'on' : ''}" data-a="sleepRange" data-v="${v}">${l}</button>`).join('')}</div>
   <div class="card" style="margin-top:12px">
     <div class="kicker">Average asleep</div><div style="font:700 28px Bricolage,Figtree;margin-top:4px">${dur(avg, true)}</div>
@@ -684,7 +688,7 @@ PAGES.profiles_home = () => `
         <button class="more" aria-label="More for ${esc(p.name)}" data-a="menu" data-v="profile:${p.id}:${i}">⋯</button>
       </div>
       <button style="display:block;width:100%;margin-top:10px" data-a="editProfile" data-v="${p.id}">
-        ${planBar(segs, { thin: true })}
+        ${programmeChart(segs)}
         <div class="row between small" style="margin-top:8px"><span class="muted">${hhmm(p.bed)} → ${hhmm(p.wake)}${p.wakeWithAlarm ? ' · or your alarm' : ''}</span>${tonight ? `<span class="faint">${segs.length} steps</span>` : ''}</div>
         <div class="days">${DAYS.map((x, k) => `<span class="${p.days[k] ? 'on' : ''}">${x}</span>`).join('')}</div>
       </button>
@@ -701,7 +705,7 @@ PAGES.editor = (pg) => {
   const stepRow = (s, phase, i) => {
     const seg = segs.find((x) => x.phase === phase && x.i === i);
     return `<button class="steprow" style="--c:${modeColor(s.mode, s.temp)}" data-a="openStep" data-v="${phase}:${i}">
-      <span class="grow"><span class="t">${esc(stepName(s))}</span><br><span class="s">${s.mode === 'wait' ? '' : `Fan ${s.fan}% · `}${dur(s.dur)}${seg ? ` · ${hhmm(seg.a)}–${hhmm(seg.b)}` : ''}</span></span><span class="faint">›</span></button>`;
+      ${modeIcon(s.mode)}<span class="grow"><span class="t">${esc(stepName(s))}</span><br><span class="s">${s.mode === 'wait' ? '' : `Fan ${s.fan}% · `}${dur(s.dur)}${seg ? ` · ${hhmm(seg.a)}–${hhmm(seg.b)}` : ''}</span></span><span class="faint">›</span></button>`;
   };
   const phase = (key, title, len, steps) => `<div class="phase-head"><span class="kicker">${title} <b>${len ? dur(len).toUpperCase() : ''}</b></span></div>
     ${steps.map((s, i) => stepRow(s, key, i)).join('')}<button class="add-step" data-a="openOverlay" data-v="addStep:${key}">+ Add a step</button>`;
@@ -712,7 +716,7 @@ PAGES.editor = (pg) => {
   <input class="field" data-in="pName" value="${esc(p.name)}" aria-label="Profile name" maxlength="40">
   <div class="chips" style="margin-top:10px">${[['any', 'Any time'], ['summer', 'Summer'], ['winter', 'Winter'], ['spring', 'Spring/autumn']].map(([k, l]) => `<button class="chip${p.season === k ? ' on' : ''}" data-a="pSeason" data-v="${k}">${l}</button>`).join('')}</div>
   <div style="height:10px"></div>
-  <div class="card">${planBar(segs, { labels: [[segs.length ? segs[0].a : nightAbs(p.bed), 'Bed', hhmm(p.bed)], [wakeAt(segs) ?? nightAbs(p.wake), 'Wake', hhmm(p.wake)], [planEnd(segs), 'Off', hhmm(planEnd(segs))]] })}${legend(segs)}</div>
+  <div class="card">${programmeChart(segs)}<div class="planTimes"><span>Start <b>${hhmm(p.bed)}</b></span><span>Wake <b>${hhmm(p.wake)}</b></span><span>Off <b>${hhmm(planEnd(segs))}</b></span></div></div>
   <div class="h-sec">Timing</div>
   <div class="card">
     <div class="row between"><span>Usual bedtime</span><div class="row" style="gap:6px"><button class="chip" aria-label="Earlier bedtime" data-a="pTime" data-v="bed:-15">−</button><b style="width:52px;text-align:center">${hhmm(p.bed)}</b><button class="chip" aria-label="Later bedtime" data-a="pTime" data-v="bed:15">+</button></div></div>
@@ -751,9 +755,9 @@ PAGES.settings_home = () => {
     ['permissions', 'shield', 'Permissions', `${allowed} of 4 allowed`],
     ['backups', 'box', 'Profiles and backups', `${S.backups.length} snapshots`],
     ['notifications', 'bell', 'Notifications', `${S.settings.wakeButtons.length} wake-up buttons`],
-    ['sleep', 'sleep', 'Sleep', `${S.nights.length} nights recorded`],
+    ['sleep', 'sleep', 'Night history', `${S.nights.length} nights`],
     ['health', 'heart', 'Health Connect', S.settings.hcRead ? 'On' : 'Off'],
-    ['about', 'info', 'Help and about', 'Version 1.1.0-beta.5'],
+    ['about', 'info', 'Help and about', 'Version 1.3.0'],
   ];
   return `<h1 class="h-page">Settings</h1><div class="list">${rows.map(([k, ic, t, s]) => `<button class="listrow" data-a="settingsPage" data-v="${k}"><span class="ic">${svg(ic)}</span><span class="grow"><span class="t">${t}</span><br><span class="s">${esc(s)}</span></span><span class="chev">›</span></button>`).join('')}</div>`;
 };
@@ -836,18 +840,18 @@ PAGES.notifications = () => `${topbar('Settings')}<h1 class="h-page">Notificatio
   <div class="list">${setRow('Quiet night status', 'Keep the night notification silent and minimised', sw(S.settings.quietStatus, 'setBool', 'quietStatus', 'Quiet night status'))}</div>`;
 
 PAGES.health = () => `${topbar('Settings')}<h1 class="h-page">Health Connect</h1>
-  <p class="small faint" style="margin:0 2px 12px">Optional, and off by default in the app. Turned on here so the demo Sleep page has stages to show.</p>
+  <p class="small faint" style="margin:0 2px 12px">Optional, and off by default in the app. On Android 14 or later, you can allow Nocturne to read sleep sessions and stages recorded by another app. This preview uses sample records.</p>
   <div class="list">
-    ${setRow('Show sleep stages', 'Read sleep from Health Connect for the Sleep page', sw(S.settings.hcRead, 'setBool', 'hcRead', 'Show sleep stages'))}
+    ${setRow('Show sleep stages', 'Read sleep from Health Connect for Night history', sw(S.settings.hcRead, 'setBool', 'hcRead', 'Show sleep stages'))}
   </div>
   <p class="small faint" style="margin:10px 2px 0">Nocturne only reads from Health Connect. It never writes or changes anything there.</p>`;
 
 PAGES.about = () => `${topbar('Settings')}<h1 class="h-page">Help and about</h1>
-  <div class="card"><div style="font:700 22px Bricolage,Figtree">Nocturne</div><div class="small muted">Version 1.1.0-beta.5</div>
+  <div class="card"><div style="font:700 22px Bricolage,Figtree">Nocturne</div><div class="small muted">Version 1.3.0</div>
   <p class="small faint">A free, open-source app for the BedJet 3. Not affiliated with or endorsed by BedJet LLC.</p>
-  <p class="small" style="color:var(--warn);margin-bottom:0">You're using the HTML demo. It imitates the app's main screens with a pretend BedJet.</p></div>
+  <p class="small" style="color:var(--warn);margin-bottom:0">Interactive browser demo with a simulated BedJet. Based on Nocturne ${esc(document.documentElement.dataset.build)} · ${esc(document.documentElement.dataset.commit)} · ${esc(document.documentElement.dataset.generated)}.</p></div>
   <div class="list">
-    <a class="listrow" style="color:inherit;text-decoration:none" href="https://github.com/Willzy12h/bedjet-android/releases" target="_blank" rel="noopener"><span class="grow"><span class="t">Check for a newer build</span><br><span class="s">Opens the releases in your browser, newest first, to compare with 1.1.0-beta.5 and download the APK</span></span><span class="chev">↗</span></a>
+    <a class="listrow" style="color:inherit;text-decoration:none" href="https://github.com/Willzy12h/bedjet-android/releases" target="_blank" rel="noopener"><span class="grow"><span class="t">Check for a newer build</span><br><span class="s">Opens the releases in your browser, newest first, to see available versions and download the APK</span></span><span class="chev">↗</span></a>
     <a class="listrow" style="color:inherit;text-decoration:none" href="https://github.com/Willzy12h/bedjet-android/blob/main/PRIVACY.md" target="_blank" rel="noopener"><span class="grow"><span class="t">Privacy</span><br><span class="s">No servers, accounts or analytics</span></span><span class="chev">↗</span></a>
     <a class="listrow" style="color:inherit;text-decoration:none" href="https://github.com/Willzy12h/bedjet-android#readme" target="_blank" rel="noopener"><span class="grow"><span class="t">Project page</span><br><span class="s">Source, licence and credits</span></span><span class="chev">↗</span></a>
   </div>`;
@@ -869,10 +873,10 @@ OVERLAYS.wake = () => {
   <div class="btn-row"><button class="btn tonal" data-a="wakeClear">${S.tonightWake != null ? 'Use alarm or profile' : 'Cancel'}</button><button class="btn primary" data-a="wakeDone">Done</button></div>`);
 };
 
-OVERLAYS.endNight = () => dialog(`<h2>End the night now?</h2><p class="muted" style="margin:0">The BedJet turns off and tonight is saved to Sleep.</p>
+OVERLAYS.endNight = () => dialog(`<h2>End the night now?</h2><p class="muted" style="margin:0">The BedJet turns off and tonight is saved to Night history.</p>
   <div class="actions"><button class="btn ghost" data-a="back">Keep going</button><button class="btn ghost" style="color:var(--bad)" data-a="endNight">End night</button></div>`);
 
-OVERLAYS.checkin = () => dialog(`<h2>How did the night feel?</h2><p class="muted" style="margin:0 0 6px">${esc(S.nights[0].profile)} · ${dur(S.nights[0].asleep, true)} asleep</p>
+OVERLAYS.checkin = () => dialog(`<h2>How did the night feel?</h2><p class="muted" style="margin:0 0 6px">${esc(S.nights[0].profile)} · ${hhmm(S.nights[0].bed)}–${hhmm(S.nights[0].wake)} programme</p>
   <div class="stack" style="margin-top:12px">
     <button class="btn tonal block" data-a="feel" data-v="hot">Too hot</button>
     <button class="btn primary block" data-a="feel" data-v="right">Just right</button>
@@ -891,8 +895,8 @@ OVERLAYS.suggest = (o) => {
   <div class="stack" style="margin-top:12px"><button class="btn primary block" data-a="applySuggest" data-v="${o.feel}">Apply to profile</button><button class="btn ghost block" data-a="back">Keep profile as it is</button></div>`);
 };
 
-OVERLAYS.boost = () => dialog(`<h2>Edit Boost</h2><p class="muted" style="margin:0 0 10px">Turbo heat for 10 minutes, then Heat for <b class="boost-v">${S.boost.heatMin} minutes</b>.</p>
-  ${slider('boostMin', 'Heat afterwards', S.boost.heatMin, 0, 20, 1, 'min', { ends: ['None', '20 min'] })}
+OVERLAYS.boost = (o) => dialog(`<h2>Edit Boost</h2><p class="muted" style="margin:0 0 10px">Turbo heat for 10 minutes, then Heat for <b class="boost-v">${(o.draftMin??S.boost.heatMin)} minutes</b>.</p>
+  ${slider('boostMin', 'Heat afterwards', (o.draftMin??S.boost.heatMin), 0, 20, 1, 'min', { ends: ['None', '20 min'] })}
   <div class="actions"><button class="btn ghost" data-a="back">Cancel</button><button class="btn ghost" data-a="saveBoost">Save</button></div>`);
 
 OVERLAYS.preset = (o) => {
@@ -909,7 +913,7 @@ OVERLAYS.customRun = () => sheet(`<h2>Run for</h2><div class="stepper" style="ma
 
 OVERLAYS.newProfile = () => sheet(`<h2>New profile</h2><p class="small faint" style="margin:0 0 12px">Start from a seasonal preset and make it yours.</p>
   ${Object.entries(PRESETS).map(([k, p]) => { const segs = compile(makeProfile(k, 'x'), nightAbs(p.bed), nightAbs(p.wake));
-    return `<button class="choice" style="display:block;text-align:left" data-a="newProfile" data-v="${k}"><b>${esc(p.name)}</b><div style="margin-top:8px">${planBar(segs, { thin: true })}</div></button>`; }).join('')}`);
+    return `<button class="choice" style="display:block;text-align:left" data-a="newProfile" data-v="${k}"><b>${esc(p.name)}</b><div style="margin-top:8px">${programmeChart(segs)}</div></button>`; }).join('')}`);
 
 OVERLAYS.deleteProfile = () => dialog(`<h2>Delete this profile?</h2><p class="muted" style="margin:0">${esc(S.drafts[curPage().id]?.p.name || '')} is removed. A backup snapshot keeps a copy.</p>
   <div class="actions"><button class="btn ghost" data-a="back">Cancel</button><button class="btn ghost" style="color:var(--bad)" data-a="deleteProfile">Delete</button></div>`);
@@ -979,7 +983,7 @@ function homeScreen() {
   const bj = S.bedjet, on = bj.mode !== 'off';
   const state = S.night ? `Night · ${stepName(segAt(nightSegs(), S.clock) || nightSegs()[0])}` : on ? `${stepName(bj)} · fan ${bj.fan}%` : 'Idle';
   const tiles = [['turbo', 'Turbo', '10 min', 'var(--heat4)'], ['heat', 'Heat', temp(32), 'var(--heat2)'], ['cool', 'Cool', temp(22), 'var(--cool)'], ['dry', 'Dry', temp(28), 'var(--dry)'], ['boost', 'Boost', 'Turbo + Heat', 'var(--heat3)'], ['start', 'Start', 'tonight', 'var(--accent)']];
-  const d = new Date(TODAY); if (S.clock >= DAY) d.setDate(d.getDate() + 1);
+  const d = new Date(2026,11,4); if (S.clock >= DAY) d.setDate(d.getDate() + 1);
   return `<div class="home">
     <div class="statusbar" style="color:#fff"><span>${hhmm(S.clock)}</span><span class="small">Pretend home screen</span></div>
     <div class="wall">
@@ -1008,7 +1012,7 @@ let els = {};
 function renderShell() {
   els.screen.innerHTML = `
   <div class="app">
-    <div class="statusbar"><span class="sb-time">${hhmm(S.clock)}</span><span class="icons"><svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 4V3l5 4L7 17" fill="none" stroke="currentColor" stroke-width="2"/></svg><svg viewBox="0 0 24 24"><rect x="3" y="7" width="16" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="5" y="9" width="10" height="6" rx="1"/><rect x="20" y="10" width="2" height="4"/></svg></span></div>
+    <header class="statusbar"><button class="brand" data-a="tab" data-v="tonight" aria-label="Nocturne Tonight"><span class="brandMark">${svg('moon')}</span>Nocturne</button><div class="headEnd"><span class="sb-time"></span><button class="simBtn" data-a="openOverlay" data-v="sim">${svg('remote')}Simulator</button></div></header>
     <div class="viewport"><div class="page" tabindex="-1"></div></div>
     <div class="democlock" aria-label="Demo time">
       <button class="play" data-a="play" aria-label="Play"></button>
@@ -1032,18 +1036,23 @@ function render(anim = null, overlayChanged = false) {
   applyTheme();
   // Page
   const pg = curPage();
+  els.page.dataset.route=pg.p; els.page.dataset.tab=R.tab; document.title=(pg.p==='home'?headings[R.tab]:pg.p.charAt(0).toUpperCase()+pg.p.slice(1))+' · Nocturne';
   const key = JSON.stringify([R.home, R.tab, R.paths[R.tab]]);
   const fn = PAGES[`${R.tab}_${pg.p}`] || PAGES[pg.p];
   const pageChanged = key !== lastPageKey;
+  const activeControl=els.page.contains(document.activeElement)?document.activeElement:null;
+  const focusKey=activeControl?.dataset.in?['in',activeControl.dataset.in]:activeControl?.dataset.a?['a',activeControl.dataset.a,activeControl.dataset.v]:null;
   if (!S.dragging && (pageChanged || !isTyping())) {
     const top = pageChanged ? 0 : els.page.scrollTop;
     els.page.innerHTML = fn ? fn(pg) : '';
     els.page.scrollTop = top;
+    if(focusKey&&!pageChanged&&!R.overlay){const target=[...els.page.querySelectorAll('[data-in],[data-a]')].find(el=>el.dataset[focusKey[0]]===focusKey[1]&&(focusKey.length<3||el.dataset.v===focusKey[2]));if(target&&!target.disabled)target.focus({preventScroll:true})}
     if (pageChanged && anim) { els.page.classList.remove('enter-fwd', 'enter-back', 'enter-fade'); void els.page.offsetWidth; els.page.classList.add(`enter-${anim}`); }
     if (pageChanged) lastPageKey = key;
   }
+  els.app.inert=!!R.overlay||!!R.home;
   // Tabs
-  els.tabbar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === R.tab));
+  els.tabbar.querySelectorAll('button').forEach(b=>{b.classList.toggle('on',b.dataset.tab===R.tab);if(b.dataset.tab===R.tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   // Home screen
   els.home.innerHTML = R.home ? homeScreen() : '';
   // Overlay
@@ -1056,9 +1065,10 @@ function render(anim = null, overlayChanged = false) {
       els.overlay.innerHTML = `<div class="scrim${overlayChanged ? ' anim' : ''}" data-a="scrim"></div>${html}`;
       if (overlayChanged) els.overlay.querySelectorAll('.sheet,.dialog,.menu').forEach((x) => x.classList.add('anim'));
       else { const sh = $('.sheet', els.overlay); if (sh) sh.scrollTop = sc; }
-      if (overlayChanged) setTimeout(() => { const f = els.overlay.querySelector('.menu button, .dialog button, .sheet button'); if (f && !matchMedia('(hover: none)').matches) f.focus({ preventScroll: true }); }, 30);
+      if (overlayChanged) setTimeout(() => { const f = els.overlay.querySelector('.menu button, .dialog button, .sheet button'); if (f && !els.overlay.contains(document.activeElement) && !matchMedia('(hover: none)').matches) f.focus({ preventScroll: true }); }, 30);
     }
   }
+  const activeSheet=els.overlay.querySelector('[role=dialog],[role=alertdialog]');if(activeSheet){const title=activeSheet.querySelector('h2');if(title){title.id='sheetTitle';activeSheet.setAttribute('aria-labelledby','sheetTitle')}}
   renderClock();
 }
 function renderClock() {
@@ -1066,7 +1076,7 @@ function renderClock() {
   const dc = els.democlock;
   $('.play', dc).innerHTML = S.playing ? '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg>';
   $('.play', dc).setAttribute('aria-label', S.playing ? 'Pause demo time' : 'Play demo time');
-  $('.time', dc).textContent = `${S.clock >= DAY ? 'Tue' : 'Mon'} ${hhmm(S.clock)}`;
+  $('.time', dc).textContent = `${S.clock >= DAY ? 'Sat' : 'Fri'} ${hhmm(S.clock)}`;
   $('.speed', dc).textContent = `${S.speed} min/s`;
   const r = $('input', dc);
   if (!S.dragging || document.activeElement !== r) {
@@ -1090,13 +1100,15 @@ function renderNotif() {
 }
 function applyTheme() {
   const st = S.settings;
-  const dark = st.theme === 'dark' || (st.theme === 'system' && (tod(S.clock) >= 19 * 60 || tod(S.clock) < 7 * 60));
-  const pal = dark ? { ...DARK_INK, ...PALETTES[st.palette] } : OVERCAST;
+  const dark=isNightPalette() || (st.dayPalette && st.dayPalette!=='overcast');
+  const chosen=isNightPalette()?st.palette:st.dayPalette;
+  const pal=dark ? {...DARK_INK,...PALETTES[chosen]} : OVERCAST;
   const key = JSON.stringify(pal);
   if (applyTheme.key === key) return; applyTheme.key = key;
   const v = { ground: pal.ground, glow: pal.glow, accent: pal.accent, sheet: pal.sheet, menu: pal.menu, 'on-primary': pal.onPrimary, ink: pal.ink, ink2: pal.ink2, ink3: pal.ink3,
     glass: pal.glass, glass2: pal.glass2, hair: pal.hair, cool: pal.cool, primary: pal.primary || pal.ink };
   Object.entries(v).forEach(([k, x]) => els.screen.style.setProperty(`--${k}`, x));
+  els.screen.dataset.palette=dark?chosen:'overcast';
   els.screen.style.colorScheme = dark ? 'dark' : 'light';
 }
 function renderTry() {
@@ -1160,7 +1172,7 @@ const A = {
   },
   presetTemp: (v) => { const pr = S.presets.find((x) => x.id === R.overlay.id); const md = MODES[pr.mode]; pr.temp = clamp(pr.temp + Number(v), md.min, md.max); render(); },
   presetDur: (v) => { S.presets.find((x) => x.id === R.overlay.id).dur = Number(v); render(); },
-  saveBoost: () => { toast(`Boost: Turbo, then Heat for ${S.boost.heatMin} min`); back(); },
+  saveBoost: () => { S.boost.heatMin=R.overlay.draftMin??S.boost.heatMin;toast(`Boost: Turbo, then Heat for ${S.boost.heatMin} min`); back(); },
   setup: (k) => {
     S.setup[k] = true;
     if (k === 'alarmapp') S.settings.alarmApps = ['samsung', 'google'];
@@ -1224,12 +1236,12 @@ const A = {
     }
     render(); toast('Stopped tracking. The BedJet keeps running what it has.'); },
   remoteMode: (m) => {
-    const rm = S.remote; rm.mode = m === 'off' ? rm.mode : m;
+    const rm = S.remote; if(S.outOfRange||S.link==='sending')return;
     if (m === 'off') return send('BedJet off', () => { S.bedjet = { ...S.bedjet, mode: 'off', endsAt: null, then: null, queue: null }; stopNight(); });
-    const md = MODES[m]; rm.temp = m === 'turbo' ? 43 : clamp(rm.temp, md.min, md.max);
-    const d = m === 'turbo' ? 10 : rm.runFor;
+    const md = MODES[m],target=m==='turbo'?43:clamp(rm.temp,md.min,md.max),fan=rm.fan;
+    const d = m === 'turbo' ? 10 : Math.min(rm.runFor,maxDuration(m,target,fan));
     tick('remote');
-    send(`${stepName({ mode: m, temp: rm.temp })} · fan ${rm.fan}% for ${dur(d)}`, () => { if (S.night) { stopNight(); } S.bedjet = { mode: m, temp: rm.temp, fan: rm.fan, endsAt: S.clock + d, then: null }; });
+    send(`${stepName({mode:m,temp:target})} · fan ${fan}% for ${dur(d)}`,()=>{if(S.night)stopNight();Object.assign(rm,{mode:m,temp:target,fan,runFor:d});S.bedjet={mode:m,temp:target,fan,endsAt:S.clock+d,then:null}});
   },
   runFor: (v) => {
     S.remote.runFor = Number(v);
@@ -1335,7 +1347,7 @@ const A = {
     render();
   },
   previewWake: () => notify({ title: 'Waking you at 07:00', text: 'Heat 30°C · fan 30% until your alarm', acts: S.settings.wakeButtons.map((k) => ({ l: WAKE_BUTTONS[k], a: 'wakeAct', v: k })) }),
-  backupNow: () => { S.backups.unshift({ when: `${S.clock >= DAY ? 'Tue 10' : 'Mon 9'} Nov, ${hhmm(S.clock)}`, kind: 'Manual' }); render(); toast('Snapshot saved'); },
+  backupNow: () => { S.backups.unshift({ when: `${S.clock >= DAY ? 'Sat 5' : 'Fri 4'} Dec, ${hhmm(S.clock)}`, kind: 'Manual' }); render(); toast('Snapshot saved'); },
   toastOnly: (v) => { if (R.overlay && R.overlay.k === 'menu') back(); toast(v); },
   widget: (k) => {
     tick('widget');
@@ -1360,9 +1372,9 @@ const IN = {
     else { S.clock = t; if (S.night) simulateMinute(); render(); }
     if (S.night && done) tick('timelapse-started');
   },
-  remoteTemp: (v, done) => { S.remote.temp = Number(v); if (done && S.bedjet.mode === S.remote.mode && S.bedjet.mode !== 'off' && !S.night) send(`Target ${temp(S.remote.temp)}`, () => { S.bedjet.temp = S.remote.temp; }); else if (done) render(); },
-  remoteFan: (v, done) => { S.remote.fan = Number(v); if (done && S.bedjet.mode !== 'off' && !S.night) send(`Fan ${S.remote.fan}%`, () => { S.bedjet.fan = S.remote.fan; }); else if (done) render(); },
-  boostMin: (v) => { S.boost.heatMin = Number(v); const b = $('.boost-v', els.overlay); if (b) b.textContent = `${v} minute${v === '1' ? '' : 's'}`; },
+  remoteTemp:(v,done)=>adjustRemote('temp',Number(v),done),
+  remoteFan:(v,done)=>adjustRemote('fan',Number(v),done),
+  boostMin: (v) => { R.overlay.draftMin = Number(v); const b = $('.boost-v', els.overlay); if (b) b.textContent = `${v} minute${v === '1' ? '' : 's'}`; },
   stepFan: (v, done) => { const o = R.overlay; draft().p[o.phase][o.i].fan = Number(v); touch(); if (done) { tick('editstep'); render(); } },
   midTemp: (v, done) => { draft().p.middle.temp = Number(v); touch(); if (done) render(); },
   midTempTo: (v, done) => { draft().p.middle.tempTo = Number(v); touch(); if (done) render(); },
@@ -1397,6 +1409,7 @@ function wire() {
     const el = e.target; const k = el.dataset && el.dataset.in; if (!k || !IN[k]) return;
     if (el.type === 'range') {
       const w = el.closest('.slider-wrap');
+      if(k==='remoteTemp')el.style.setProperty('--fill',heatColour(Number(el.value)));el.setAttribute('aria-valuetext',FMT[el.closest('.slider-wrap')?.dataset.fmt]?.(el.value)??el.value);
       el.style.setProperty('--pct', `${((el.value - el.min) / (el.max - el.min)) * 100}%`);
       if (w) { const v = $('.v', w); if (v) v.textContent = FMT[w.dataset.fmt](el.value); }
     }
@@ -1425,10 +1438,10 @@ const PANEL = {
     applyTheme.key = null; lastPageKey = ''; S.toast = null; S.notif = null; renderNotif(); renderTry();
     nav((n) => Object.assign(n, ROOT()), 'fade'); toast('Demo reset'); closePanel();
   },
-  openPanel: () => { $('.panel').classList.add('as-sheet'); $('.panel-scrim').classList.add('show'); },
+  openPanel: () => { $('.panel')?.classList.add('as-sheet'); $('.panel-scrim')?.classList.add('show'); },
   closePanel: () => closePanel(),
 };
-function closePanel() { $('.panel').classList.remove('as-sheet'); $('.panel-scrim').classList.remove('show'); }
+function closePanel() { $('.panel')?.classList.remove('as-sheet'); $('.panel-scrim')?.classList.remove('show'); }
 
 function boot() {
   S = freshState();
@@ -1451,4 +1464,310 @@ function boot() {
   if (stamp) stamp.textContent = `Based on Nocturne ${st.build} (commit ${st.commit}). Generated ${st.generated}.`;
 }
 document.addEventListener('DOMContentLoaded', boot);
+/* Night simulator. Controls operate on the simulated device. */
+const proposed=true;
+document.documentElement.classList.toggle('proposed',proposed);
+const dayTime=t=>(t>=2*DAY?'Sun ':t>=DAY?'Sat ':'Fri ')+hhmm(t);
+const period={start:'First step',middle:'Quiet middle',wakeUp:'Wake-up',after:'After waking',snooze:'Temporary change',extra:'Extra time'};
+const radio=(label,act,v,sel)=>'<button class="chip'+(sel?' on':'')+'" data-a="'+act+'" data-v="'+esc(v)+'" aria-pressed="'+!!sel+'">'+esc(label)+'</button>';
+const btn=(label,act,v='',cls='tonal')=>'<button class="btn '+cls+'" data-a="'+act+'" data-v="'+esc(v)+'">'+esc(label)+'</button>';
+const line=(a,b)=>'<div class="specrow"><span>'+esc(a)+'</span><b>'+esc(b)+'</b></div>';
+const sky=(label,title,sub)=>'<header class="sky"><div class="skylabel">'+esc(label)+'</div><h2>'+esc(title)+'</h2><p>'+esc(sub)+'</p></header>';
+let expanded=false, lastSeen=null, weekly=[],assignmentDay=4, sceneName='', napMinutes=90,tempMode='cool',tempMinutes=15;
+function emit(type,value){if(parent!==window)parent.postMessage({phone:true,type,value},location.origin)}
+function observed(){const n=S.night;if(!n||S.outOfRange)return;const s=segAt(nightSegs(),S.clock);if(s)lastSeen={time:Math.floor(S.clock),stage:period[s.phase],wake:n.wake}}
+function resetScene(scene){
+ sendEpoch++;setPlaying(false);S=freshState();expanded=false;lastSeen=null;sceneName=scene;napMinutes=90;S.clock=DAY+120;S.settings.alarm=scene==='empty'?null:600;S.settings.hcRead=false;S.settings.theme='dark';
+ S.profiles=['summer','winter','spring','hot','warmcool'].map((k,i)=>makeProfile(k,'p'+(i+1),{fav:i===0,wake:435,days:Array(7).fill(0)}));
+ const order=storage.get('nocturne-review-profile-order');if(Array.isArray(order)){const rank=p=>order.includes(p.id)?order.indexOf(p.id):order.length;S.profiles.sort((a,b)=>rank(a)-rank(b))}
+ weekly=Array(7).fill('p1');weekly[5]='p2';S.tonightProfile=(scene==='late'||scene==='empty')&&!proposed?'p2':'p1';Object.keys(S.setup).forEach(k=>S.setup[k]=true);
+ NAV.i=0;R=ROOT();NAV.list=[clone(R)];lastPageKey='';applyTheme.key=null;
+ if(scene==='running'||scene==='lost'){S.night={profile:clone(tonightProfile()),bed:1350,wake:DAY+600,src:'Samsung Clock alarm',extras:[],notified:false,startAir:S.air};S.clock=scene==='lost'?DAY+118:DAY+120;simulateMinute();observed();if(scene==='lost'){S.reportAt=S.clock;S.outOfRange=true;S.clock=DAY+120;S.tonightWake=615}}
+ if(scene==='morning'){S.clock=DAY+620;S.nights[0].date='Sat 5 Dec';S.nights[0].profile='Summer Cool';S.nights[0].wake=DAY+600;S.nights[0].reviewEnd='Standby observed';S.nights[0].events=[['Sat 02:02','Alarm moved to 10:00'],['Sat 02:05','Updated wake confirmed'],['Sat 10:10','Standby observed']];R.paths.tonight.push({p:'sleep'});NAV.list[0]=clone(R)}
+ renderNotif();renderToast();render();
+}
+function bars(segs,idx,active){const phase=segs[idx]?.phase;return '<div class="hbars" role="img" aria-label="'+esc(segs.map((s,j)=>(active&&j===idx?'Active: ':'')+period[s.phase]+' '+hhmm(s.a)+' to '+hhmm(s.b)).join(', '))+'">'+segs.map((s,j)=>'<i class="'+(active&&s.phase===phase?(j===idx?'lit currentStep':'lit'):j===idx?'mark':active?'mutedseg':'')+'" style="flex:'+Math.max(8,s.b-s.a)+';height:'+Math.max(8,Math.min(31,(s.fan||15)*.35))+'px;background:'+modeColor(s.mode,s.temp)+'"></i>').join('')+'</div>'}
+const oldSleep=PAGES.sleep,oldProfiles=PAGES.profiles_home,oldRemote=PAGES.remote_home,oldSettings=PAGES.settings_home,oldEditor=PAGES.editor,oldCheck=OVERLAYS.checkin;
+function alarmInfo(p,w){if(S.tonightWake!=null)return'Tonight-only wake';if(!p.wakeWithAlarm)return'Fixed profile wake';if(S.settings.alarm==null)return'No phone alarm reported. Using your profile wake.';if(!alarmCounts())return'Clock excluded. Using your profile wake.';return ALARM_APPS[S.settings.alarmFrom].name}
+PAGES.tonight_home=()=>{
+ const n=S.night,p=n?n.profile:tonightProfile(),w=wakeFor(p),bed=n?n.bed:Math.ceil(S.clock),segs=n?nightSegs():compile(p,bed,w.at),end=planEnd(segs),s=n?segAt(segs,S.clock):null,idx=s?segs.indexOf(s):-1,seen=!!(n&&s&&!S.outOfRange);observed();
+ const phase=s?period[s.phase]:'',stageEnd=s?segs.slice(idx).find(x=>x.phase!==s.phase)?.a??end:0, wake=n?n.wake:w.at;
+ const source=n?n.src:alarmInfo(p,w);
+ const link='<div class="statusline"><span>● &nbsp;'+(S.outOfRange?'Demo · BedJet out of reach':'Demo · Bedroom BedJet')+'</span>'+btn('Remote ›','tab','remote','ghost')+'</div>';
+ const top=proposed?sky(n?'Tonight · Night programme':'Wake plan · '+p.name,n?(S.outOfRange?'Connection lost':p.name):dayTime(wake),n?'Wake '+dayTime(wake)+' · '+source:source):'<div class="airblock"><strong>'+temp(S.air)+'</strong><small>Air from the BedJet<br>Room '+temp(S.room)+'</small></div>';
+ let title=n?(S.outOfRange?'Connection lost':'Running on BedJet'):'Tonight · '+p.name;
+ const brief=n?(s&&!S.outOfRange?stepName(s)+' · '+s.fan+'% fan':'Current stage unknown'):(S.manualProfile?'Tonight-only choice':((proposed&&S.clock>=DAY&&S.clock<DAY+720)?'From Friday’s weekly profile':'From the weekly schedule'));
+ const graph='<button class="details-toggle" data-a="expandPlan" aria-expanded="'+expanded+'" aria-label="'+(expanded?'Collapse':'Expand')+' programme details">'+bars(segs,seen?idx:-1,proposed&&seen)+'<div class="graphpair"><span>Start '+hhmm(bed)+'</span><span>'+ (n?'Off '+hhmm(end):'Wake '+hhmm(wake))+' &nbsp; '+(expanded?'⌃':'⌄')+'</span></div></button>';
+ const stage=proposed&&n?(seen?'<p class="stagekey"><b>Now · '+esc(phase)+'</b> until '+hhmm(stageEnd)+'</p>':'<p class="stagekey"><b>Current stage unknown</b></p>'+(lastSeen?line('Last report · '+dayTime(lastSeen.time),lastSeen.stage):'')+(s?line('Planned now',phase):'')+(S.outOfRange&&w.at!==wake?line('Requested wake · pending',dayTime(w.at)):'') ):'';
+ const detail=expanded?segs.map(x=>line(hhmm(x.a)+'–'+hhmm(x.b),period[x.phase]+' · '+stepName(x))).join(''):'';
+ let panel='<section class="card"><div class="appmeta"><b>'+esc(title)+'</b>'+(!n?btn('Change','openOverlay','pickProfile','ghost'):'')+'</div>'+(n&&!proposed?'<h2>'+esc(p.name)+'</h2>':'')+'<p class="captionline">'+esc(brief)+'</p>'+graph+stage+detail+(!proposed&&!n&&S.settings.alarm==null?'<p>No alarm found · using your profile wake</p>':'')+line(n?'Last confirmed wake':'Wake', (proposed?dayTime(wake):hhmm(wake))+' · '+(source.startsWith('No phone alarm')?'Profile fallback':source))+line('After waking','Off at '+(proposed?dayTime(end):hhmm(end)))+(n?'<div class="split">'+btn('Change wake','openOverlay','wake')+btn('End night','openOverlay','endNight','danger')+'</div>':btn('Start night now','startNight','','primary block')+btn('Set tonight-only wake','openOverlay','wake','ghost block'))+'</section>';
+ const shortcut='<div class="split">'+btn('Quick nap · '+napMinutes+' min','napStart')+btn('Nap options','openOverlay','nap','ghost')+'</div>';
+ const tools=n?'<section class="card">'+btn('Temporary change','openOverlay','temporary')+btn('Next stage','nextStage','','ghost')+btn(S.outOfRange?'Reconnect simulator':'Simulate connection loss','rangeSwitch','','ghost')+'</section>':'';
+ return link+top+panel+tools+shortcut+'<div class="h-sec">Quick presets '+btn(S.editPresets?'Done':'Edit','toggleEditPresets','','ghost')+'</div><div class="tiles">'+S.presets.map(presetTile).join('')+'</div><div class="h-sec">Last night</div>'+btn('Night history & morning check-in ›','openSleep','0','tonal block');
+};
+A.expandPlan=()=>{expanded=!expanded;render()};A.rangeSwitch=()=>{observed();S.outOfRange=!S.outOfRange;render()};
+A.napStart=()=>{send('Nap started in simulation',()=>{stopNight();S.bedjet={mode:'cool',temp:22,fan:30,endsAt:S.clock+napMinutes};if(R.overlay)back()})};
+OVERLAYS.nap=()=>sheet('<h2>Nap options</h2><div class="chips">'+[30,60,90,120].map(v=>radio(v+' min','napLen',v,v===napMinutes)).join('')+'</div>'+btn('Start nap','napStart','','primary block'));A.napLen=v=>{napMinutes=+v;render()};
+OVERLAYS.pickProfile=()=>sheet('<h2>Tonight’s profile</h2>'+S.profiles.map(p=>{const day=proposed?dayTime(wakeFor(p).at):hhmm(p.bed)+' → '+hhmm(p.wake);return '<button class="choice" data-a="pickProfile" data-v="'+p.id+'"><span class="grow"><b>'+esc(p.name)+'</b><br>'+day+(proposed?' · '+esc(alarmInfo(p,wakeFor(p))):'')+'</span></button>'}).join('')+btn('Close','back'));
+const pick=A.pickProfile;A.pickProfile=v=>{S.manualProfile=true;pick(v)};
+OVERLAYS.temporary=()=>sheet('<h2>Temporary change</h2><p>Resume '+esc(S.night?.profile.name||'the programme')+' afterwards.</p><div class="chips">'+['cool','heat'].map(m=>radio(MODES[m].label,'tempMode',m,m===tempMode)).join('')+'</div><div class="chips">'+[5,15,30,60].map(v=>radio(v+' min','tempLen',v,v===tempMinutes)).join('')+'</div>'+(proposed?line('Return to programme',dayTime(S.clock+tempMinutes)):'')+btn('Review change','openOverlay','confirmTemp','primary block')+btn('Cancel','back','','ghost block'));
+OVERLAYS.confirmTemp=()=>dialog('<h2>Run, then resume?</h2>'+line('Temporary setting',MODES[tempMode].label+' · '+tempMinutes+' min')+line('Return to '+(S.night?.profile.name||'programme'),proposed?dayTime(S.clock+tempMinutes):hhmm(S.clock+tempMinutes))+btn('Run, then resume','applyTemp','','primary block')+btn('Cancel','back','','ghost block'));
+A.tempMode=v=>{tempMode=v;render()};A.tempLen=v=>{tempMinutes=+v;render()};A.applyTemp=()=>{const n=S.night;if(!n)return;send('Temporary change confirmed in simulation',()=>{if(n!==S.night)return;n.snooze={...step(tempMode,tempMode==='cool'?22:32,35,tempMinutes),a:S.clock,b:S.clock+tempMinutes};simulateMinute();nav(r=>{r.overlay=null},null,true)})};
+PAGES.remote_home=()=>{let h=oldRemote();const air=h.indexOf('<div class="card">'),modes=h.indexOf('<div class="h-sec">Mode');if(!proposed&&air>=0&&modes>air)h=h.slice(0,air)+'<p class="small muted">Bedroom BedJet · '+(S.outOfRange?'out of reach':MODES[S.bedjet.mode].label)+'</p>'+h.slice(modes);
+ if(!proposed)return h;
+ const stepper=(k,label,inc)=>'<div class="split">'+[-inc,inc].map(v=>'<button class="smallbtn" data-a="fine" data-v="'+k+':'+v+'" '+(S.link==='sending'||S.outOfRange||(k==='temp'&&S.remote.mode==='turbo')?'disabled':'')+'>'+label+' '+(v>0?'+':'−')+Math.abs(v)+(k==='temp'?' °C':'%')+'</button>').join('')+'</div>';
+ return h.replace('<h1 class="h-page">Remote</h1>',sky('Bedside controls','Remote',S.outOfRange?'Device out of reach':'Bedroom · '+MODES[S.bedjet.mode].label)).replace('<div class="divider"></div>',stepper('temp','Temperature',.5)+'<div class="divider"></div>').replace('<p class="tiny faint" style="margin:4px',stepper('fan','Fan',5)+'<p class="tiny faint" style="margin:4px')};
+A.fine=v=>{if(S.link==='sending'||S.outOfRange)return;let [k,d]=v.split(':'),m=MODES[S.remote.mode],value=clamp(S.remote[k]+Number(d),k==='temp'?m.min:5,k==='temp'?m.max:100);IN[k==='temp'?'remoteTemp':'remoteFan'](value,true)};
+PAGES.profiles_home=()=>{let h=oldProfiles().replace('Tap a profile to edit it. ★ marks the one used each night.','Hold a profile and drag to change the order.').replace('<div class="card profile-card">','<button class="card navline" data-a="openWeekly">Weekly schedule <span>›</span></button><div class="card profile-card">');return proposed?h.replace('<h1 class="h-page" style="margin:0">Profiles</h1>','<h1 class="h-page" style="margin:0">My profiles</h1>'):h};
+A.openWeekly=()=>push({p:'weekly'});PAGES.weekly=()=>topbar('Profiles')+'<h1 class="h-page">Weekly schedule</h1><div class="list">'+DAY_NAMES.map((d,k)=>'<button class="navline" data-a="weekPick" data-v="'+k+'">'+d+'<span>'+esc(S.profiles.find(p=>p.id===weekly[k])?.name||'Default')+' ›</span></button>').join('')+'</div>';
+A.weekPick=v=>{assignmentDay=+v;open({k:'weekProfiles'})};OVERLAYS.weekProfiles=()=>sheet('<h2>'+DAY_NAMES[assignmentDay]+'’s profile</h2>'+S.profiles.map(p=>btn(p.name,'assignDay',p.id,'tonal block')).join(''));A.assignDay=v=>{weekly[assignmentDay]=v;if(!S.manualProfile&&!S.night){const day=S.clock>=DAY&&(!proposed||S.clock>=DAY+720)?5:4;S.tonightProfile=weekly[day]}back()};
+PAGES.editor=pg=>oldEditor(pg)+(proposed?'<div class="card">'+line('Next scheduled bedtime','Sat '+hhmm(S.drafts[pg.id]?.p.bed||1350))+line('Profile wake','Sun '+hhmm(S.drafts[pg.id]?.p.wake||435))+'</div>':'');
+PAGES.settings_home=()=>{let h=oldSettings();if(!proposed)return h;return h.replace('<h1 class="h-page">Settings</h1>',sky('Preferences','Settings','Bedroom, wake rules and appearance'))};
+const oldAppearance=PAGES.appearance;
+PAGES.appearance=()=>oldAppearance()+'<p class="small muted">'+(S.settings.theme==='light'?'Light · Overcast day palette':'Night palette · '+esc(PALETTES[S.settings.palette].name))+'</p>';
+const oldFeel=A.feel;A.feel=v=>{if(proposed)S.nights[0].bedding=S.bedding||'';oldFeel(v)};
+OVERLAYS.checkin=()=>{let h=oldCheck();if(!proposed)return h;return h.replace('<div class="stack"', '<div class="kicker">Bedding · optional</div><div class="chips">'+['Skip','Cloud Sheet','Under duvet'].map(v=>radio(v,'bedding',v,(S.bedding||'Skip')===v)).join('')+'</div><div class="stack"')};A.bedding=v=>{S.bedding=v;render()};
+PAGES.sleep=()=>{let h=oldSleep();const n=S.nights[S.sleepSel]||S.nights[0];let recap=(proposed?sky('Morning recap',n.reviewEnd==='Report gap'?'Last report received':'Your night',n.date+' · '+n.profile):'')+'<div class="card">'+(proposed?line('End of programme',n.reviewEnd||'No standby evidence recorded')+(n.events||[]).map(([t,e])=>line(t,e)).join('')+line('Bedding',n.bedding&&n.bedding!=='Skip'?n.bedding:'Unspecified'):'')+(S.sleepSel===0?btn('Morning check-in','openOverlay','checkin','tonal block'):'')+'</div>';return h.replace('<h1 class="h-page">Night history</h1>','<h1 class="h-page">Night history</h1>'+recap)};
+const originalTab=A.tab;A.tab=v=>{originalTab(v);emit('tab',v)};
+function openScreen(v){
+ if(v==='morning'){A.simScene('morning');return}
+ if(v==='tonight'&&sceneName==='morning'){A.simScene('late');return}
+ if(v==='stage'){if(!S.night)resetScene('running');v='tonight'}
+ if(['tonight','remote','profiles','settings'].includes(v)){nav(r=>{r.home=false;r.tab=v;r.overlay=null;r.paths[v]=[{p:'home'}]},'fade');return}
+ if(v==='home'){PANEL.showHome();return}
+ let tab=v==='sleep'?'tonight':'profiles';nav(r=>{r.tab=tab;r.home=false;r.overlay=null;r.paths[tab]=[{p:'home'}]},'fade');
+ if(v==='editor')A.editProfile(S.profiles[0].id);else if(v==='weekly'||v==='sleep')push({p:v});
+}
+window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent||!e.data?.studio)return;if(e.data.type==='scene')resetScene(e.data.value);if(e.data.type==='navigate')openScreen(e.data.value);if(e.data.type==='nextStage')jumpStage()});
+function isNightPalette(){const st=S.settings,minute=tod(S.clock);return st.theme==='dark'||(st.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)||(st.theme==='scheduled'&&(st.nightAt===st.dayAt||((minute-(st.nightAt??1320)+DAY)%DAY<((st.dayAt??420)-(st.nightAt??1320)+DAY)%DAY)))}
+PAGES.appearance=()=>{const st=S.settings,night=isNightPalette(),dayPalette=st.dayPalette||'overcast';const swatch=(title,field,current,active,values)=>'<div class="h-sec">'+title+(active?' · In use now':'')+'</div><div class="card swatches">'+values.map(k=>radio(k==='overcast'?'Overcast':PALETTES[k].name,'applyPalette',field+':'+k,k===current)).join('')+'</div>';
+ return topbar('Settings')+'<h1 class="h-page">Appearance</h1><div class="chips">'+['system','light','dark','scheduled'].map(k=>radio(k[0].toUpperCase()+k.slice(1),'theme',k,k===st.theme)).join('')+'</div><p class="captionline">'+(night?'Using your night palette.':'Using your day palette. Choose Overcast for a light background.')+'</p>'+(st.theme==='scheduled'?'<div class="card"><label>Night from <input data-schedule="nightAt" type="time" value="'+hhmm(st.nightAt??1320)+'"></label><br><label>Day from <input data-schedule="dayAt" type="time" value="'+hhmm(st.dayAt??420)+'"></label></div>':'')+swatch('Night palette','palette',st.palette,night,Object.keys(PALETTES))+swatch('Day palette','dayPalette',dayPalette,!night,['overcast',...Object.keys(PALETTES)])+'<div class="list">'+setRow('Show °F','Temperatures in Fahrenheit',sw(st.fahrenheit,'setBool','fahrenheit','Show Fahrenheit'))+'</div>'};
+A.applyPalette=v=>{const [field,k]=v.split(':');S.settings[field]=k;render()};
+document.addEventListener('change',e=>{let k=e.target.dataset.schedule;if(!k||!e.target.value)return;let [h,m]=e.target.value.split(':').map(Number);S.settings[k]=h*60+m;render()});
+function arrange(id,to){const from=S.profiles.findIndex(p=>p.id===id);if(from<0||to<0||to>=S.profiles.length||from===to)return;const [p]=S.profiles.splice(from,1);S.profiles.splice(to,0,p);storage.set('nocturne-review-profile-order',S.profiles.map(x=>x.id));render()}
+A.moveProfile=v=>{const [id,delta]=v.split(':');arrange(id,S.profiles.findIndex(p=>p.id===id)+Number(delta))};
+let drag=null,held=null,longTimer=null,swallowUntil=0;
+document.addEventListener('pointerdown',e=>{if(!e.isPrimary)return;const card=e.target.closest('.profile-card'),preset=e.target.closest('[data-a="preset"]');if(!card&&!preset)return;
+ held={x:e.clientX,y:e.clientY,pointer:e.pointerId};clearTimeout(longTimer);
+ longTimer=setTimeout(()=>{if(!held)return;if(card){drag={id:card.querySelector('[data-a="editProfile"]').dataset.v,pointer:e.pointerId,target:null};card.classList.add('lifted')}else{const id=preset.dataset.v;swallowUntil=Date.now()+1800;if(id==='boost')open({k:'boost'});else if(id!=='off')open({k:'preset',id});else toast('Off has no editable settings')}},500)});
+document.addEventListener('pointermove',e=>{if(!held||e.pointerId!==held.pointer)return;if(!drag&&Math.hypot(e.clientX-held.x,e.clientY-held.y)>9){clearTimeout(longTimer);held=null}if(drag){const el=document.elementFromPoint(e.clientX,e.clientY)?.closest('.profile-card');document.querySelector('.dropHere')?.classList.remove('dropHere');if(el){el.classList.add('dropHere');drag.target=el.querySelector('[data-a="editProfile"]').dataset.v}else drag.target=null}});
+function release(e,cancel){if(!held||e.pointerId!==held.pointer)return;clearTimeout(longTimer);held=null;if(drag){const d=drag;drag=null;swallowUntil=Date.now()+650;if(!cancel&&d.target)arrange(d.id,S.profiles.findIndex(p=>p.id===d.target));document.querySelectorAll('.lifted,.dropHere').forEach(el=>el.classList.remove('lifted','dropHere'))}}
+document.addEventListener('pointerup',e=>release(e,false));document.addEventListener('pointercancel',e=>release(e,true));document.addEventListener('click',e=>{if(Date.now()<swallowUntil){e.preventDefault();e.stopImmediatePropagation();swallowUntil=0}},true);
+const settingsList=PAGES.settings_home;PAGES.settings_home=()=>{const h=settingsList();if(!proposed)return h;let tpl=document.createElement('template');tpl.innerHTML=h;let list=tpl.content.querySelector('.list');if(!list)return h;const rows=[...list.children];const frag=document.createDocumentFragment();for(const [name,ids] of [['Bedside',['device','appearance','notifications']],['Night planning',['nightwake','sleep','health']],['App & data',['permissions','backups','about']]]){let title=document.createElement('div');title.className='h-sec';title.textContent=name;frag.append(title);let group=document.createElement('div');group.className='list';ids.forEach(id=>{let row=rows.find(r=>r.dataset.v===id);if(row)group.append(row)});frag.append(group)}list.replaceWith(frag);return tpl.innerHTML};
+const profileList=PAGES.profiles_home;PAGES.profiles_home=()=>{let t=document.createElement('template');t.innerHTML=profileList();let cards=t.content.querySelectorAll('.profile-card');cards.forEach((c,i)=>{const id=S.profiles[i].id;c.dataset.pid=id;const d=document.createElement('details');d.innerHTML='<summary>Reorder</summary><div class="chips">'+(i?btn('Move up','moveProfile',id+':-1'):'')+(i+1<cards.length?btn('Move down','moveProfile',id+':1'):'')+'</div>';c.append(d)});return (proposed?sky('Night library','Profiles','Choose a routine or shape your own.'):'')+t.innerHTML};
+function jumpStage(){if(!S.night)return;const seq=nightSegs(),s=segAt(seq,S.clock),next=seq.find(x=>x.a>S.clock&&x.phase!==s?.phase);if(next)advanceTo(next.a);else toast('This is the final stage')}
+A.nextStage=jumpStage;
+
+/* Single-design Midnight Ink preview. Keep the programme engine shared across all screens. */
+const headings={tonight:'Tonight',remote:'Remote',profiles:'Profiles',settings:'Settings'};
+function presetIcon(k){
+ const paths={ext:'M5 17c-4-4 4-7 1-12m5 12c-4-4 4-7 1-12m2 12h8m-3-3 3 3-3 3',wait:'M8 5v14M16 5v14',turbo:'M13 2 5 13h6l-1 9 9-13h-7z',heat:'M6 20c-6-6 5-8 0-16m6 16c-6-6 5-8 0-16m6 16c-6-6 5-8 0-16',cool:'M12 2v20M3.4 7l17.2 10M3.4 17l17.2-10m-12-3L12 7l3.4-3m-6.8 16L12 17l3.4 3',dry:'M3 7c4-5 9 5 18-1M3 12c4-5 9 5 18-1M3 17c4-5 9 5 18-1',boost:'m3 17 7-7 4 4 7-10m-7 0h7v7',off:'M12 2v9M6.5 5.5a8 8 0 1 0 11 0'};
+ return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+}
+function pageHeading(title,extra=''){return '<div class="headingRow"><h1>'+esc(title)+'</h1>'+extra+'</div>'}
+function metaIcon(k){return '<span class="miniIcon">'+svg(k)+'</span>'}
+function connection(){return '<span class="connection"><i class="'+(S.outOfRange?'away':'')+'"></i>Bedroom BedJet · '+(deviceState())+'</span>'}
+function smallLink(text,act,val=''){return btn(text,act,val,'ghost subtle')}
+function blockHeading(name,right=''){return '<div class="blockHead"><h2>'+esc(name)+'</h2>'+right+'</div>'}
+function timeSource(p){if(S.tonightWake!=null)return 'Tonight-only override';if(S.settings.alarm==null)return 'No phone alarm reported';if(!p.wakeWithAlarm)return 'Fixed profile wake';return alarmCounts()?ALARM_APPS[S.settings.alarmFrom].name:'Phone alarm excluded'}
+function climate(){
+ const offline=S.outOfRange, air=offline?'—':temp(Math.round(S.air*2)/2),room=offline?'—':temp(S.room);
+ return '<section class="module climate">'+blockHeading('BedJet status',(R.tab==='remote'?'':smallLink('Remote','tab','remote')))+'<div class="climateVals"><div><small>Air temperature</small><strong>'+air+'</strong></div><div><small>Room temperature</small><strong>'+room+'</strong></div></div><div class="stateFoot"><span class="statusDot"></span>'+esc(offline?'Last report unavailable':S.link==='sending'?'Request pending':MODES[S.bedjet.mode].label+' · '+(S.bedjet.mode==='off'?'Standby':'Fan '+S.bedjet.fan+'%'))+'</div></section>';
+}
+function presetsView(){return '<section class="module presets">'+blockHeading('Quick presets',smallLink(S.editPresets?'Done':'Edit','toggleEditPresets'))+'<div class="presetGrid">'+S.presets.map(pr=>{let title=pr.id==='boost'?'Boost':pr.id==='off'?'Off':MODES[pr.mode].label;return '<button data-a="preset" data-v="'+esc(pr.id)+'" class="quick q-'+pr.id+'" data-mode="'+esc(pr.mode||pr.id)+'"><i aria-hidden="true">'+presetIcon(pr.mode||pr.id)+'</i><b>'+esc(title)+'</b></button>'}).join('')+'</div></section>'}
+function programmeChart(segments, activeIndex = -1) {
+ const groups = [];
+ for (const [index, step] of segments.entries()) {
+   if (step.b <= step.a) continue;
+   if (groups.at(-1)?.phase !== step.phase) groups.push({ phase: step.phase, steps: [], duration: 0 });
+   const group = groups.at(-1);
+   group.steps.push(step);
+   group.duration += step.b - step.a;
+   if (index === activeIndex) group.active = true;
+ }
+ if (!groups.length) return '';
+ const fan = step => ['wait','off'].includes(step.mode) ? 0 : clamp(Number(step.fan) || 0, 0, 100);
+ const caption = step => stepName(step) + ' · ' + fan(step) + '% fan · ' + hhmm(step.a) + '–' + hhmm(step.b);
+ const description = groups.map(g => (g.active ? 'Active · ' : '') + period[g.phase] + '. ' + g.steps.map(caption).join(', ')).join('. ');
+ const bars = groups.map(g => {
+   const steps = g.steps.map(step => '<i data-fan="' + fan(step) + '" title="' + esc(caption(step)) + '" style="flex:' + (step.b-step.a) + ';height:' + fan(step) + '%;background:' + modeColor(step.mode,step.temp) + '"></i>').join('');
+   return '<span class="fanStage' + (g.active ? ' active' : '') + '" style="flex:' + g.duration + '">' + steps + '</span>';
+ }).join('');
+ const legend = groups.map(g => '<span class="' + (g.active ? 'current' : '') + '"><i style="background:' + modeColor(g.steps[0].mode,g.steps[0].temp) + '"></i>' + (g.active ? 'Active · ' : '') + esc(period[g.phase]) + '</span>').join('');
+ return '<div class="programmeFigure"><div class="fanCaption" aria-hidden="true">Fan speed</div><div class="fanPlot" role="img" aria-label="' + esc('Fan speed. ' + description) + '"><div class="fanScale" aria-hidden="true"><span>100%</span><span>0%</span></div><div class="fanBars">' + bars + '</div></div><div class="planlegend">' + legend + '</div></div>';
+}
+function timelineView(p,seq,n,idx) {
+ const phaseGraphic = programmeChart(seq, n && !S.outOfRange ? idx : -1);
+ const wake=n?n.wake:wakeFor(p).at,start=seq[0]?.a??S.clock,end=planEnd(seq);
+ const timing='<div class="planTimes">'+[['Start',start],['Wake',wake],['Off',end]].map(([l,t])=>'<span>'+l+' <b>'+hhmm(t)+'</b></span>').join('')+'</div>';
+ const detail=(expanded?'<div class="planDetails">'+line('Profile', (S.manualProfile?'Tonight only':S.clock<DAY+720?'Friday night':'Saturday night')+' · '+p.name)+line(n?'Confirmed wake':'Wake target',dayTime(wake)+' · '+(n?n.src:timeSource(p)))+(n&&wakeFor(p).at!==wake?line('Requested wake',dayTime(wakeFor(p).at)):'')+seq.map(x=>line(hhmm(x.a)+'–'+hhmm(x.b),stepName(x)+(x.fan?' · '+x.fan+'% fan':''))).join('')+'<div class="chips">'+(n?smallLink('Change wake','openOverlay','wake'):smallLink('Change profile','openOverlay','pickProfile')+smallLink('Nap options','openOverlay','nap'))+'</div></div>':'');
+ return '<section class="module nightplan"><button class="planToggle" data-a="expandPlan" aria-expanded="'+expanded+'"><span class="planTitle">'+(n&&S.outOfRange?'Planned programme':'Night programme')+'</span><span class="planControl">'+(expanded?'Less':'Details')+'<i class="chevron"></i></span></button><div class="progline">'+metaIcon('list')+'<b>'+esc(p.name)+'</b></div>'+phaseGraphic+timing+detail+'</section>';
+}
+function recapHero(){const n=S.nights[0];return '<section class="noctHero dawn"><div class="heroContent"><div class="herotag">'+metaIcon('sleep')+' Morning recap</div><h2>'+esc(n.reviewEnd==='Report gap'?'Report gap':n.reviewEnd==='Night ended early'?'Night ended':'Good morning')+'</h2><p>'+esc(n.reviewEnd==='Report gap'?'No standby report was received.':n.profile+' · '+(n.reviewEnd||'Night recorded'))+'</p><div class="heroActions">'+btn(n.feel?'Edit check-in':'Morning check-in','openOverlay','checkin','primary')+btn('View history','openSleep','0','glassBtn')+'</div></div></section>'}
+function tonight(){
+ const n=S.night,p=n?n.profile:tonightProfile(),w=wakeFor(p),seq=n?nightSegs():compile(p,Math.ceil(S.clock),w.at),idx=n?seq.findIndex(x=>S.clock>=x.a&&S.clock<x.b):-1,cur=seq[idx],wake=n?n.wake:w.at;
+ const morning=!n&&(S.morning||sceneName==='morning');observed();
+ const label=n?(S.outOfRange?'Device status':'Active stage'):(Math.floor(wake/DAY)===Math.floor(S.clock/DAY)?'Wake this morning':'Wake target');
+ const title=n?(S.outOfRange?'Current stage unknown':(period[cur?.phase]||'Awaiting stage')):hhmm(wake);
+ const source=timeSource(p);
+ const subtitle=n?(S.outOfRange?(lastSeen?'Last report '+dayTime(lastSeen.time)+' · '+lastSeen.stage:'Waiting for a report'):cur?stepName(cur)+' · '+cur.fan+'% fan':'Waiting for a stage report'):source+(source==='No phone alarm reported'||source==='Phone alarm excluded'?'. Using your profile wake at '+hhmm(wake)+'.':'');
+ const activeGroupEnd=cur?seq.slice(idx+1).find(x=>x.phase!==cur.phase):null;
+ const actions=n?btn('Adjust','openOverlay','temporary','primary')+btn('End night','openOverlay','endNight','glassBtn'):btn('Start night','startNight','','primary')+btn('Change wake','openOverlay','wake','glassBtn');
+ const hero='<section class="noctHero"><div class="heroContent"><div class="herotag">'+metaIcon(n?'moon':'clock')+label+'</div><h2 class="'+(!n?'wakeTime':'')+'">'+esc(title)+(!n?' <small>'+['Friday','Saturday','Sunday'][Math.floor(wake/DAY)]+'</small>':'')+'</h2><p>'+esc(subtitle)+'</p>'+(n&&cur&&!S.outOfRange?'<div class="heroOrigin">Until '+hhmm(activeGroupEnd?.a??planEnd(seq))+(activeGroupEnd?' · then '+esc(period[activeGroupEnd.phase]):' · then Off')+'</div>':'')+(!n?'<div class="heroOrigin">'+esc(S.manualProfile?'Tonight only':S.clock<DAY+720?'Friday night':'Saturday night')+' · '+esc(p.name)+'</div>':'')+'<div class="heroActions">'+actions+'</div><div class="heroReadings"><span>Air <b>'+esc(airValue())+'</b></span><span>Room <b>'+esc(currentTemp(S.room))+'</b></span></div></div></section>';
+ const day=S.clock>=DAY?'Saturday, 5 December':'Friday, 4 December';
+ const main=morning?recapHero():hero;
+ const info=morning?'<section class="module">'+blockHeading('Overnight activity')+(S.nights[0].events||[]).map(([t,e])=>line(t,e)).join('')+line('Outcome',S.nights[0].reviewEnd||'Unknown')+'</section>':timelineView(p,seq,n,idx);
+ return '<div class="dateLine">'+esc(day)+'<span>·</span>'+hhmm(S.clock)+'</div>'+pageHeading(morning?'Morning':'Tonight',connection())+'<div class="nightGrid"><div class="nightMain">'+main+info+'</div><div class="nightSide">'+presetsView()+'</div></div>';
+}
+PAGES.tonight_home=tonight;
+OVERLAYS.sim=()=>sheet('<h2>Night simulator</h2><p class="small muted">Simulated BedJet 3 · '+dayTime(S.clock)+'.</p><div class="simList">'+(S.night?btn('Advance to next stage','simAdvance','','primary block')+btn('Finish the night','simFinish','','tonal block'):'')+btn(S.outOfRange?'Restore connection':'Lose connection','simRange','','tonal block')+btn(S.settings.alarm==null?'Report a 10:00 alarm':'Report no phone alarm','simAlarm','','tonal block')+btn('Restart at 02:00','simScene','late','tonal block')+btn('Preview a running night','simScene','running','tonal block')+btn('Preview morning recap','simScene','morning','tonal block')+'<a class="btn tonal block" href="https://github.com/Willzy12h/bedjet-android/releases">Download Nocturne for Android</a><a class="btn tonal block" href="https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md">Android screen gallery</a>'+btn(S.refuseNext?'Cancel simulated refusal':'Decline next command','simRefuse','','tonal block')+btn('Preview widgets','simWidget','','tonal block')+btn('Close','back','','ghost block')+'</div>');
+function dismissSheet(){nav(r=>{r.overlay=null},null,true)}
+A.simScene=v=>{resetScene(v);S.morning=v==='morning';R=ROOT();NAV.list=[clone(R)];NAV.i=0;render()};
+A.simRange=()=>{if(!S.outOfRange)S.reportAt=S.clock;observed();S.outOfRange=!S.outOfRange;if(!S.outOfRange&&S.night)simulateMinute();dismissSheet()};
+A.simAlarm=()=>{const has=S.settings.alarm!=null;S.settings.alarm=has?null:600;dismissSheet();if(S.night)rewriteNight('Wake updated in the simulator')};
+A.simRefuse=()=>{S.refuseNext=!S.refuseNext;dismissSheet()};
+A.simWidget=()=>{dismissSheet();PANEL.showHome()};
+A.simAdvance=()=>{dismissSheet();if(!S.night)return;const seq=nightSegs(),s=segAt(seq,S.clock),next=seq.find(x=>x.a>S.clock&&x.phase!==s?.phase);if(next)advanceTo(next.a);else A.simFinish()};
+A.simFinish=()=>{dismissSheet();if(!S.night)return;if(S.outOfRange){const n=S.night;S.nights.unshift({...clone(S.nights[0]),id:'gap-'+Date.now(),profile:n.profile.name,bed:n.bed,wake:n.wake,feel:null,bedding:'',reviewEnd:'Report gap',events:[[dayTime(lastSeen?.time??S.clock),'Last device report'],[dayTime(n.wake),'Standby unobserved']]});S.clock=Math.max(S.clock,n.wake);S.night=null;S.morning=true;S.notif=null;renderNotif();render();return}advanceTo(planEnd(nightSegs()))};
+
+const fullRemote=PAGES.remote_home,fullProfiles=PAGES.profiles_home,fullSettings=PAGES.settings_home;
+function pageTemplate(html){const el=document.createElement('template');el.innerHTML=html;return el.content}
+function heatColour(value) {
+ const stops=[[19,[85,142,232]],[26,[145,211,255]],[30,[240,178,124]],[34,[255,130,87]],[38,[244,90,64]],[43,[192,32,46]]];
+ const v=clamp(value,19,43),i=Math.max(1,stops.findIndex(s=>s[0]>=v)),[a,start]=stops[i-1],[b,end]=stops[i];
+ return 'rgb('+start.map((x,j)=>Math.round(x+(end[j]-x)*(v-a)/(b-a))).join(',')+')';
+}
+// Mirror ProgramStep.longestMinutes for the simulated device report.
+const heatHours=[[204,204,204,204,204,204,204,198,102,102,65],[204,204,204,204,204,204,204,198,102,102,65],[204,204,204,204,204,204,204,198,102,102,65],[204,204,204,204,204,204,204,198,102,102,65],[204,204,204,204,204,204,204,198,102,102,65],[204,204,204,204,204,204,198,102,100,68,33],[204,204,204,204,204,204,198,100,68,68,33],[204,204,204,204,204,204,198,100,66,34,33],[204,204,204,204,204,204,196,68,66,34,33],[204,204,204,204,204,204,196,68,66,17,17],[204,204,204,204,204,196,68,68,66,17,17],[204,204,204,204,204,68,68,66,33,17,17],[204,204,204,204,196,68,68,66,33,17,17],[204,204,204,204,196,68,68,66,33,17,17],[204,204,204,204,68,68,68,66,33,17,17],[204,204,204,204,68,68,68,66,33,17,17],[204,204,204,204,68,68,68,66,33,17,17],[204,204,204,204,68,68,68,66,33,17,17],[204,204,204,204,68,68,68,66,33,17,17],[204,204,204,204,68,68,68,66,33,17,17]];
+function maxDuration(mode=S.remote.mode,target=S.remote.temp,fan=S.remote.fan){
+ if(mode==='turbo')return 10;
+ if(mode!=='heat'||target<30)return 719;
+ const offset=Math.round(target*2)-60,pair=heatHours[clamp(Math.round(fan/5)-1,0,19)][Math.min(10,Math.floor(offset/2))];
+ return Math.min(719,60*(offset%2?pair&15:pair>>4));
+}
+function adjustRemote(key,v,done){
+ if(!done||S.night||S.outOfRange||S.link==='sending')return;
+ const r=S.remote;const apply=()=>{r[key]=v;r.runFor=Math.min(r.runFor,maxDuration());if(S.bedjet.mode!=='off'){S.bedjet[key]=v;S.bedjet.endsAt=Math.min(S.bedjet.endsAt,S.clock+maxDuration())}};
+ if(S.bedjet.mode==='off'){apply();render();return}
+ send(key==='temp'?'Target '+temp(v):'Fan '+v+'%',apply);
+}
+function deviceState(){return S.outOfRange?'Out of reach':S.link==='sending'?'Sending…':S.bedjet.mode==='off'?'Standby':MODES[S.bedjet.mode].label}
+function currentTemp(v){return S.outOfRange?'Unavailable':temp(v)}
+function airValue(){return currentTemp(Math.round(S.air*2)/2)}
+function deviceStrip(){
+ return '<button class="deviceStrip" data-a="openOverlay" data-v="deviceReport" aria-label="Device details, '+esc(deviceState())+'"><span>Bedroom BedJet</span><b>'+esc(deviceState())+'</b><span class="stripAir">Air '+esc(airValue())+'</span><i class="chevron" aria-hidden="true"></i></button>';
+}
+OVERLAYS.deviceReport=()=>sheet('<h2>BedJet report</h2>'+line('Device','Bedroom BedJet')+line('Status',deviceState())+line('Air',airValue())+line('Room',currentTemp(S.room))+line('Reported target',S.outOfRange||S.bedjet.mode==='off'?'Unavailable':temp(S.bedjet.temp))+line('Fan',S.outOfRange?'Unavailable':S.bedjet.mode==='off'?'Off':S.bedjet.fan+'%')+line('Last report',dayTime(S.outOfRange?S.reportAt??S.clock:S.clock))+btn('Off','reportOff','','tonal block')+btn('Close','back','','tonal block'));
+A.reportOff=()=>{dismissSheet();A.remoteMode('off')};
+function durationLabel(m){return m%60===0?m/60+' h':m<60?m+' min':Math.floor(m/60)+' h '+m%60+' min'}
+const boostSummary=()=>S.boost.heatMin?'Turbo 10 min, then Heat '+S.boost.heatMin+' min at '+temp(S.boost.temp):'Turbo 10 min, then Off';
+function modeIcon(m){return '<span class="modeIcon icon-'+m+'">'+presetIcon(m)+'</span>'}
+function modeButtons(){
+ return '<div class="modeSet">'+['turbo','heat','ext','cool','dry','off'].map(m=>{
+ const confirmed=!S.outOfRange&&S.bedjet.mode===m;
+ return '<button class="runMode '+(confirmed?'selected':'')+'" aria-pressed="'+confirmed+'" data-a="remoteMode" data-mode="'+m+'" data-v="'+m+'">'+modeIcon(m)+'<span>'+esc(MODES[m].label)+'</span></button>'
+ }).join('')+'</div>'
+}
+function remoteAdjust(key,label,val,min,max,step,fmt){
+ const tempControl=fmt==='temp',fixed=min===max;
+ const actionKey=tempControl?'temp':'fan',unit=tempControl?(S.settings.fahrenheit?'°F':'°C'):'%';
+ const inc=tempControl&&S.settings.fahrenheit?'0.9':step;
+ const lock=S.outOfRange||S.link==='sending'||!!S.night;
+ const result=fixed?'<div class="fixedTarget"><span>'+label+'</span><strong>'+temp(val)+'</strong></div><div class="fixedTrack"></div><p class="fineMeta">Fixed in Turbo</p>':slider(key,label,val,min,max,step,fmt,{fill:tempControl?heatColour(val):'var(--accent)',disabled:lock,ends:[FMT[fmt](min),FMT[fmt](max)]});
+ return '<div class="adjustGroup">'+result+(fixed?'':'<div class="fineButtons">'+[-1,1].map(sign=>'<button class="smallbtn" '+(lock||(sign<0?val<=min:val>=max)?'disabled':'')+' aria-label="'+(sign<0?'Decrease ':'Increase ')+label+' by '+inc+' '+unit+'" data-a="fine" data-v="'+actionKey+':'+(sign*step)+'">'+(sign<0?'−':'+')+inc+' '+unit+'</button>').join('')+'</div>')+'</div>';
+}
+PAGES.remote_home=()=>{
+ if(!S.night&&S.bedjet.mode!=='off'&&S.bedjet.mode!==S.remote.mode)Object.assign(S.remote,{mode:S.bedjet.mode,temp:S.bedjet.temp,fan:S.bedjet.fan,runFor:Math.max(1,Math.ceil(S.bedjet.endsAt-S.clock))});
+ const r=S.remote,md=MODES[r.mode],max=maxDuration(),sel=r.mode==='turbo'?10:Math.min(r.runFor,max),times=[...new Set([...([15,30,45,60,120,240,480].filter(m=>m<=max)),max])];
+ const boost='<div class="boostSummary">'+modeIcon('boost')+'<div><b>Boost</b><small>'+esc(boostSummary())+'</small></div>'+smallLink('Details','openOverlay','boostDetails')+'</div>';
+ const modes='<section class="module">'+blockHeading('Operating mode')+modeButtons()+boost+'</section>';
+ const controls='<section class="module">'+blockHeading('Fine adjustments')+(S.night?'<p class="controlHint">A night is running. '+smallLink('Temporary change','openOverlay','temporary')+'</p>':'')+remoteAdjust('remoteTemp','Target temperature',r.mode==='turbo'?43:r.temp,md.min,md.max,.5,'temp')+remoteAdjust('remoteFan','Fan',r.fan,5,100,5,'fan')+'</section>';
+ const duration='<section class="module">'+blockHeading('Run duration')+'<div class="durationValue">'+durationLabel(sel)+'</div><div class="chips timerChoices">'+times.map(m=>radio((m===max?'Max · ':'')+durationLabel(m),'runFor',m,m===sel)).join('')+btn('Custom','customDuration','','tonal')+'</div></section>';
+ return pageHeading('Remote')+deviceStrip()+'<div class="remoteGrid"><div class="nightMain">'+modes+controls+'</div><div class="nightSide">'+duration+'</div></div>';
+};
+OVERLAYS.boostDetails=()=>sheet('<h2>Boost</h2><p>'+esc(boostSummary())+'</p>'+line('First','Turbo · '+temp(43)+' · 10 min')+line('Then',S.boost.heatMin?'Heat · '+temp(S.boost.temp)+' · '+S.boost.heatMin+' min':'Off')+btn('Start Boost','startBoost','','primary block')+btn('Edit Boost','openOverlay','boost','tonal block')+btn('Close','back','','ghost block'));
+A.startBoost=()=>{dismissSheet();if(S.night)open({k:'leaveNight',kind:'preset',value:'boost'});else runPreset(S.presets.find(p=>p.id==='boost'))};
+function durationResult(d){
+ if(d.tab==='finish'){
+  if(!/^\d\d:\d\d$/.test(d.end))return null;
+  const [h,m]=d.end.split(':').map(Number);
+  return (h*60+m-tod(Math.floor(S.clock))+DAY)%DAY;
+ }
+ if(!/^\d{1,2}$/.test(d.hours)||!/^\d{1,2}$/.test(d.minutes)||Number(d.minutes)>59)return null;
+ return Number(d.hours)*60+Number(d.minutes);
+}
+function finishLabel(minutes){
+ const t=Math.floor(S.clock)+minutes;return ['Friday','Saturday','Sunday'][Math.floor(t/DAY)]+' at '+hhmm(t);
+}
+let durationDraft;
+A.customDuration=()=>{
+ const total=S.remote.mode==='turbo'?10:Math.min(S.remote.runFor,maxDuration());
+ durationDraft={tab:'length',hours:String(Math.floor(total/60)),minutes:String(total%60).padStart(2,'0'),end:hhmm(S.clock+total)};
+ open({k:'manualDuration'});
+};
+function durationFeedback(d){
+ const total=durationResult(d),max=maxDuration();
+ return {ok:total!=null&&total>=1&&total<=max,text:total==null?'Enter hours and minutes.':total<1||total>max?'Choose 1 min to '+durationLabel(max)+'.':'Finishes '+finishLabel(total)+' · '+durationLabel(total)};
+}
+OVERLAYS.manualDuration=()=>{
+ const d=durationDraft;if(!d)return sheet('<h2>Custom duration</h2>'+btn('Close','back'));
+ const status=durationFeedback(d);
+ return sheet('<h2>Custom duration</h2><div class="chips">'+radio('Duration','durationTab','length',d.tab==='length')+radio('Finish at','durationTab','finish',d.tab==='finish')+'</div><div class="durationFields">'+(d.tab==='finish'?'<label>Finish at<input type="time" data-duration="end" value="'+esc(d.end)+'"></label>':['hours','minutes'].map(k=>'<label>'+k[0].toUpperCase()+k.slice(1)+'<input inputmode="numeric" type="text" maxlength="2" data-duration="'+k+'" value="'+esc(d[k])+'"></label>').join(''))+'</div><p id="durationFeedback" aria-live="polite">'+esc(status.text)+'</p><div class="btn-row"><button class="btn tonal" data-a="back">Cancel</button><button class="btn primary" data-a="applyDuration" '+(status.ok?'':'disabled')+'>Apply</button></div>')
+};
+A.durationTab=k=>{
+ const d=durationDraft,total=durationResult(d);
+ if(total!=null){d.end=hhmm(S.clock+total);d.hours=String(Math.floor(total/60));d.minutes=String(total%60).padStart(2,'0')}
+ d.tab=k;render();
+};
+document.addEventListener('input',e=>{
+ const k=e.target.dataset.duration;if(!k||!durationDraft)return;
+ durationDraft[k]=e.target.value;
+ const result=durationFeedback(durationDraft);document.querySelector('#durationFeedback').textContent=result.text;document.querySelector('[data-a="applyDuration"]').disabled=!result.ok;
+});
+A.applyDuration=()=>{const d=durationDraft;if(!d||!durationFeedback(d).ok)return;const n=durationResult(d);dismissSheet();A.runFor(n)};
+A.runFor=v=>{
+ const m=Number(v);if(!Number.isInteger(m)||m<1||m>maxDuration())return;
+ if(S.night)return toast('Use Temporary change during the night.');
+ if(S.bedjet.mode==='off'){S.remote.runFor=m;render();return}
+ send('Runs until '+hhmm(S.clock+m),()=>{S.remote.runFor=m;S.bedjet.endsAt=S.clock+m});
+};
+const setMode=A.remoteMode;
+OVERLAYS.leaveNight=o=>dialog('<h2>End the night programme?</h2><p>Starting '+esc(o.value==='boost'?'Boost':MODES[o.value]?.label||o.value)+' replaces the running programme.</p>'+btn('Keep night running','back','','tonal block')+btn('End night and start','replaceNight','','primary block'));
+A.replaceNight=()=>{const {kind,value}=R.overlay;dismissSheet();if(kind==='mode')setMode(value);else runPreset(S.presets.find(p=>p.id===value))};
+A.remoteMode=m=>{
+ if(S.outOfRange||S.link==='sending')return toast(S.outOfRange?'BedJet out of reach.':'A request is pending.');
+ if(S.night&&m!=='off')return open({k:'leaveNight',kind:'mode',value:m});
+ setMode(m);
+};
+const activatePreset=A.preset;
+A.preset=id=>{if(!S.editPresets&&S.night&&id!=='off')return open({k:'leaveNight',kind:'preset',value:id});activatePreset(id)};
+
+PAGES.profiles_home=()=>{
+ const frag=pageTemplate(fullProfiles()),actions=frag.querySelector('.row.between>.row'),cards=[...frag.querySelectorAll('.profile-card')];
+ for(const card of cards){
+   const profile=S.profiles.find(p=>p.id===card.dataset.pid);
+   if(profile)card.style.setProperty('--profile-accent',modeColor(profile.middle.mode,profile.middle.temp));
+ }
+ const week='<button class="scheduleLink" data-a="openWeekly">'+metaIcon('clock')+'<span><b>Weekly schedule</b><small>Choose a profile for each night</small></span><strong>›</strong></button>';
+ return pageHeading('Profiles',actions?.outerHTML||'')+week+'<div class="blockHead"><h2>Saved profiles</h2></div><div class="profileGrid">'+cards.map(c=>c.outerHTML).join('')+'</div>';
+};
+PAGES.settings_home=()=>{
+ const frag=pageTemplate(fullSettings());return pageHeading('Settings')+'<div class="settingsGrid">'+[...frag.querySelectorAll('.h-sec')].filter(h=>h.nextElementSibling?.matches('.list')).map(h=>'<section>'+blockHeading(h.textContent)+h.nextElementSibling.outerHTML+'</section>').join('')+'</div>'
+};
+
+const sleepWithTracker=PAGES.sleep;
+PAGES.sleep=()=>{
+ if(S.settings.hcRead)return sleepWithTracker();
+ const n=S.nights[S.sleepSel]||S.nights[0],rows=S.nights.slice(0,14).map((r,i)=>'<button class="listrow" data-a="sleepSel" data-v="'+i+'"><span class="grow"><b>'+esc(r.date)+'</b><br><small>'+esc(r.profile)+'</small></span>'+esc(hhmm(r.bed)+'–'+hhmm(r.wake))+'</button>').join('');
+ return topbar(R.tab==='settings'?'Settings':'Tonight')+pageHeading('Night history')+'<section class="module">'+blockHeading(n.date)+line('Profile',n.profile)+line('Programme start',hhmm(n.bed))+line('Wake',hhmm(n.wake))+line('End of programme',n.reviewEnd||'No standby report recorded')+(n.events||[]).map(([t,e])=>line(t,e)).join('')+line('Bedding',n.bedding&&n.bedding!=='Skip'?n.bedding:'Unspecified')+(n.feel?line('Check-in',({right:'Just right',hot:'Too hot',cold:'Too cold'})[n.feel]||n.feel):'')+(S.sleepSel===0?btn('Morning check-in','openOverlay','checkin','tonal block'):'')+'</section><div class="h-sec">Recent nights</div><div class="list">'+rows+'</div>'
+};
+document.addEventListener('DOMContentLoaded',()=>{
+ const entry = clone(R);
+ resetScene('late');
+ R = entry;
+ NAV.list = [clone(entry)];
+ render();
+ emit('ready');
+});
+
 })();
