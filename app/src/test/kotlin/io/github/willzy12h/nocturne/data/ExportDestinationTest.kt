@@ -52,18 +52,22 @@ class ExportDestinationTest {
         rejected(Uri.parse("/data/data/${context.packageName}/files/settings.json"))
     }
 
+    // Robolectric's ActivityManager binder is a null proxy. Model only the OS grant decision;
+    // the URI, package lookup, ContentResolver and selected DocumentsProvider remain Android APIs.
+    private fun withGrant(grantedUri: Uri, modes: Int): Context = object : ContextWrapper(context) {
+        override fun checkUriPermission(uri: Uri, pid: Int, uid: Int, modeFlags: Int): Int {
+            assertEquals(grantedUri, uri)
+            assertEquals(Process.myPid(), pid)
+            assertEquals(Process.myUid(), uid)
+            assertEquals(Intent.FLAG_GRANT_WRITE_URI_PERMISSION, modeFlags)
+            return if (modeFlags and modes == modeFlags) PackageManager.PERMISSION_GRANTED
+                else PackageManager.PERMISSION_DENIED
+        }
+    }
+
     @Test fun anExternalFileRequiresAnExplicitWriteGrant() {
         val doc = DocumentsContract.buildDocumentUri("cloud.example", "export")
-        val readOnly = object : ContextWrapper(context) {
-            override fun checkUriPermission(uri: Uri, pid: Int, uid: Int, modeFlags: Int): Int {
-                assertEquals(doc, uri)
-                assertEquals(Process.myPid(), pid)
-                assertEquals(Process.myUid(), uid)
-                assertEquals(Intent.FLAG_GRANT_WRITE_URI_PERMISSION, modeFlags)
-                return PackageManager.PERMISSION_DENIED
-            }
-        }
-        rejected(doc, readOnly)
+        rejected(doc, withGrant(doc, Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
     @Test fun collectionAndChildrenUrisAreNeverOpened() {
@@ -79,8 +83,7 @@ class ExportDestinationTest {
     @Test fun aGrantedDocumentInATreeRetainsItsOpaqueIdAndAndroidUser() {
         val tree = DocumentsContract.buildTreeDocumentUri("10@cloud.example", "folder/10")
         val doc = DocumentsContract.buildDocumentUriUsingTree(tree, "private:01/final")
-        context.grantUriPermission(context.packageName, doc, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        ExportDestination.open(context, doc) {
+        ExportDestination.open(withGrant(doc, Intent.FLAG_GRANT_WRITE_URI_PERMISSION), doc) {
             assertEquals(doc, it)
             ByteArrayOutputStream()
         }.close()
@@ -110,16 +113,14 @@ class ExportDestinationTest {
             writePermission = Manifest.permission.MANAGE_DOCUMENTS
         })
         ShadowContentResolver.registerProviderInternal(authority, provider)
-        context.grantUriPermission(context.packageName, destination, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        ExportDestination.open(context, destination).use { it.write("new".toByteArray()) }
+        ExportDestination.open(withGrant(destination, Intent.FLAG_GRANT_WRITE_URI_PERMISSION), destination).use { it.write("new".toByteArray()) }
         assertEquals("new", output.readText())
     }
 
     @Test fun aNormalDocumentProviderStillSaves() {
         val out = ByteArrayOutputStream()
         val uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2Fnocturne.json")
-        context.grantUriPermission(context.packageName, uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        ExportDestination.open(context, uri) { out }.use { it.write("ok".toByteArray()) }
+        ExportDestination.open(withGrant(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION), uri) { out }.use { it.write("ok".toByteArray()) }
         assertEquals("ok", out.toString())
     }
 }

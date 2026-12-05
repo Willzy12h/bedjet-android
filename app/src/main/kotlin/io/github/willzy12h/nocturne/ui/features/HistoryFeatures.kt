@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import io.github.willzy12h.nocturne.ui.NocturneTextButton as TextButton
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -35,16 +36,18 @@ import java.time.format.DateTimeFormatter
     val settings by graph.repository.settings.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     var dialog by remember {mutableStateOf(false)}
-    var identifiers by remember {mutableStateOf(false)}
+    var identifiers by rememberSaveable {mutableStateOf(false)}
     var status by remember {mutableStateOf<String?>(null)}
     val picker=rememberLauncherForActivityResult(CreateExportDocument("text/csv")) {uri->
+        val includeIdentifiers = identifiers
+        identifiers = false
         if(uri!=null && !graph.repository.settings.value.demoMode) scope.launch {
             try {
                 if (graph.repository.settings.value.demoMode) return@launch
                 val history=graph.repository.historyForExport()
                 withContext(Dispatchers.IO) {
                     if (graph.repository.settings.value.demoMode) throw kotlinx.coroutines.CancellationException("Demo session")
-                    val csv=HistoryCsv.encode(history,settings.fahrenheit,identifiers)
+                    val csv=HistoryCsv.encode(history,settings.fahrenheit,includeIdentifiers)
                     io.github.willzy12h.nocturne.data.ExportDestination.open(graph.context, uri).use {it.write(csv.toByteArray(Charsets.UTF_8))}}
                 status=graph.context.getString(R.string.feature_export_done)
             } catch(e:kotlinx.coroutines.CancellationException){throw e
