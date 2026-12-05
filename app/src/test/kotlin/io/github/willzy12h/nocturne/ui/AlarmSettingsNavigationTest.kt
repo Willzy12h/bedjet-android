@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import io.github.willzy12h.nocturne.core.store.AlarmApps
 import io.github.willzy12h.nocturne.core.store.UnnamedAlarms
 import androidx.compose.ui.test.onNodeWithTag
@@ -8,7 +9,6 @@ import org.junit.Assert.assertTrue
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -94,7 +94,7 @@ class AlarmSettingsNavigationTest {
     @Test fun exportedDiagnosticsIncludeTheReasonAnAlarmWasIgnored() {
         val output = ByteArrayOutputStream()
         ui.compose.runOnIdle { runBlocking {
-            ui.graph.actions.exportDiagnostics(Uri.parse("content://test/alarm-diagnostics")) { output }
+            ui.graph.actions.exportDiagnostics(writableTestDocument("alarm-diagnostics")) { output }
         } }
         val saved = Json.parseToJsonElement(output.toString(Charsets.UTF_8)).jsonObject
         val alarm = saved["alarm"]?.jsonObject

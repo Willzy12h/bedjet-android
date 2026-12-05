@@ -134,7 +134,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::importProfiles) }
     var sharing by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmRestore by rememberSaveable { mutableStateOf(false) }
-    val sharer = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    val sharer = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri ->
         val request = sharing; sharing = null
         if (uri != null && request != null) model.shareProfile(uri, BackupCodec.json.decodeFromString<ProfileShareRequest>(request))
     }

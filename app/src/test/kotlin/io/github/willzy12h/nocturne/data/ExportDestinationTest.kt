@@ -79,6 +79,7 @@ class ExportDestinationTest {
     @Test fun aGrantedDocumentInATreeRetainsItsOpaqueIdAndAndroidUser() {
         val tree = DocumentsContract.buildTreeDocumentUri("10@cloud.example", "folder/10")
         val doc = DocumentsContract.buildDocumentUriUsingTree(tree, "private:01/final")
+        context.grantUriPermission(context.packageName, doc, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         ExportDestination.open(context, doc) {
             assertEquals(doc, it)
             ByteArrayOutputStream()
@@ -117,6 +118,7 @@ class ExportDestinationTest {
     @Test fun aNormalDocumentProviderStillSaves() {
         val out = ByteArrayOutputStream()
         val uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2Fnocturne.json")
+        context.grantUriPermission(context.packageName, uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         ExportDestination.open(context, uri) { out }.use { it.write("ok".toByteArray()) }
         assertEquals("ok", out.toString())
     }

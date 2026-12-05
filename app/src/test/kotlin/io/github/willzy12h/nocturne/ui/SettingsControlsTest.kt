@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.semantics.Role
@@ -81,7 +82,7 @@ class SettingsControlsTest {
         val model = ViewModelProvider(compose.activity)[AppViewModel::class.java]
         graph.context.getSharedPreferences("secrets", 0).edit().putString("updateToken", "secret-xyz-token").commit()
         try {
-            val uri = Uri.parse("content://test.documents/diagnostics.json")
+            val uri = writableTestDocument("diagnostics.json")
             shadowOf(graph.context.contentResolver).registerOutputStream(uri, java.io.FileOutputStream(file))
             compose.runOnUiThread { model.exportDiagnostics(uri) }
             waitUntil { compose.onAllNodesWithText(s(R.string.settings_diagnostics_saved)).fetchSemanticsNodes().isNotEmpty() }
@@ -97,7 +98,7 @@ class SettingsControlsTest {
         val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
         compose.runOnUiThread {
             graph.scope.launch { model.messages.collect { seen += it } }
-            model.exportDiagnostics(Uri.parse("content://nowhere/diagnostics.json")) { null }
+            model.exportDiagnostics(writableTestDocument("diagnostics.json")) { null }
         }
         waitUntil { seen.isNotEmpty() }
         assertEquals(listOf(s(R.string.settings_diagnostics_failed, s(R.string.runtime_export_failed))), seen.toList())

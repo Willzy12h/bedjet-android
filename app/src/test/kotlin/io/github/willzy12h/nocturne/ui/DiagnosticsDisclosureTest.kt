@@ -1,9 +1,9 @@
 package io.github.willzy12h.nocturne.ui
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties
 import io.github.willzy12h.nocturne.core.store.*
@@ -51,7 +51,7 @@ class DiagnosticsDisclosureTest {
         assertNull(ui.graph.repository.activeNight.value)
         val output = ByteArrayOutputStream()
         ui.compose.runOnIdle { runBlocking {
-            ui.graph.actions.exportDiagnostics(Uri.parse("content://test/diagnostics-disclosure")) { output }
+            ui.graph.actions.exportDiagnostics(writableTestDocument("diagnostics-disclosure")) { output }
         } }
         val saved = Json.parseToJsonElement(output.toString(Charsets.UTF_8)).jsonObject
         assertEquals(JsonNull, saved.getValue("activeNight"))
@@ -137,7 +137,7 @@ class DiagnosticsDisclosureTest {
             ui.compose.onNodeWithTag("diagnostics-save").performClick()
             val request = requireNotNull(shadowOf(ui.compose.activity).nextStartedActivityForResult)
             assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.intent.action)
-            val uri = Uri.parse("content://diagnostics.test/$includeTimes.json")
+            val uri = writableTestDocument("$includeTimes.json")
             val output = ByteArrayOutputStream()
             shadowOf(graph.context.contentResolver).registerOutputStream(uri, output)
             ui.compose.runOnUiThread {

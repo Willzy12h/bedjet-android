@@ -1,7 +1,7 @@
 package io.github.willzy12h.nocturne.night
 
+import io.github.willzy12h.nocturne.writableTestDocument
 import android.content.Context
-import android.net.Uri
 import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.GraphLifecycle
@@ -183,7 +183,7 @@ class DemoSessionIsolationTest {
         val output = File(context.cacheDir, "demo-export.json")
         graph.actions.setDemoMode(true)
         // A real document destination, so it is Demo, not the SEC-01 destination check, that refuses the export.
-        val uri = Uri.parse("content://test.documents/demo-export.json")
+        val uri = writableTestDocument("demo-export.json")
         var opened = false
         org.robolectric.Shadows.shadowOf(context.contentResolver).registerOutputStream(uri, object : java.io.OutputStream() {
             override fun write(b: Int) { opened = true; output.appendBytes(byteArrayOf(b.toByte())) }

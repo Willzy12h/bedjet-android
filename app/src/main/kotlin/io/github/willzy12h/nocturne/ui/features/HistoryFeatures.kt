@@ -1,10 +1,10 @@
 package io.github.willzy12h.nocturne.ui.features
 
+import io.github.willzy12h.nocturne.ui.CreateExportDocument
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.nocturneCheckboxColors
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
     var dialog by remember {mutableStateOf(false)}
     var identifiers by remember {mutableStateOf(false)}
     var status by remember {mutableStateOf<String?>(null)}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) {uri->
+    val picker=rememberLauncherForActivityResult(CreateExportDocument("text/csv")) {uri->
         if(uri!=null && !graph.repository.settings.value.demoMode) scope.launch {
             try {
                 if (graph.repository.settings.value.demoMode) return@launch
