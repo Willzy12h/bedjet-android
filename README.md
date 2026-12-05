@@ -2,7 +2,7 @@
 
 **A free, open-source Android app for the BedJet 3 that plans each night around your alarm.**
 
-[![Download the latest APK](https://img.shields.io/github/v/release/Willzy12h/bedjet-android?include_prereleases&label=download%20APK)](https://github.com/Willzy12h/bedjet-android/releases)
+[![Download the latest APK](https://img.shields.io/github/v/release/Willzy12h/bedjet-android?label=download%20APK)](https://github.com/Willzy12h/bedjet-android/releases/latest)
 [![Try the interactive demo](https://img.shields.io/badge/try%20it-interactive%20demo-5b5bd6)](https://willzy12h.github.io/bedjet-android/demo/)
 
 Set up a night profile once. Every evening Nocturne fits it to when you go to bed and when your Samsung or Google
@@ -27,8 +27,7 @@ menu and widget in the Midnight Ink palette. It is re-rendered automatically aft
 
 ## Download
 
-1. On your phone, open [Releases](https://github.com/Willzy12h/bedjet-android/releases), pick the newest one at the
-   top and download `nocturne-<version>.apk` from its Assets.
+1. On your phone, open the [latest stable release](https://github.com/Willzy12h/bedjet-android/releases/latest) and download `nocturne-<version>.apk` from its Assets.
 2. Open the file. Android asks you to allow "Install unknown apps" for your browser or file manager the first time.
 3. Open Nocturne. The **Tonight** screen lists anything still to set up: Bluetooth, notifications, alarms and
    reminders, your alarm app and battery use.
