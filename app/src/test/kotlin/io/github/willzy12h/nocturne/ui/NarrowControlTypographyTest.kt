@@ -26,7 +26,7 @@ class NarrowControlTypographyTest {
         ui.compose.onNode(hasAnyAncestor(hasTestTag(parent)) and hasText(text), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
         val layout = results.single()
-        assertFalse("Clipped text in $parent: $text", layout.hasVisualOverflow)
+        ui.assertLinesFit(layout, "$parent: $text")
         Regex("\\S+").findAll(text).forEach { word ->
             assertEquals("Split word in $parent: ${word.value}", layout.getLineForOffset(word.range.first),
                 layout.getLineForOffset(word.range.last))
