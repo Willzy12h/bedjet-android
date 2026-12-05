@@ -144,6 +144,7 @@ jobs:
           python3 -B .github/workflows/test_release_manifest.py
           python3 -B .github/workflows/test_release_screenshots.py
           python3 -B .github/workflows/test_permanent_test_signing.py
+          python3 -B .github/workflows/test_verify_permanent_test_receipt.py
           python3 -B .github/workflows/release-serialization-test.py
 
       - name: Changed files
@@ -678,6 +679,7 @@ jobs:
           tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
           write_metadata(apk, tools, output / "release-metadata.json", os.environ["SOURCE_SHA"],
                          "permanent-test", EXPECTED_CERT_SHA256, code, os.environ["VERSION_NAME"])
+          command(tools / "zipalign", "-c", "-P", "16", "4", apk)
           signature = command(tools / "apksigner", "verify", "--verbose", "--print-certs",
                               "--min-sdk-version", "24", apk)
           if certificate_digest(signature) != EXPECTED_CERT_SHA256:
