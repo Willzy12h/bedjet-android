@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -58,7 +59,7 @@ internal fun MorningCheckInAction(model: AppViewModel, night: NightRecord) {
         comfort = feedback?.comfort
         bedding = feedback?.bedding
         editing = true
-    }, fontSize = 14.sp)
+    }, modifier = Modifier.testTag("morning-check-in-${night.id}"), fontSize = 14.sp)
     if (availableSuggestion != null && !showSuggestion)
         AccentLink(stringResource(R.string.checkin_review), { showSuggestion = true }, fontSize = 14.sp)
     if (editing) AlertDialog(

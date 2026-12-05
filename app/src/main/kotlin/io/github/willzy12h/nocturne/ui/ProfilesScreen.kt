@@ -191,7 +191,6 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                 Box(Modifier.fillMaxWidth().testTag("profile-card-${profile.id}")
                     // The held card follows the finger; the others slide into their new places as it passes.
                     .then(if (dragged) Modifier else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
-                    .heldForReorder(dragged) { reorder.offset }
                     .pointerInput(profile.id) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { reorder.start(profile.id, latestShown.map { it.id }) },
@@ -213,6 +212,8 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             onDragCancel = { reorder.cancel(profile.id) },
                         )
                     }
+                    // Measure gesture deltas in list pixels, outside the held card’s 1.02x visual scale.
+                    .heldForReorder(dragged) { reorder.offset }
                     .semantics {
                         customActions = listOfNotNull(
                             if (position > 0) CustomAccessibilityAction(moveUp) { model.moveProfile(profile.id, -1); true } else null,

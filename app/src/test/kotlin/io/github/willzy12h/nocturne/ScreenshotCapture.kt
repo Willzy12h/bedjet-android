@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import io.github.willzy12h.nocturne.ui.*
 import io.github.willzy12h.nocturne.core.store.*
@@ -25,7 +26,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -159,7 +159,7 @@ class ScreenshotCapture {
             graph.repository.setActiveNight(null)
         } }
         settle()
-        compose.onAllNodesWithText("Settings")[0].performClick()
+        compose.navTab("Settings")
         compose.openSettingsPage("bedjet")
         compose.onNodeWithText("Release BedJet for another phone").performScrollTo()
         settle()
@@ -192,8 +192,7 @@ class ScreenshotCapture {
         val graph = graph
         fun s(id: Int) = compose.activity.getString(id)
         fun tab(label: String) {
-            compose.onNode((hasText(label) or hasContentDescription(label) or hasAnyDescendant(hasText(label))) and hasClickAction() and
-                hasAnyAncestor(hasTestTag("main-navigation")), useUnmergedTree = true).performClick()
+            compose.navTab(label)
             settle()
         }
         fun tap(text: String, scroll: Boolean = true) {
@@ -248,16 +247,15 @@ class ScreenshotCapture {
                 "2026-10-21T22:30Z", "2026-10-22T07:00Z", false,
                 events = listOf(HistoryEvent("2026-10-22T07:30Z", EventKind.ENDED, "Night ended"))))
         }
-        // At large text the earlier "Stopped tracking" message can still cover the Sleep row in Settings.
-        compose.onAllNodesWithTag("snackbar-dismiss").fetchSemanticsNodes().forEach { _ ->
-            compose.onAllNodesWithTag("snackbar-dismiss")[0].performClick(); settle()
+        // The stop confirmation can cover a history action until the user dismisses it.
+        val message = SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and
+            hasAnyDescendant(hasTestTag("feedback-bubble"))
+        if (compose.onAllNodes(message).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNode(message).performSemanticsAction(SemanticsActions.Dismiss)
+            compose.waitUntil(15_000) { settle(100); compose.onAllNodes(message).fetchSemanticsNodes().isEmpty() }
         }
         compose.navTab("History")
-        // At 320 dp / 200% text the older card is not composed until the lazy list scrolls.
-        // Scroll its container first; keep the same button/dialog assertions and all captures.
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(s(R.string.checkin_button)))
-        tap(s(R.string.checkin_button))
-        compose.onNodeWithText(s(R.string.checkin_title)).assertIsDisplayed()
+        openMorningCheckIn("gaps-checkin-night")
         shot("gaps-$look-05-checkin-dialog")
         tap(s(R.string.checkin_too_hot), scroll = false)
         tap(s(R.string.checkin_save), scroll = false)
@@ -310,16 +308,13 @@ class ScreenshotCapture {
         shot("$look-03-remote")
         seedHistory()
         for ((tab, name) in listOf("Profiles" to "02-profiles", "History" to "04-history", "Settings" to "05-settings")) {
-            if (tab == "History") compose.navTab(tab)
-            else if (look.startsWith("combined-")) compose.onAllNodes(hasContentDescription(tab))[0].performClick()
-            else compose.onAllNodesWithText(tab)[0].performClick()
+            compose.navTab(tab)
             settle()
             shot("$look-$name")
             if (tab == "Profiles") captureEditor(look)
             if (tab == "Settings" && !look.startsWith("combined-")) captureSettingsPages(look)
         }
-        if (look.startsWith("combined-")) compose.onAllNodes(hasContentDescription("Tonight"))[0].performClick()
-        else compose.onAllNodesWithText("Tonight")[0].performClick()
+        compose.navTab("Tonight")
         settle()
         compose.onAllNodesWithText("Start night now")[0].performScrollTo().performClick()
         compose.waitUntil(15_000) {
@@ -350,7 +345,7 @@ class ScreenshotCapture {
             // Demo mode was switched on after launch; connect the demo BedJet as the status chip would.
             if (graph.link.status.value == null) compose.runOnUiThread { graph.sessions.reconnect() }
             compose.waitUntil(15_000) { settle(250); graph.link.status.value != null }
-            compose.onAllNodesWithText("Tonight")[0].performClick()
+            compose.navTab("Tonight")
             // Feedback from the previous Remote capture can extend over the Boost tile.
             compose.waitUntil(15_000) {
                 settle(1_000)
@@ -365,7 +360,7 @@ class ScreenshotCapture {
             shot("$look-02-boost-editor")
             compose.onAllNodesWithText(compose.activity.getString(R.string.feature_cancel))[0].performClick()
             settle()
-            compose.onAllNodesWithText("Remote")[0].performClick()
+            compose.navTab("Remote")
             // Demo mode was switched on after launch; connect the demo BedJet as the status chip would.
             if (graph.link.status.value == null) compose.runOnUiThread { graph.sessions.reconnect() }
             compose.waitUntil(15_000) { settle(250); graph.link.status.value != null &&
@@ -390,12 +385,12 @@ class ScreenshotCapture {
             compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo().performClick()
             settle(1_500)
             seedHistory()
-            compose.onAllNodesWithText("Tonight")[0].performClick()
+            compose.navTab("Tonight")
             settle()
             compose.onNodeWithTag("last-night").performScrollTo()
             settle()
             shot("$look-08-tonight-last-night")
-            compose.onAllNodesWithText("Settings")[0].performClick()
+            compose.navTab("Settings")
             settle()
             shot("$look-06-settings-home")
             compose.onNodeWithTag("settings-page-sleep").performScrollTo().performClick()
@@ -410,7 +405,7 @@ class ScreenshotCapture {
             settle()
             shot("$look-09-sleep-history-settings")
             // Tapping Settings again returns to its home from any page.
-            compose.onAllNodesWithText("Settings")[0].performClick()
+            compose.navTab("Settings")
             settle()
         }
         // Health Connect cannot run here, so the chart is drawn on its own with a typical night's stages
@@ -569,10 +564,8 @@ class ScreenshotCapture {
                 "2026-10-21T23:45Z", "2026-10-22T08:00Z", false,
                 events = listOf(HistoryEvent("2026-10-22T08:05Z", EventKind.ENDED, "Night ended"))))
         }
-        // The newest night is the one waiting for a check-in; older demo nights already have answers.
         compose.navTab("History")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(s(R.string.checkin_button)))
-        compose.onAllNodesWithText(s(R.string.checkin_button))[0].performScrollTo().performClick(); settle()
+        openMorningCheckIn("gallery-checkin-night")
         one("Night history", "Morning check-in")
         compose.onNode(hasText(s(R.string.checkin_too_hot)) and hasAnyAncestor(isDialog())).performClick()
         compose.onNode(hasText(s(R.string.checkin_save)) and hasAnyAncestor(isDialog())).performClick()
@@ -598,6 +591,15 @@ class ScreenshotCapture {
         compose.navTab("Tonight"); top()
         page("First run", "Choosing a BedJet")
         assertTrue("The gallery must capture every page", count >= 20)
+    }
+
+    private fun openMorningCheckIn(recordId: String) {
+        val entry = hasTestTag("morning-check-in-$recordId")
+        compose.onNodeWithTag("sleep-list").performScrollToNode(entry)
+        compose.onNode(entry).performScrollTo().assertIsDisplayed().performClick()
+        settle()
+        val title = hasText(compose.activity.getString(R.string.checkin_title)) and hasAnyAncestor(isDialog())
+        compose.onNode(title).assertExists().assertIsDisplayed()
     }
 
     private fun acceptLight(theme: ThemeMode) {

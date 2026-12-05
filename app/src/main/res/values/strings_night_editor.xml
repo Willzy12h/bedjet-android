@@ -9,7 +9,6 @@
     <string name="parity_status_demo">Demo · no BedJet connected</string>
     <string name="parity_remote_link">Remote ›</string>
     <string name="parity_back">‹ %1$s</string>
-    <string name="parity_tonight_label">Tonight · %1$s</string>
     <string name="parity_change">Change</string>
     <string name="parity_choose_profile">Tonight\'s profile</string>
     <string name="parity_bed">Bed %1$s</string>
@@ -25,7 +24,6 @@
     <string name="parity_waiting_bedjet">Waiting for the BedJet</string>
     <string name="parity_import">Import</string>
     <string name="parity_new">+ New</string>
-    <string name="parity_start">Start</string>
     <string name="parity_duplicate">Duplicate</string>
     <string name="parity_share_profile">Share profile</string>
     <string name="parity_profile_shared">Profile saved. Send the file to share it.</string>
