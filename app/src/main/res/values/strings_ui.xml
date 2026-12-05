@@ -210,7 +210,6 @@
     <string name="remote_air_room">Air %1$s · room %2$s</string>
     <string name="remote_temperature_set">Temperature set</string>
     <string name="remote_fan_set">Fan set</string>
-    <string name="remote_run_for">Run for</string>
     <string name="remote_timer_set">Timer set</string>
     <string name="remote_boost">Turbo %1$dm</string>
     <string name="remote_lights">Lights</string>
