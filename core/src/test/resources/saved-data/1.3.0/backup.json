@@ -428,7 +428,15 @@
             "wakeAt": "2026-11-20T14:45:00Z",
             "wakeFromAlarm": false,
             "steps": [],
-            "events": [],
+            "events": [
+                {
+                    "at": "2026-11-20T14:45:00Z",
+                    "kind": "MORNING_FEEDBACK",
+                    "detail": "Just right",
+                    "comfort": "JUST_RIGHT",
+                    "bedding": "CLOUD_SHEET"
+                }
+            ],
             "temperatures": [],
             "deviceId": "ble:02:00:00:00:00:08",
             "revisions": [],

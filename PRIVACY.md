@@ -21,7 +21,7 @@ Stored in Nocturne's private app storage, which Android keeps away from other ap
 - your night profiles, presets, widget and app settings;
 - the BedJet you chose (its Bluetooth address and name) and what was in the BedJet programme slot before Nocturne
   first used it;
-- a history of nights the BedJet ran (times, modes, temperatures and changes), kept for the period you choose in
+- a history of nights the BedJet ran (times, modes, temperatures and changes), plus your optional comfort and bedding check-ins, kept for the period you choose in
   Settings (7, 30, 90 or 365 days), and an in-app log of the notifications it showed;
 - automatic and manual backup snapshots.
 
@@ -44,7 +44,7 @@ Uninstalling Nocturne deletes all of this. You can also delete sleep history in 
   read anything from those apps, and nothing leaves the phone.
 - **Health Connect (optional, off by default)**: on Android 14 or later, Nocturne can read sleep sessions and stages from
   your tracker. If you enable the overlay and grant sleep read permission, it refreshes these records when you open
-  or return to Tonight or Sleep, and when you change the dates shown. Nocturne compares them with your BedJet
+  or return to Tonight or Night history, and when you change the dates shown. Nocturne compares them with your BedJet
   nights in memory. It neither saves them nor
   writes to Health Connect. Turn off the overlay to stop reading, or revoke sleep access in Health Connect’s app
   permissions. Betas before 1.1.0-beta.4 could write finished BedJet programmes there. Those records stay in Health

@@ -255,7 +255,8 @@
       "at": "2026-10-24T07:00Z",
       "kind": "MORNING_FEEDBACK",
       "detail": "Too cold\n\"please adjust\" · 冷",
-      "comfort": "TOO_COLD"
+      "comfort": "TOO_COLD",
+      "bedding": "CLOUD_SHEET"
     },
     "recordedStep": {
       "block": "MIDDLE",
@@ -809,6 +810,7 @@
       "MORNING_SUGGESTION_APPLIED",
       "TEMPORARY"
     ],
+    "io.github.willzy12h.nocturne.core.store.Bedding": ["CLOUD_SHEET", "UNDER_DUVET"],
     "io.github.willzy12h.nocturne.core.store.HistoryEvent": [
       {
         "$ref": "event"

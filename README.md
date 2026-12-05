@@ -47,7 +47,7 @@ first, so you can compare and download it; the app never checks or downloads any
   inside. Seasonal presets are included to start from.
 - **Follows your alarm.** Nocturne reads the next alarm from the apps you choose: your clock apps by default, plus
   any other app you tick, such as a white-noise or sleep app. Calendar and reminder alarms are ignored. If you move
-  the alarm during the night, the plan on the BedJet is rewritten. With no alarm it uses the profile's own wake time.
+  the alarm during the night, the plan on the BedJet is rewritten. With no alarm it uses the profile's own wake time. A manual start before noon uses the previous evening's profile. Tonight shows the date and source of the wake target.
 - **Runs on the BedJet itself.** Tonight's plan goes into one BedJet programme slot (slot 3 by default). The first
   time a slot is overwritten, what was in it is saved so you can put it back.
 - **Waits for the BedJet.** Commands connect first and only count as done when the BedJet reports back. If it
@@ -56,7 +56,7 @@ first, so you can compare and download it; the app never checks or downloads any
   plus **Boost** (Turbo, then Heat).
 - **Morning check-in.** Tell it the night was too hot, just right or too cold, and it offers to adjust that
   profile's *Middle* for future nights: 1 °C cooler or warmer, or for a Cool or Dry *Middle*, 10% more or less fan.
-  Nothing changes unless you accept.
+  You can also record whether you used a Cloud Sheet or ran the BedJet under the duvet. A profile changes only when you accept its suggestion.
 - **Wake-up notification** with up to three buttons you choose: snooze or extend warm or cool, or Off.
 - **Widgets**: a controls widget that grows from one button to a full list, and a single-button widget. When the
   BedJet is out of range the widget goes grey; a tap reconnects and then runs what you tapped (an action that
