@@ -22,6 +22,37 @@ class ProfileListDragTest {
     private val ui = U06Fixture(U06Look.MIDNIGHT, widthDp = 320, fontScale = 1f)
     @get:Rule val rules = ui.rules
 
+    @Test fun anotherCardCannotTakeOverOrFinishTheHeldCard() {
+        val reorder = ProfileReorder()
+        val original = listOf("first", "second")
+        reorder.start("first", original)
+        reorder.order = original.reversed()
+
+        reorder.start("second", original)
+        reorder.cancel("second")
+        assertEquals(null, reorder.finish("second"))
+        assertEquals("first", reorder.dragging)
+        assertEquals(original.reversed(), reorder.finish("first"))
+    }
+
+    @Test fun aStationaryHoldDoesNotOpenOrSelectAProfile() {
+        ui.tab("Profiles")
+        val repo = ui.graph.repository
+        val settings = repo.settings.value
+        val profiles = repo.profiles.value
+        val selected = settings.resolveProfile(profiles, ui.graph.now())?.id
+        val other = profiles.first { it.id != selected }.id
+        ui.compose.onNode(hasScrollToKeyAction()).performScrollToKey(other)
+        val card = ui.compose.onNodeWithTag("profile-card-$other", useUnmergedTree = true)
+        card.performTouchInput { longClick(Offset(8f * ui.compose.density.density, centerY)) }
+        ui.compose.onNodeWithTag("editor-save").assertDoesNotExist()
+
+        ui.compose.onNodeWithTag("profile-use-$other").performScrollTo().performTouchInput { longClick() }
+        ui.compose.waitForIdle()
+        assertEquals(settings.tonightChoice, repo.settings.value.tonightChoice)
+        assertEquals(profiles, repo.profiles.value)
+    }
+
     @Test fun onlyReleasingTheDragSavesTheNewOrder() {
         ui.tab("Profiles")
         val stored = ui.graph.repository.profiles.value

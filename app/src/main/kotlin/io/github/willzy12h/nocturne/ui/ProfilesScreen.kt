@@ -191,12 +191,14 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             onDragStart = { reorder.start(profile.id, latestShown.map { it.id }) },
                             onDrag = { change, amount ->
                                 change.consume()
-                                reorder.offset += amount.y
-                                reorder.travel += amount.y
-                                reorder.swapIfPast(listState, spacingPx)
+                                if (reorder.dragging == profile.id) {
+                                    reorder.offset += amount.y
+                                    reorder.travel += amount.y
+                                    reorder.swapIfPast(listState, spacingPx)
+                                }
                             },
                             onDragEnd = {
-                                reorder.finish()?.let { dropped ->
+                                reorder.finish(profile.id)?.let { dropped ->
                                     model.reorderProfiles(dropped) {
                                         if (reorder.dragging == null && reorder.order === dropped) reorder.order = null
                                     }
@@ -218,7 +220,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         tokens.edge != null -> Modifier.border(1.dp, tokens.edge, shape)
                         else -> Modifier
                     })
-                    .clickable(role = Role.Button) { onEdit(profile) }
+                    .clickable(role = Role.Button) { if (reorder.dragging == null) onEdit(profile) }
                     .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val actions: @Composable () -> Unit = {
@@ -227,11 +229,11 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         else Pill(stringResource(R.string.parity_start), tokens.surface2, tokens.ink2,
                             tag = "profile-use-${profile.id}", compact = true,
                             description = stringResource(R.string.profiles_use_tonight)) {
-                            model.updateSettings { it.chooseTonight(profile.id, model.now()) }
+                            if (reorder.dragging == null) model.updateSettings { it.chooseTonight(profile.id, model.now()) }
                         }
                         Box {
                             val moreLabel = stringResource(R.string.recovery_more)
-                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { more = true }
+                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { if (reorder.dragging == null) more = true }
                                 .semantics { contentDescription = moreLabel }.testTag("profile-more-${profile.id}"),
                                 contentAlignment = Alignment.Center) {
                                 Text("⋯", color = tokens.ink2, fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -426,10 +428,18 @@ internal class ProfileReorder {
     var travel = 0f
     private var startOrder: List<String>? = null
 
-    fun start(id: String, ids: List<String>) { dragging = id; offset = 0f; travel = 0f; order = ids; startOrder = ids }
+    fun start(id: String, ids: List<String>) {
+        if (dragging != null) return
+        dragging = id
+        offset = 0f
+        travel = 0f
+        order = ids
+        startOrder = ids
+    }
 
     /** Ends the drag; returns the new order when it changed, for saving. */
-    fun finish(): List<String>? {
+    fun finish(id: String? = dragging): List<String>? {
+        if (id == null || id != dragging) return null
         val result = order?.takeIf { it != startOrder }
         dragging = null; offset = 0f; startOrder = null
         if (result == null) order = null
