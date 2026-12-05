@@ -285,12 +285,12 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         NightBar(it, null, Modifier.testTag("profile-timeline-${profile.id}")
                             .semantics { contentDescription = "$description. $wakeDescription" }, height = 22.dp)
                     }
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.clock(wake.time))
                         val wakeText = if (wake.fromAlarm) stringResource(R.string.profiles_wake_alarm, Format.clock(wake.time))
                             else stringResource(R.string.profiles_wake_default, Format.clock(wake.time), Format.clockOfDay(profile.wakeSource.defaultWakeMinute))
-                        Text(times, Modifier.weight(1f).align(Alignment.CenterVertically).semantics { contentDescription = "$times. $wakeText" },
+                        Text(times, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp).semantics { contentDescription = "$times. $wakeText" },
                             color = tokens.ink2, fontSize = 15.sp)
                         Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, fontSize = 13.sp)
                     }

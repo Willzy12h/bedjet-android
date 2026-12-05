@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -129,20 +131,28 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
             BedJetReadings(model, settings, "remote")
         }
 
-        // Modes: a fixed three-by-two grid of tinted tiles, the selected one stronger and outlined.
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            REMOTE_MODES.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { mode ->
-                        val name = modeName(mode)
-                        val what = if (mode == Mode.STANDBY) stringResource(R.string.guard_turn_off) else stringResource(R.string.guard_switch_to, name)
-                        RemoteModeTile(mode, selected = canControl && s?.mode == mode, enabled = canRequestMode, fahrenheit = f,
-                            modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            if (mode == Mode.STANDBY) guard.confirm(what) {
-                                model.run(io.github.willzy12h.nocturne.night.NightActions.Command.OFF)
-                            } else {
-                                val captured = captureRemoteTemporary(model.graph, mode, s)
-                                guard.confirm(what, captured) { model.remoteCaptured(name, captured.request, mode) }
+        // Three columns at ordinary sizes. Give larger type or a narrow window more room per tile.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val scaledWidth = maxWidth / LocalDensity.current.fontScale
+            val columns = when {
+                scaledWidth >= 264.dp -> 3
+                scaledWidth >= 136.dp -> 2
+                else -> 1
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                REMOTE_MODES.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { mode ->
+                            val name = modeName(mode)
+                            val what = if (mode == Mode.STANDBY) stringResource(R.string.guard_turn_off) else stringResource(R.string.guard_switch_to, name)
+                            RemoteModeTile(mode, selected = canControl && s?.mode == mode, enabled = canRequestMode, fahrenheit = f,
+                                modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                if (mode == Mode.STANDBY) guard.confirm(what) {
+                                    model.run(io.github.willzy12h.nocturne.night.NightActions.Command.OFF)
+                                } else {
+                                    val captured = captureRemoteTemporary(model.graph, mode, s)
+                                    guard.confirm(what, captured) { model.remoteCaptured(name, captured.request, mode) }
+                                }
                             }
                         }
                     }
