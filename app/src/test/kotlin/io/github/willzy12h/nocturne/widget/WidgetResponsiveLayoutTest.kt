@@ -105,6 +105,17 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
             it.textSize + .01f >= TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 20f, context.resources.displayMetrics) })
     }
 
+    @Test fun offHasAnAndroidMinimumTouchTargetAtTheSmallestControlsSize() {
+        for (scale in listOf(1f, 2f)) atFontScale(scale) {
+            val view = rendered(DpSize(126.dp, 64.dp), QuickControlsWidget(), preferencesOf())
+            val off = requireNotNull(widgetControl(view, "Off"))
+            val bounds = bounds(view, off)
+            assertTrue("Off retains a 48 dp touch target at $scale× font scale",
+                dp(bounds.width()) >= 47.5f && dp(bounds.height()) >= 47.5f)
+            assertTrue(Rect(0, 0, view.width, view.height).contains(bounds))
+        }
+    }
+
     @Test fun controlsFitAtEverySizeAtNormalAndTwoHundredPercentText() {
         for (scale in listOf(1f, 2f)) atFontScale(scale) {
             for ((name, size) in controlsSizes) checkControls(name, size, scale)

@@ -98,9 +98,10 @@ class TonightCompletenessTest {
         waitUntil { compose.onAllNodes(hasText(s(R.string.busy_running, "Lights test"), substring = true)).fetchSemanticsNodes().isEmpty() }
     }
 
-    @Test fun aTapOnTonightIsReportedExactlyOnce() {
+    @Test fun aTapOnRemoteIsReportedExactlyOnce() {
         val seen = recordMessages()
-        compose.onNodeWithText("Off").performScrollTo().performClick()
+        compose.navTab("Remote")
+        compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo().performClick()
         waitUntil { seen.isNotEmpty() }
         idle(2_000)
         assertEquals(seen.toString(), 1, seen.size)

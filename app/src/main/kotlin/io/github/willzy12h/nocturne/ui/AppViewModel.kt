@@ -284,7 +284,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _messages.tryEmit(outcome.message)
     }
     /** Set when a widget's setup asks to edit the quick presets; Tonight opens its editor and clears it. */
-    val presetEditingRequested = MutableStateFlow(false)
+    internal val presetSheetRequest = MutableStateFlow<PresetSheetRequest?>(null)
     private val _alarmCheck = MutableStateFlow<String?>(null)
     val alarmCheck: StateFlow<String?> = _alarmCheck.asStateFlow()
 

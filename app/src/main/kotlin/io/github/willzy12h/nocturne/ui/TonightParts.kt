@@ -136,11 +136,9 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
     val text = if (sending) stringResource(R.string.parity_status_sending) else connectionText
     val stackActions = LocalConfiguration.current.fontScale >= 1.5f
     val actions: @Composable () -> Unit = {
-        if (settings.demoMode && onReport == null) AccentLink(stringResource(R.string.gpt12_exit_demo), model::exitDemo)
+        if (settings.demoMode) AccentLink(stringResource(R.string.gpt12_exit_demo), model::exitDemo)
     }
-    Column(Modifier.fillMaxWidth().then(if (onReport == null) Modifier else Modifier
-        .nocturneFocusRing().clickable(role = androidx.compose.ui.semantics.Role.Button,
-            onClickLabel = stringResource(R.string.remote_device_report), onClick = onReport)).testTag("status-header")) {
+    Column(Modifier.fillMaxWidth().testTag("status-header")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Dot(dot, Modifier.testTag("status-symbol-${connection.name}"), sizeDp = 8)
@@ -148,12 +146,15 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
                 // Keep targets below this line still when Sending replaces a wrapped device name.
                 if (sending) Text(connectionText, Modifier.alpha(0f).clearAndSetSemantics { },
                     color = tokens.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(text, Modifier.testTag("status-connection").semantics { contentDescription = "$description. $text" },
+                Text(text, Modifier.then(if (onReport == null) Modifier else Modifier
+                    .nocturneFocusRing().clickable(role = androidx.compose.ui.semantics.Role.Button,
+                        onClickLabel = stringResource(R.string.remote_device_report), onClick = onReport))
+                    .testTag("status-connection").semantics { contentDescription = "$description. $text" },
                     color = tokens.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
             if (!stackActions) actions()
         }
-        if (stackActions && settings.demoMode && onReport == null) {
+        if (stackActions && settings.demoMode) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically) { actions() }
         }

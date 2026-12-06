@@ -62,6 +62,6 @@ class WidgetTruthLabelsTest : io.github.willzy12h.nocturne.platform.PlatformGrap
         app.graph.repository.updateRuntime { it.copy(slotWrite = SlotWrite("demo", 1, null, Confidence.UNKNOWN,
             "Restore", displaced = NightIdentity("some-other-night", 1))) }
         assertTrue(widgetWake(app, current).startsWith("Next wake Tue 06:30"))
-        assertTrue(widgetPhase(app, current).startsWith("Planned step: Start"))
+        assertTrue(widgetPhase(app, current).matches(Regex("Planned stage 1 of [0-9]+ · Start · .+")))
     }
 }

@@ -68,23 +68,16 @@ class RemoteRuntimeLimitsTest {
         ui.waitUntil { ui.model.hasLiveStatus.value }
     }
 
-    @Test fun turboOffersTenMinutesAndNeverAdvertisesALongerManualTimer() {
+    @Test fun turboShowsItsFixedDurationAndCannotBeRetimed() {
         openRemote()
         assertEquals(Mode.TURBO, ui.model.status.value?.mode)
         assertEquals(10, ui.model.status.value?.maxRuntimeMinutes)
-        val outcomes = CopyOnWriteArrayList<CommandOutcome>()
-        ui.graph.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            ui.graph.actions.outcomes.collect { outcomes += it }
-        }
-        ui.control(duration(10)).assertIsEnabled().performClick()
-        ui.waitUntil { outcomes.any { it.message == ui.s(R.string.remote_timer_set) } }
-        val result = outcomes.single { it.message == ui.s(R.string.remote_timer_set) }
-        assertEquals(OutcomeKind.CONFIRMED, result.kind)
-        assertEquals(CommandOrigin.APP, result.origin)
-        assertEquals(600, ui.model.status.value?.remainingSeconds)
-        listOf(15, 30, 60, 120, 240, 480).forEach { minutes ->
+        ui.compose.onNodeWithText(ui.s(R.string.runtime_turbo)).performScrollTo().assertIsDisplayed()
+        listOf(10, 15, 30, 60, 120, 240, 480).forEach { minutes ->
             ui.compose.onAllNodes(hasText(duration(minutes)) and hasClickAction()).assertCountEquals(0)
         }
+        ui.compose.onNodeWithText(ui.s(R.string.remote_custom)).assertDoesNotExist()
+        ui.compose.onNodeWithText(ui.s(R.string.finish_time_button)).assertDoesNotExist()
     }
 
     @Test fun heatDoesNotOfferAnEightHourTimerWhenTheUnitReportsFourHours() {
@@ -111,17 +104,6 @@ class RemoteRuntimeLimitsTest {
         ui.compose.onNodeWithText("so it’s set to that", substring = true).assertExists()
         ui.compose.onNodeWithText("Minutes").performTextReplacement("0")
         ui.compose.onNodeWithText("Set duration").assertIsEnabled()
-        ui.compose.onNodeWithText("Minutes").performTextReplacement("60")
-        ui.compose.onNodeWithText("Set duration").assertIsNotEnabled()
-    }
-
-    @Test fun turboCustomCannotExceedTenMinutes() {
-        openRemote()
-        custom("0", "11")
-        ui.compose.onNodeWithText("so it’s set to that", substring = true).assertExists()
-        ui.compose.onNodeWithText("Minutes").performTextReplacement("10")
-        ui.compose.onNodeWithText("Set duration").assertIsEnabled()
-        ui.compose.onNodeWithText("so it’s set to that", substring = true).assertDoesNotExist()
         ui.compose.onNodeWithText("Minutes").performTextReplacement("60")
         ui.compose.onNodeWithText("Set duration").assertIsNotEnabled()
     }
@@ -173,34 +155,33 @@ class RemoteRuntimeLimitsTest {
         assertEquals("A reviewed duration cannot be sent to another target", before, runtimeWrites)
     }
 
-    @Test fun heatTrackedCustomOffersTemporaryThenResumesTheSameNight() {
+    @Test fun heatTrackedTemporaryChangeResumesTheSameNight() {
         openRemote()
         val original = ui.graph.repository.activeNight.value!!
-        custom("0", "20")
-        ui.compose.onNodeWithText("Set duration").performClick()
-        ui.compose.onNodeWithText(ui.s(R.string.temporary_choice)).assertIsDisplayed()
-        ui.compose.onNodeWithText(ui.s(R.string.temporary_end_choice)).assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_run_duration)).assertDoesNotExist()
+        ui.compose.onNodeWithTag("temporary-change-open").performScrollTo().performClick()
+        ui.compose.onNodeWithText(ui.s(R.string.temporary_review_change)).performClick()
         assertEquals(original, ui.graph.repository.activeNight.value)
-        ui.compose.onNodeWithText(ui.s(R.string.temporary_confirm)).performClick()
+        ui.compose.onNode(hasText(ui.s(R.string.temporary_confirm)) and hasClickAction()).performClick()
         ui.waitUntil { ui.graph.repository.activeNight.value?.temporary != null }
         val changed = ui.graph.repository.activeNight.value!!
         assertEquals(original.recordId, changed.recordId)
         assertEquals(original.wakeAt, changed.wakeAt)
-        assertEquals(20, changed.temporary!!.steps.sumOf { it.minutes })
+        assertEquals(15, changed.temporary!!.steps.sumOf { it.minutes })
     }
 
-    @Test fun heatTrackedCustomCanEndTonightOnlyAfterTheExplicitChoice() {
+    @Test fun heatTrackedModeCanEndTonightOnlyAfterTheExplicitChoice() {
         openRemote()
         val original = ui.graph.repository.activeNight.value!!
-        custom("0", "20")
-        ui.compose.onNodeWithText("Set duration").performClick()
+        ui.compose.onNodeWithTag("remote-mode-HEAT").performScrollTo().performClick()
         assertEquals(original, ui.graph.repository.activeNight.value)
         ui.compose.onNodeWithText(ui.s(R.string.temporary_end_choice)).performClick()
         ui.compose.onNode(hasText(ui.s(R.string.guard_confirm)) and hasClickAction() and
             !SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performClick()
         ui.waitUntil { ui.graph.repository.activeNight.value == null }
         val receipt = ui.graph.link.latestSourcedStatus()!!.status
-        assertEquals(20 * 60, receipt.remainingSeconds)
+        assertEquals(Mode.HEAT, receipt.mode)
+        assertEquals("Leaving the night starts the Remote mode’s own timer", 60 * 60, receipt.remainingSeconds)
         assertEquals(0, receipt.extra?.programStep)
     }
 }

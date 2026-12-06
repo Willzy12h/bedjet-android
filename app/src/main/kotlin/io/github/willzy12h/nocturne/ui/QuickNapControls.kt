@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -101,7 +102,7 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
     var draft by rememberSaveable(target) { mutableStateOf<NapChoice?>(null) }
     var editingPreset by rememberSaveable { mutableStateOf(false) }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
-    var revision by remember { mutableStateOf(0) }
+    var revision by remember { mutableIntStateOf(0) }
     val scheduled = remember(target, revision, now.toEpochSecond() / 60) {
         ScheduledNap.pending(model.graph)?.takeIf { it.device == target && ZonedDateTime.parse(it.start).isAfter(now) }
     }

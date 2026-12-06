@@ -100,7 +100,8 @@ class UatRound2RegressionTest {
 
     @Test fun U5_quickControlsExposeAllSevenApprovedPresetsInsteadOfWarm() {
         val model = model(demo = true)
-        compose.setContent { MaterialTheme { TonightScreen(model, Modifier, onEdit = {}) } }
+        compose.setContent { MaterialTheme { RemoteScreen(model, Modifier) } }
+        compose.openSavedPresets()
         listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST", "STANDBY", "EXTENDED_HEAT").forEach {
             compose.onNodeWithTag("quick-mode-$it").assertExists()
         }

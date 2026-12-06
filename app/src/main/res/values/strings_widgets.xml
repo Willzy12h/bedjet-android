@@ -8,6 +8,7 @@
     <string name="widget_no_tracked_night">No tracked night</string>
     <string name="widget_phase_unknown">Step unconfirmed</string>
     <string name="widget_phase_manual">Manual control</string>
+    <string name="widget_phase_numbered">Planned stage %1$d of %2$d · %3$s</string>
     <string name="widget_phase">Planned step: %1$s</string>
     <string name="widget_pending">Pending</string>
     <string name="widget_confirmed">Confirmed</string>
@@ -50,4 +51,8 @@
     <string name="widget_move_up">Move %1$s up</string>
     <string name="widget_move_down">Move %1$s down</string>
     <string name="widget_tile_config">What should this tile do?</string>
+    <string name="widget_review_preset">Review %1$s in Nocturne</string>
+    <string name="widget_review_title">Review saved preset</string>
+    <string name="widget_preset_unavailable">Preset unavailable</string>
+    <string name="widget_preset_wait_for_report">Run is available when Nocturne has a current BedJet report.</string>
 </resources>

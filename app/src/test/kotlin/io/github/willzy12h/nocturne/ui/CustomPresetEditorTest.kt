@@ -2,12 +2,18 @@ package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.plan.QuickPreset
 import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.widget.editPresetsIntent
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -41,5 +47,35 @@ class CustomPresetEditorTest {
         click("Delete preset")
         ui.compose.onNodeWithTag("confirm-delete-custom-preset").performClick()
         ui.waitUntil { ui.model.settings.value.customPresets.isEmpty() }
+    }
+
+    @Test fun openingAWidgetReviewsTheCurrentSequenceAndDoesNotStartIt() {
+        val preset = QuickPreset("quiet", "Quiet cool-down", listOf(QuickPreset.defaultStep(Mode.COOL)))
+        val graph = ui.graph
+        ui.compose.runOnUiThread {
+            runBlocking { graph.repository.updateSettings { it.copy(customPresets = listOf(preset.copy(name = "Gentle cool-down"))) } }
+        }
+        fun openWidget() {
+            val activity = ui.compose.activity
+            val intent = editPresetsIntent(activity, preset.id)
+            ui.compose.runOnUiThread {
+                ReflectionHelpers.callInstanceMethod<Unit>(activity, "onNewIntent",
+                    ReflectionHelpers.ClassParameter.from(android.content.Intent::class.java, intent))
+            }
+        }
+        openWidget()
+        ui.compose.onNodeWithText(ui.s(R.string.widget_review_title)).assertIsDisplayed()
+        ui.compose.onNodeWithText("Gentle cool-down").assertIsDisplayed()
+        ui.compose.onNodeWithText("Quiet cool-down").assertDoesNotExist()
+        assertNull(graph.repository.activeNight.value)
+        ui.compose.closeSavedPresets()
+
+        ui.compose.runOnUiThread {
+            runBlocking { graph.repository.updateSettings { it.copy(customPresets = emptyList()) } }
+        }
+        openWidget()
+        ui.compose.onNodeWithText(ui.s(R.string.widget_preset_unavailable)).assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.quick_sequence_run, "Gentle cool-down")).assertDoesNotExist()
+        assertNull(graph.repository.activeNight.value)
     }
 }

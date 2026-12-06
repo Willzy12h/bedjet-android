@@ -81,8 +81,8 @@ import kotlin.math.floor
  * One command, resolved through the service and the shared command owner. [key] names a quick preset, a
  * profile or Off as stored by a widget; [preset] is the quick preset's saved run, captured again at each tap.
  */
-data class WidgetAction(val label: String, val command: Command, val profileId: String? = null,
-    val key: String = command.name, val preset: ActionPreset? = null)
+data class WidgetAction(val label: String, val command: Command?, val profileId: String? = null,
+    val key: String = requireNotNull(command).name, val preset: ActionPreset? = null)
 
 fun widgetActions(context: Context): List<WidgetAction> {
     val repo = context.graph.repository
@@ -102,6 +102,9 @@ fun widgetActions(context: Context): List<WidgetAction> {
 internal const val PRESET_OFF = "OFF"
 internal const val PRESET_START = "START"
 internal const val PROFILE_PREFIX = "profile:"
+internal const val CUSTOM_PRESET_PREFIX = "custom:"
+internal fun customPresetKey(id: String) = CUSTOM_PRESET_PREFIX + android.net.Uri.encode(id)
+private fun customPresetId(key: String) = android.net.Uri.decode(key.removePrefix(CUSTOM_PRESET_PREFIX))
 
 /** The Tonight screen's quick presets that a widget can run, in the Tonight screen's order. */
 internal val QUICK_PRESETS = listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST")
@@ -116,6 +119,11 @@ internal fun widgetPreset(context: Context, key: String): WidgetAction? {
     val settings = repo.settings.value
     fun quick(mode: Mode, command: Command) = WidgetAction(context.getString(Format.modeNameRes(mode)), command,
         key = key, preset = QuickDefaults.resolve(settings, mode))
+    if (key.startsWith(CUSTOM_PRESET_PREFIX)) {
+        val id = customPresetId(key)
+        return settings.customPresets.firstOrNull { it.id == id && it.problem() == null }
+            ?.let { WidgetAction(it.name, command = null, key = key) }
+    }
     return when (key) {
         "TURBO" -> quick(Mode.TURBO, Command.TURBO)
         "HEAT" -> quick(Mode.HEAT, Command.WARM)
@@ -131,8 +139,11 @@ internal fun widgetPreset(context: Context, key: String): WidgetAction? {
 
 /** Everything a preset tile can run: the quick presets, Start tonight, each profile and Off. */
 internal fun widgetPresetChoices(context: Context): List<WidgetAction> =
-    (QUICK_PRESETS + PRESET_START + context.graph.repository.profiles.value.map { PROFILE_PREFIX + it.id } + PRESET_OFF)
-        .mapNotNull { widgetPreset(context, it) }
+    with(context.graph.repository) {
+        (QUICK_PRESETS + settings.value.customPresets.map { customPresetKey(it.id) } +
+            PRESET_START + profiles.value.map { PROFILE_PREFIX + it.id } + PRESET_OFF)
+            .mapNotNull { widgetPreset(context, it) }
+    }
 
 /** The saved Controls list, without Off (always shown) and without presets that no longer exist. */
 internal fun controlKeys(context: Context, stored: String?): List<String> =
@@ -152,7 +163,7 @@ private fun widgetColor(settings: Settings, at: java.time.ZonedDateTime, color: 
     else ColorProvider(color(settings.palette(at, false).tokens))
 
 /** What one widget control shows and does, worked out once per render. */
-private class Control(val action: WidgetAction, val request: CommandRequest, val click: Action,
+private class Control(val action: WidgetAction, val click: Action,
     val stripe: (PaletteTokens) -> Color, val icon: Int, val detail: String?, val short: String?,
     val running: Boolean, val sending: Boolean, val description: String, val brief: String = action.label,
     /** A profile button for the night that is running now: ringed, with a green dot. */
@@ -163,7 +174,7 @@ private class Control(val action: WidgetAction, val request: CommandRequest, val
     val moon: Boolean = false)
 
 /** Whether [command] turns the BedJet off or ends tracking: it keeps its colour and works while the widget is asleep. */
-private fun stopsBedJet(command: Command) = command == Command.OFF || command == Command.END_NIGHT || command == Command.STOP_TRACKING
+private fun stopsBedJet(command: Command?) = command == Command.OFF || command == Command.END_NIGHT || command == Command.STOP_TRACKING
 
 /** The asleep look's colours, from the palette: a darker panel, grey buttons, readable grey names. */
 private object Asleep {
@@ -216,6 +227,14 @@ private fun control(context: Context, action: WidgetAction, kind: String, id: Gl
     active: ActiveNight?, report: DeviceStatus?, link: WidgetLinkState = WidgetLinkState.AWAKE): Control {
     val settings = context.graph.repository.settings.value
     val words = Format.Words { res, args -> context.getString(res, *args) }
+    if (action.command == null) {
+        val presetId = customPresetId(action.key)
+        val preset = settings.customPresets.firstOrNull { it.id == presetId && it.problem() == null }
+        return Control(action, actionStartActivity(editPresetsIntent(context, presetId)), { it.accent },
+            R.drawable.ic_nc_ramp, preset?.let { Format.duration(it.steps.sumOf { step -> step.minutes }, words) },
+            short = null, running = false, sending = false,
+            description = context.getString(R.string.widget_review_preset, action.label))
+    }
     val request = widgetRequest(context, action)
     val preset = request.actionPreset ?: action.preset
     // Asleep, a grey button connects first and then runs; Off keeps its own path, which does the same for Off.
@@ -276,7 +295,7 @@ private fun control(context: Context, action: WidgetAction, kind: String, id: Gl
         action.profileId != null -> action.label.substringBefore(' ')
         else -> action.label
     }
-    return Control(action, request, click, { if (asleep) Asleep.stripe(it) else stripeOf(it, action, request) }, iconOf(action, request),
+    return Control(action, click, { if (asleep) Asleep.stripe(it) else stripeOf(it, action, request) }, iconOf(action, request),
         detail, if (asleep) null else short, running, sending, description, brief, current && !asleep, asleep, link != WidgetLinkState.AWAKE)
 }
 
@@ -760,18 +779,22 @@ class QuickControlsWidget : GlanceAppWidget() {
                 fun controlFor(key: String) = widgetPreset(context, key)?.let { control(context, it, WidgetActionCallback.QUICK, id, prefs, active, report, link) }
                 // Asleep, the reconnect card takes the night card's place.
                 val cardShown = layout.card != NightCard.NONE && (asleep || night != null)
+                // Preserve a 48 dp touch target in short launcher placements before spending height on padding.
+                val verticalPadding = minOf(layout.padding, ((size.height.value - 48f) / 2f).coerceAtLeast(0f))
+                val availableHeight = size.height.value - 2 * verticalPadding
                 GlanceTheme(colors = widgetColors(settings, at)) {
                     Column(GlanceModifier.fillMaxSize().background(widgetColor(settings, at) { if (asleep) Asleep.ground(it) else it.ground })
-                        .cornerRadius(22.dp).padding(layout.padding.dp)) {
+                        .cornerRadius(22.dp).padding(horizontal = layout.padding.dp, vertical = verticalPadding.dp)) {
                         if (layout.rows == 0) Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                             val wide = size.width.value >= 280f
                             if (asleep) AsleepHeader(context, link, short = !wide, stacked = !wide, prompt = wide, pill = false,
-                                heightDp = size.height.value - 2 * layout.padding, modifier = GlanceModifier.defaultWeight(), settings = settings, at = at)
+                                heightDp = availableHeight, modifier = GlanceModifier.defaultWeight(), settings = settings, at = at)
                             else Header(context, prefs, report, active, layout.copy(header = HeaderStyle.STACKED), night,
                                 GlanceModifier.defaultWeight(), settings, at)
                             Spacer(GlanceModifier.width(ControlsLayout.GAP.dp))
-                            controlFor(PRESET_OFF)?.let { Tile(context, it, ControlsLayout.TILE, ControlsLayout.TILE,
-                                GlanceModifier.width(ControlsLayout.TILE.dp).height(ControlsLayout.TILE.dp), settings, at) }
+                            val offHeight = minOf(ControlsLayout.TILE, availableHeight)
+                            controlFor(PRESET_OFF)?.let { Tile(context, it, ControlsLayout.TILE, offHeight,
+                                GlanceModifier.width(ControlsLayout.TILE.dp).height(offHeight.dp), settings, at) }
                         } else {
                             if (asleep) AsleepHeader(context, link, short = size.width.value < 200f, stacked = false, prompt = false,
                                 pill = layout.columns >= 3 && !cardShown, heightDp = layout.headerDp,
@@ -829,7 +852,12 @@ class QuickControlsReceiver : GlanceAppWidgetReceiver() {
 
 /** The preset tile chosen when it was placed, or the legacy single-action command for older placements. */
 internal fun tileAction(context: Context, prefs: Preferences): WidgetAction {
-    prefs[SingleActionWidget.KEY_PRESET]?.let { key -> widgetPreset(context, key)?.let { return it } }
+    prefs[SingleActionWidget.KEY_PRESET]?.let { key ->
+        widgetPreset(context, key)?.let { return it }
+        if (key.startsWith(CUSTOM_PRESET_PREFIX)) {
+            return WidgetAction(context.getString(R.string.widget_preset_unavailable), command = null, key = key)
+        }
+    }
     val command = prefs[SingleActionWidget.KEY_COMMAND]?.let { runCatching { Command.valueOf(it) }.getOrNull() } ?: Command.START_NIGHT
     return configuredWidgetAction(context, command,
         prefs[SingleActionWidget.KEY_LABEL] ?: context.getString(R.string.feature_start_tonight), prefs[SingleActionWidget.KEY_PROFILE])

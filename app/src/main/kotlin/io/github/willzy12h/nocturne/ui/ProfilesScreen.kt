@@ -285,8 +285,9 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             Text(profile.name, Modifier.weight(1f), color = tokens.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             if (!largeText) actions()
                         }
-                        if (largeText) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically) { actions() }
+                        if (largeText) FlowRow(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
                     }
                     val wake = model.wakePreview(profile)
                     val description = profileSummary(profile)

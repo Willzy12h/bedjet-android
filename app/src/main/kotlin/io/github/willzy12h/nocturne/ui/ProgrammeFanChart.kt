@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -77,7 +78,9 @@ internal fun NightBar(plan: Plan, activeStep: Int?, modifier: Modifier = Modifie
     Column(modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         if (!mini) Text(caption, color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val plotHeight = if (mini) 38.dp else height
+            val density = LocalDensity.current
+            val axisLabelHeight = with(density) { 14.sp.toDp() }
+            val plotHeight = maxOf(if (mini) 38.dp else height, axisLabelHeight * 2 + 8.dp)
             Column(Modifier.height(plotHeight), verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End) {
                 for (percent in listOf(100, 0)) Text(stringResource(R.string.midnight_fan_percent, percent),
@@ -103,7 +106,7 @@ internal fun NightBar(plan: Plan, activeStep: Int?, modifier: Modifier = Modifie
                 val marker = bars.indexOfFirst { it.index == activeStep }
                 if (marker >= 0) BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val centre = (weights.take(marker).sum() + weights[marker] / 2) / total
-                    val diameter = 22.dp
+                    val diameter = maxOf(22.dp, with(density) { 18.sp.toDp() })
                     Box(Modifier.offset(x = (maxWidth * centre - diameter / 2).coerceIn(0.dp, (maxWidth - diameter).coerceAtLeast(0.dp)))
                         .size(diameter).background(tokens.ink, CircleShape), contentAlignment = Alignment.Center) {
                         Text((plan.firstStageNumber + bars[marker].index).toString(), color = tokens.surface,

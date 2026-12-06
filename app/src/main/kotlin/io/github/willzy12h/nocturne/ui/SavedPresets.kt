@@ -24,6 +24,8 @@ import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.NightActions
 import java.util.UUID
 
+internal data class PresetSheetRequest(val reviewId: String?)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceStatus?, guard: NightGuard, canRequest: Boolean) {
@@ -34,15 +36,21 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
     val sending = rememberPresetSending()
     var editMode by rememberSaveable { mutableStateOf<Mode?>(null) }
     var editBoost by rememberSaveable { mutableStateOf(false) }
-    val requested by model.presetEditingRequested.collectAsStateWithLifecycle()
+    val requested by model.presetSheetRequest.collectAsStateWithLifecycle()
+    var reviewId by rememberSaveable { mutableStateOf<String?>(null) }
     val example = stringResource(R.string.quick_sequence_example_name)
     LaunchedEffect(requested) {
-        if (requested) {
+        requested?.let { request ->
+            initial = null
+            replacement = null
+            editMode = null
+            editBoost = false
+            reviewId = request.reviewId
             open = true
-            model.presetEditingRequested.value = false
+            model.presetSheetRequest.compareAndSet(request, null)
         }
     }
-    NocturneTextButton({ open = true }, Modifier.testTag("remote-saved-presets")) { Text(stringResource(R.string.quick_sequences)) }
+    NocturneTextButton({ reviewId = null; open = true }, Modifier.testTag("remote-saved-presets")) { Text(stringResource(R.string.quick_sequences)) }
     if (!open) return
     val draft = initial
     if (draft != null) {
@@ -74,16 +82,25 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
     }
     ModalBottomSheet(onDismissRequest = { open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.quick_sequences), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            Text(stringResource(R.string.quick_sequence_mine), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            NocturneOutlinedButton({ initial = QuickPreset(UUID.randomUUID().toString(), "", listOf(QuickPreset.defaultStep(Mode.COOL))).encoded() }) {
-                Text(stringResource(R.string.quick_sequence_new))
+            val reviewed = reviewId
+            Text(stringResource(if (reviewed == null) R.string.quick_sequences else R.string.widget_review_title),
+                Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            if (reviewed == null) {
+                Text(stringResource(R.string.quick_sequence_mine), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                NocturneOutlinedButton({ initial = QuickPreset(UUID.randomUUID().toString(), "", listOf(QuickPreset.defaultStep(Mode.COOL))).encoded() }) {
+                    Text(stringResource(R.string.quick_sequence_new))
+                }
+                if (settings.customPresets.isEmpty()) NocturneTextButton({
+                    initial = QuickPreset(UUID.randomUUID().toString(), example,
+                        listOf(Mode.TURBO, Mode.COOL).map(QuickPreset.Companion::defaultStep)).encoded()
+                }) { Text(stringResource(R.string.quick_sequence_example)) }
             }
-            if (settings.customPresets.isEmpty()) NocturneTextButton({
-                initial = QuickPreset(UUID.randomUUID().toString(), example,
-                    listOf(Mode.TURBO, Mode.COOL).map(QuickPreset.Companion::defaultStep)).encoded()
-            }) { Text(stringResource(R.string.quick_sequence_example)) }
-            settings.customPresets.forEach { preset ->
+            val shownPresets = settings.customPresets.filter { reviewed == null || (it.id == reviewed && it.problem() == null) }
+            if (reviewed != null && shownPresets.isEmpty()) Text(stringResource(R.string.widget_preset_unavailable))
+            if (reviewed != null && shownPresets.isNotEmpty() && (seen?.extra == null || !canRequest)) {
+                Text(stringResource(R.string.widget_preset_wait_for_report))
+            }
+            shownPresets.forEach { preset ->
                 HorizontalDivider()
                 Text(preset.name, style = MaterialTheme.typography.titleMedium)
                 val steps = preset.steps.map { phase ->
@@ -106,19 +123,21 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
                     }
                 }
             }
-            HorizontalDivider()
-            val builtInGuard = NightGuard { what, temporary, resume, action ->
-                open = false
-                when {
-                    resume -> guard.resume(what, action)
-                    temporary != null -> guard.confirm(what, temporary, action)
-                    else -> guard.confirm(what, action)
+            if (reviewed == null) {
+                HorizontalDivider()
+                val builtInGuard = NightGuard { what, temporary, resume, action ->
+                    open = false
+                    when {
+                        resume -> guard.resume(what, action)
+                        temporary != null -> guard.confirm(what, temporary, action)
+                        else -> guard.confirm(what, action)
+                    }
                 }
+                QuickPresets(model, builtInGuard, sending, onEdit = { editingDefaults = !editingDefaults },
+                    onEditPreset = { editMode = it }, onEditBoost = { editBoost = true },
+                    title = stringResource(R.string.quick_sequence_built_in))
+                if (editingDefaults) QuickDefaultsSection(model, settings)
             }
-            QuickPresets(model, builtInGuard, sending, onEdit = { editingDefaults = !editingDefaults },
-                onEditPreset = { editMode = it }, onEditBoost = { editBoost = true },
-                title = stringResource(R.string.quick_sequence_built_in))
-            if (editingDefaults) QuickDefaultsSection(model, settings)
             NocturneTextButton({ open = false }, Modifier.testTag("saved-presets-close")) { Text(stringResource(R.string.remote_close)) }
         }
     }

@@ -362,7 +362,6 @@ class ScreenshotCapture {
             compose.onAllNodesWithText(compose.activity.getString(R.string.feature_cancel))[0].performClick()
             settle()
             compose.closeSavedPresets()
-            compose.onNodeWithTag("saved-presets-close").performScrollTo().performClick()
             compose.navTab("Remote")
             // Demo mode was switched on after launch; connect the demo BedJet as the status chip would.
             if (graph.link.status.value == null) compose.runOnUiThread { graph.sessions.reconnect() }

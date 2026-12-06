@@ -9,7 +9,7 @@ import io.github.willzy12h.nocturne.ui.captureQuickAction
 
 fun widgetRequest(context: Context, action: WidgetAction): CommandRequest {
     // A quick preset carries its saved run; the shared capture recaptures it at each render, as the app does.
-    val request = context.graph.actions.capture(action.command, action.profileId, requireIdentity = true)
+    val request = context.graph.actions.capture(requireNotNull(action.command), action.profileId, requireIdentity = true)
         .copy(origin = io.github.willzy12h.nocturne.night.CommandOrigin.WIDGET, actionPreset = action.preset)
     // Preserve the original End preset. The shared dialog derives its separately capped Temporary copy.
     // Idle actions retain the same behaviour as the other quick entries, which do not show this choice.
@@ -109,9 +109,10 @@ internal fun widgetPhaseText(context: Context, night: io.github.willzy12h.noctur
         return WidgetPhaseText(context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_unknown))
     if (night.trackingManual) return WidgetPhaseText(context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_manual))
     val now = context.graph.now()
-    val current = night.activePlan(context.graph.repository.profile(night.profileId))?.steps?.firstOrNull {
-        !now.isBefore(it.startsAt) && now.isBefore(it.startsAt.plusMinutes(it.minutes.toLong()))
-    } ?: return WidgetPhaseText(context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_unknown))
+    val plan = night.activePlan(context.graph.repository.profile(night.profileId))
+        ?: return WidgetPhaseText(context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_unknown))
+    val (index, current) = plan.stepAt(now)
+        ?: return WidgetPhaseText(context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_unknown))
     val title = when (current.block) {
         io.github.willzy12h.nocturne.core.plan.Block.START -> io.github.willzy12h.nocturne.R.string.block_start
         io.github.willzy12h.nocturne.core.plan.Block.MIDDLE -> io.github.willzy12h.nocturne.R.string.block_middle
@@ -123,8 +124,14 @@ internal fun widgetPhaseText(context: Context, night: io.github.willzy12h.noctur
     val span = context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_span,
         current.startsAt.let { "${it.format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))} ${io.github.willzy12h.nocturne.ui.Format.clock(it)}" },
         io.github.willzy12h.nocturne.ui.Format.clock(end))
-    return WidgetPhaseText(context.getString(if (compact) io.github.willzy12h.nocturne.R.string.widget_phase_short
-        else io.github.willzy12h.nocturne.R.string.widget_phase, context.getString(title)), span)
+    val label = when {
+        compact -> context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_short, context.getString(title))
+        current.block == io.github.willzy12h.nocturne.core.plan.Block.TEMPORARY ->
+            context.getString(io.github.willzy12h.nocturne.R.string.widget_phase, context.getString(title))
+        else -> context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_numbered,
+            plan.firstStageNumber + index, plan.firstStageNumber + plan.steps.lastIndex, context.getString(title))
+    }
+    return WidgetPhaseText(label, span)
 }
 
 

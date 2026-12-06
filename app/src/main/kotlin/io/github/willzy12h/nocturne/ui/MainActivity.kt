@@ -86,8 +86,9 @@ class MainActivity : ComponentActivity() {
     private fun consumeTonightRequest(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_EDIT_PRESETS, false) == true) {
             intent.removeExtra(EXTRA_EDIT_PRESETS)
+            model.presetSheetRequest.value = PresetSheetRequest(intent.getStringExtra(EXTRA_REVIEW_PRESET))
+            intent.removeExtra(EXTRA_REVIEW_PRESET)
             requestedPresets = true
-            model.presetEditingRequested.value = true
             tonightRequest++
         }
         if (intent?.getBooleanExtra("openTonight", false) == true) {
@@ -123,6 +124,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Opens Remote with its saved presets, for the widgets' "Edit presets in Nocturne". */
         const val EXTRA_EDIT_PRESETS = "editPresets"
+        const val EXTRA_REVIEW_PRESET = "reviewPreset"
     }
 
     override fun onNewIntent(intent: Intent) {

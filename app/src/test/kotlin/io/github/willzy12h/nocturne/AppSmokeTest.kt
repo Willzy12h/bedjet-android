@@ -401,7 +401,8 @@ class AppSmokeTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
             compose.onAllNodes(hasText("started", substring = true)).fetchSemanticsNodes().isEmpty()
         }
-        compose.onNodeWithText("Off").performScrollTo().performClick()
+        compose.onNodeWithText("Remote").performClick()
+        compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo().performClick()
         compose.onNode(hasText(s(R.string.guard_title)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithText("Keep tonight").performClick()
         compose.waitForIdle()

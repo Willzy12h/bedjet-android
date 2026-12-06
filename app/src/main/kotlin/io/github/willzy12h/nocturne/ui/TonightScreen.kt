@@ -337,7 +337,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                                 })
                             }
                         }
-                        if (overridable && !needsWake) OutlinedButton(onClick = pickWake, modifier = Modifier.testTag("tonight-fixed-wake")) {
+                        if (overridable && !needsWake) OutlinedButton(onClick = pickWake) {
                             Text(stringResource(if (wakeOverride == null) R.string.tonight_set_wake else R.string.parity_change_wake))
                         }
                     } else {
@@ -398,26 +398,26 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                             onClickLabel = detailAction) { showDetail = !showDetail }.heightIn(min = 48.dp)
                         .semantics(mergeDescendants = true) { stateDescription = detailState },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(summary.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
-                        Text(stringResource(R.string.bedside_stage_breakdown), style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.bedside_stage_breakdown), style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+                            if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+                        }
                         Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
                             Modifier.size(22.dp).rotate(turn).testTag("tonight-detail-chevron"), tint = tokens.ink2)
                     }
-                    if (showDetail) {
-                        if (night == null) {
-                            val day = settings.manualNightDate(now).dayOfWeek
-                            val scope = if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
-                                else if (profile == null) stringResource(R.string.tonight_no_schedule)
-                                else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
-                                    stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
-                                else stringResource(R.string.tonight_from_fallback)
-                            Text(stringResource(R.string.midnight_time_source, scope, profileName),
-                                Modifier.testTag("tonight-profile-scope"), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        if (night?.isNap != true && night?.isTestRun != true)
-                            StageBreakdown(model, p, profile, night, runningEvidence, settings)
+                    if (night == null) {
+                        val day = settings.manualNightDate(now).dayOfWeek
+                        val scope = if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
+                            else if (profile == null) stringResource(R.string.tonight_no_schedule)
+                            else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
+                                stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
+                            else stringResource(R.string.tonight_from_fallback)
+                        Text(stringResource(R.string.midnight_time_source, scope, profileName),
+                            Modifier.testTag("tonight-profile-scope"), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
                     }
-                    if (showDetail || night != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (showDetail && night?.isNap != true && night?.isTestRun != true)
+                        StageBreakdown(model, p, profile, night, runningEvidence, settings)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         val tick = Modifier.weight(1f)
                         Tick(when {
                                 night != null && runningEvidence.confirmedPlan != null ->
@@ -435,7 +435,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                             showAlarmRow && night == null && explanation.unnamedOffer == null -> wakeLabel
                             else -> "$wakeLabel\n${stringResource(wakeSource)}"
                         }
-                        val wakeControl = if (showRunningFacts || night == null || night.isNap) Modifier else Modifier.testTag("tonight-fixed-wake")
+                        val wakeControl = if (showRunningFacts || night?.isNap == true) Modifier else Modifier.testTag("tonight-fixed-wake")
                             .then(if (overridable) Modifier.clickable(onClick = pickWake) else Modifier)
                         Tick(wakeTick, tick.then(wakeControl), TextAlign.End)
                     }
@@ -449,8 +449,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                 } ?: if (night == null) Text(if (needsWake) stringResource(R.string.tonight_wake_out_of_range,
                         Format.dayClock(preview!!.wake.time)) else preview?.refusalReason.orEmpty(),
                     color = MaterialTheme.colorScheme.onSurface) else Unit
-                if (showAlarmRow && (showDetail || plan == null || explanation.unnamedOffer != null ||
-                        explanation.target == AlarmSettingsTarget.MISSING_ALARM)) {
+                if (showAlarmRow) {
                     val displayedWake = explanation.wakeAt?.let { plan?.wake?.isEqual(it) } == true
                     AlarmExplanationLine(explanation, displayedWake, openExplanation)
                 }
