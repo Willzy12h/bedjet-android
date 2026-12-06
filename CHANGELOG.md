@@ -3,6 +3,10 @@
 Each release's full notes are in [docs/releases](docs/releases) and on the
 [releases page](https://github.com/Willzy12h/bedjet-android/releases).
 
+## 1.4.0
+
+See the [bedside controls and timed presets release notes](docs/releases/1.4.0.md).
+
 ## 1.3.0
 
 See the [Midnight Ink release notes](docs/releases/1.3.0.md).
