@@ -71,6 +71,9 @@ object Eligibility {
     fun check(night: ActiveNight?, now: ZonedDateTime, request: PendingChange): Result {
         if (night?.identity != request.expected) return Stale(request.expected, night?.identity)
         if (!now.isBefore(ZonedDateTime.parse(request.deadline))) return Refused("This request has expired.")
+        if (request.kind == ChangeKind.STAGE_FAN && (night == null || night.actualEnd != null ||
+                night.confidence != Confidence.CONFIRMED || night.pending != null || night.trackingManual || night.temporary != null))
+            return Refused("Waiting for a matching BedJet programme report.")
         if (request.kind == ChangeKind.RETIME || request.kind == ChangeKind.REAPPLY || request.kind == ChangeKind.TEMPORARY) {
             if (night == null || night.actualEnd != null) return Refused("This night has ended.")
             if (!now.isBefore(ZonedDateTime.parse(night.wakeUpStart))) return Refused("Tonight's wake-up has already started.")

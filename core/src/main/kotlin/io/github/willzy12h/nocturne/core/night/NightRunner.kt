@@ -132,7 +132,7 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null): Preparation {
         if (current?.identity != expected) return Preparation.Stale(expected, current?.identity)
         val time = now()
-        val preview = NightPreview.forStartNow(profile, time, alarm, override, settings, alarmOrigin, scheduledStart)
+        val preview = NightPreview.forStartNow(profile, time, alarm, override, settings, alarmOrigin, scheduledStart, tonightFans = true)
         val plan = preview.plan ?: return Preparation.Refused(preview.refusalReason.orEmpty(), durationProblem = preview.durationProblem)
         if (slot !in 0..2) return Preparation.Refused("Choose BedJet slot 1 to 3.")
         val wake = preview.wake

@@ -237,7 +237,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                     color = tokens.ink)
                 preview.fold(
                     onSuccess = { plan ->
-                        NightCurve(plan, phaseInteraction = true, stepped = true, onEditPhase = { step ->
+                        NightCurve(plan, phaseInteraction = true, stepped = true, byDuration = settings.stageBarsByDuration, onEditPhase = { step ->
                             focusedPhase = editorPhaseSelection(profile, plan, step.block, step.startsAt)
                             focusRequest++
                         })

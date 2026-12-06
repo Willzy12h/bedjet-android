@@ -124,6 +124,8 @@ data class Settings(
     val napPreset: NapPreset = NapPreset(),
     /** Null until the library's legacy day choices and first-profile fallback have been migrated. */
     val weeklySchedule: WeeklySchedule? = null,
+    val stageBarsByDuration: Boolean = false,
+    val tonightStageFans: io.github.willzy12h.nocturne.core.plan.TonightStageFans? = null,
 ) {
     fun normalisedRememberedBedJets(): List<String> = (listOfNotNull(targetDevice) + rememberedBedJets)
         .mapNotNull { id -> DeviceId.address(id)?.takeIf { it.matches(Regex("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")) }?.let(DeviceId::ble) }

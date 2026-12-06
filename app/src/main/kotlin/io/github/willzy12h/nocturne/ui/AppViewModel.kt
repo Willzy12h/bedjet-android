@@ -462,7 +462,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun startPreview(profile: Profile, now: ZonedDateTime = graph.now()): Preview {
         val saved = repo.settings.value
         val alarm = nextAlarm.value
-        val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator)
+        val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator, tonightFans = true)
         return preview.copy(refusalReason = preview.refusalText(getApplication()))
     }
 
@@ -730,6 +730,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val profile = repo.tonightsProfile()
                 if (profile != null && profile.id == startAfterSave.profileId && startPreview(profile).plan != null)
                     runCaptured(startAfterSave.copy(reviewedWakeOverride = wake.toString()))
+    /** Save tasks enter lastSave immediately, so a following Start waits for the most recent drag. */
+    internal val stageFans = StageFanEdits(viewModelScope, { action -> save(action) },
+        savePlanned = { profile, target, signature, values ->
+            val outcome = graph.actions.savePlannedStageFans(profile, target, signature, values)
+            if (!outcome.succeeded) withContext(Dispatchers.Main) { report(outcome) }
+        }, send = { change, finished ->
+            var updated: io.github.willzy12h.nocturne.core.night.ActiveNight? = null
+            act(onFinished = { finished(updated) }) {
+                graph.actions.applyStageFans(change).also { outcome ->
+                    if (outcome.kind == OutcomeKind.CONFIRMED) updated = activeNight.value
+                }
+            }
+        })
+
             }
         }) {
             if (activeNight.value?.identity != expected) refusal(text(R.string.runtime_wake_night_changed))

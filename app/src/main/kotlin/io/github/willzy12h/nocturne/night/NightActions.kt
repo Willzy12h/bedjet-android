@@ -534,6 +534,52 @@ class NightActions(private val graph: Graph) {
             Command.EXTEND_COOL -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_cool))
             else -> refused(R.string.runtime_ineligible)
         }
+    suspend fun savePlannedStageFans(profile: Profile, target: String?, signature: String, values: Map<Int, Int>): CommandOutcome =
+        owned(text(R.string.stage_fan_action), target) {
+            if (repo.activeNight.value != null || repo.tonightsProfile() != profile) return@owned stale()
+            val settings = repo.settings.value
+            val now = graph.now()
+            val alarm = AlarmSource.describe(context, settings)
+            val plan = NightPreview.forStartNow(profile, now, alarm?.time, settings.resolveWakeOverride(now),
+                settings, alarm?.creator).plan ?: return@owned stale()
+            if (TonightStageFans.signature(plan, profile, settings) != signature || values.keys.any { it !in plan.steps.indices })
+                return@owned stale()
+            val previous = settings.tonightStageFans?.takeIf { it.signature == signature }
+            val edits = TonightStageFans(signature, previous?.values.orEmpty() + values)
+            try { edits.applyTo(plan, profile, settings) }
+            catch (e: PlanException) { return@owned CommandOutcome(OutcomeKind.REFUSED, e.message.orEmpty()) }
+            repo.updateSettings { it.copy(tonightStageFans = edits) }
+            local(R.string.stage_fan_saved)
+        }
+
+    /** A slider gesture owns a single verified rewrite, including all future edited steps. */
+    suspend fun applyStageFans(change: StageFanChange): CommandOutcome =
+        owned(text(R.string.stage_fan_action), change.deviceId, MIN_BUDGET_MS, declineIfBusy = true) {
+            val night = repo.activeNight.value ?: return@owned stale()
+            if (night.identity != change.expected || night.deviceId != change.deviceId) return@owned stale()
+            if (repo.runtime.value.retime != null || repo.runtime.value.alarmInbox != null ||
+                hasUnreconciledProgramme(night)) return@owned refused(R.string.stage_fan_check)
+            slotWriteRefusal(Command.TEMPORARY)?.let { return@owned it }
+            connected {
+                val plan = night.applied.plan() ?: return@connected refused(R.string.stage_fan_check)
+                val report = freshReport(newProgress = true)
+                if (!report.isFrom(change.deviceId)) return@connected stale()
+                val preparation = change.prepare(night, graph.now(), report.status)
+                if (preparation is Preparation.Ready) advanceGeneration()
+                var beforePrepare: SourcedStatus? = null
+                apply(preparation, R.string.stage_fan_updated, validate = {
+                    val latest = graph.link.latestSourcedStatus()
+                    if (graph.link.state.value != LinkState.READY ||
+                        !change.stillMatches(plan, latest, beforePrepare, graph.now())) throw RetimeTakeover()
+                }, afterWrite = {
+                    val latest = freshReport(newProgress = true)
+                    if (!latest.isFrom(change.deviceId) || !change.matches(plan, latest.status, graph.now()))
+                        throw RetimeTakeover()
+                    beforePrepare = latest
+                })
+            }
+        }
+
     }
     private suspend fun apply(preparation: Preparation, message: Int,
         validate: () -> Unit = {}, afterWrite: suspend () -> Unit = {}): CommandOutcome {
@@ -574,7 +620,7 @@ class NightActions(private val graph: Graph) {
         }
     }
     private fun confirmedPreparedProgramme(change: PreparedChange): ActiveNight? = repo.activeNight.value?.takeIf {
-        change.request.kind in setOf(ChangeKind.START, ChangeKind.REAPPLY, ChangeKind.RESUME, ChangeKind.TEMPORARY) &&
+        change.request.kind in setOf(ChangeKind.START, ChangeKind.REAPPLY, ChangeKind.RESUME, ChangeKind.TEMPORARY, ChangeKind.STAGE_FAN) &&
             change.matchesConfirmed(it) && it.confidence == Confidence.CONFIRMED && !it.trackingManual && !hasUnreconciledProgramme(it)
     }
     /** A revision and its event share one durable history write, so interrupted settlement can repeat safely. */
@@ -623,7 +669,7 @@ class NightActions(private val graph: Graph) {
 
     /** A pending alarm belongs to the old revision. Retain its observation for the newly confirmed programme. */
     private fun RuntimeState.withTemporaryAlarmHandoff(change: PreparedChange?): RuntimeState {
-        if (change?.request?.kind != ChangeKind.TEMPORARY) return this
+        if (change == null || change.request.kind !in setOf(ChangeKind.TEMPORARY, ChangeKind.STAGE_FAN)) return this
         val pending = retime?.takeIf { it.expected == change.previous?.identity && it.deviceId == change.intended.deviceId } ?: return this
         val matchingInbox = alarmInbox?.takeIf { it.nightId == change.intended.recordId && it.deviceId == pending.deviceId }
         return copy(alarmInbox = matchingInbox ?: AlarmObservation(UUID.randomUUID().toString(),
@@ -1496,7 +1542,7 @@ class NightActions(private val graph: Graph) {
      * READY status may predate the operation. A read-only background read passes [reconnect] false: the connection
      * it holds streams reports by itself, so a report received after this call is just as fresh.
      */
-    private suspend fun freshReport(requireProgress: Boolean = true, reconnect: Boolean = true): SourcedStatus {
+    private suspend fun freshReport(requireProgress: Boolean = true, reconnect: Boolean = true, newProgress: Boolean = false): SourcedStatus {
         val target = repo.settings.value.deviceId()
         // Default links stamp their cached snapshot lazily; observe it before the read's receipt boundary.
         graph.link.latestSourcedStatus()
@@ -1510,7 +1556,8 @@ class NightActions(private val graph: Graph) {
         // into that: a cancellation from outside, such as the owner's budget running out, still cancels.
         return withTimeoutOrNull(freshStatusMs) {
             graph.link.sourcedStatus.filterNotNull().first {
-                it.receiptOrder > receivedAfter && it.isFrom(target) && (!requireProgress || it.status.extra != null)
+                it.receiptOrder > receivedAfter && it.isFrom(target) && (!requireProgress || it.status.extra != null) &&
+                    (!newProgress || it.progressReceiptOrder == it.receiptOrder)
             }
         } ?: throw BedJetError.Timeout()
     }

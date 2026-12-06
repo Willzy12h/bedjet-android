@@ -147,7 +147,11 @@ object BackupCodec {
             StructureKind.MAP -> {
                 val fields = value as? JsonObject ?: invalid()
                 fields.forEach { (key, child) ->
-                    requireExactTypes(JsonPrimitive(key), descriptor.getElementDescriptor(0))
+                    val keyType = descriptor.getElementDescriptor(0)
+                    if (keyType.kind == PrimitiveKind.INT) {
+                        // JSON object keys are always strings, even for a serialised Map<Int, …>.
+                        if (key.toIntOrNull()?.toString() != key) invalid()
+                    } else requireExactTypes(JsonPrimitive(key), keyType)
                     requireExactTypes(child, descriptor.getElementDescriptor(1))
                 }
             }

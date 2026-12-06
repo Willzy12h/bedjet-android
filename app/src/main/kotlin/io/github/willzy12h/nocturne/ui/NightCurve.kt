@@ -68,7 +68,7 @@ import java.time.ZonedDateTime
 fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = null, legend: Boolean = false,
     end: PlanEnd? = null, phaseInteraction: Boolean = false, onEditPhase: ((PlannedStep) -> Unit)? = null,
     /** The editor uses the same duration and fan scales as the saved profiles. */
-    stepped: Boolean = false) {
+    stepped: Boolean = false, byDuration: Boolean = true) {
     val total = Duration.between(plan.start, plan.end).toMinutes().coerceAtLeast(1).toFloat()
     val outline = MaterialTheme.colorScheme.outlineVariant
     val nowColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -101,9 +101,12 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
         }.joinToString("; "))
     Column(modifier) {
         val interactions = Modifier.testTag("night-curve")
-            .then(if (!phaseInteraction) Modifier else Modifier.pointerInput(plan) {
+            .then(if (!phaseInteraction) Modifier else Modifier.pointerInput(plan, stepped, byDuration) {
                 fun phaseAt(x: Float): Int? {
-                    val minute = (x / size.width.coerceAtLeast(1) * total).coerceIn(0f, total)
+                    if (plan.steps.isEmpty()) return null
+                    val fraction = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    if (stepped && !byDuration) return (fraction * plan.steps.size).toInt().coerceAtMost(plan.steps.lastIndex)
+                    val minute = fraction * total
                     return plan.steps.indexOfFirst { Duration.between(plan.start, it.endsAt).toMinutes() > minute }
                         .takeIf { it >= 0 } ?: plan.steps.lastIndex.takeIf { it >= 0 }
                 }
@@ -120,7 +123,7 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
                     customActions = details.mapIndexed { index, detail -> CustomAccessibilityAction(detail) { selected = index; true } }
                 }
             }
-        if (stepped) NightBar(plan, null, height = 48.dp, fahrenheit = fahrenheit, plotModifier = interactions)
+        if (stepped) NightBar(plan, null, height = 48.dp, fahrenheit = fahrenheit, plotModifier = interactions, byDuration = byDuration)
         else Canvas(Modifier.fillMaxWidth().height(110.dp).then(interactions)) {
             val mid = size.height / 2
             drawLine(outline, Offset(0f, mid), Offset(size.width, mid), 1.dp.toPx())
