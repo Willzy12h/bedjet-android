@@ -315,7 +315,7 @@ class ScreenshotCapture {
         }
         compose.navTab("Tonight")
         settle()
-        compose.onAllNodesWithText("Start night now")[0].performScrollTo().performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.tonight_start_now)).performScrollTo().performClick()
         compose.waitUntil(15_000) {
             settle(250)
             // Stop remains available while a request is pending; its label alone does not prove a running night.
@@ -351,6 +351,7 @@ class ScreenshotCapture {
                 compose.onAllNodesWithTag("feedback-bubble").fetchSemanticsNodes().isEmpty()
             }
             compose.openSavedPresets()
+            compose.openSavedPresets()
             compose.onNodeWithTag("quick-mode-BOOST", useUnmergedTree = true).performScrollTo()
             settle()
             shot("$look-01-remote-presets")
@@ -360,6 +361,7 @@ class ScreenshotCapture {
             shot("$look-02-boost-editor")
             compose.onAllNodesWithText(compose.activity.getString(R.string.feature_cancel))[0].performClick()
             settle()
+            compose.closeSavedPresets()
             compose.onNodeWithTag("saved-presets-close").performScrollTo().performClick()
             compose.navTab("Remote")
             // Demo mode was switched on after launch; connect the demo BedJet as the status chip would.
@@ -502,6 +504,8 @@ class ScreenshotCapture {
 
         compose.navTab("Tonight"); top()
         page("Tonight", "Tonight, before bed")
+        compose.openSavedPresets()
+        one("Remote", "Saved presets")
         compose.openSavedPresets()
         compose.onNodeWithTag("quick-mode-BOOST", useUnmergedTree = true).performScrollTo().performTouchInput { longClick() }
         settle()

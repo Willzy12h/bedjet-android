@@ -90,7 +90,10 @@ internal fun BedJetReadings(model: AppViewModel, settings: Settings, tag: String
         }
         if (showRunStatus && (title != null || detail != null)) Text(
             listOfNotNull(title, detail.takeIf { sending == null }).joinToString("\n"),
-            modifier = Modifier.testTag(if (tag == "remote") "remote-status" else "home-run-status"),
+            modifier = Modifier.testTag(when (tag) {
+                "home" -> "home-run-status"
+                else -> "$tag-status"
+            }),
             color = tokens.ink2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

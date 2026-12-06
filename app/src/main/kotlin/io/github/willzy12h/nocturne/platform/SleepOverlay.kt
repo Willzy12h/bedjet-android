@@ -67,7 +67,7 @@ class SleepNightsReader(private val available: () -> Boolean, private val source
 }
 class SleepOverlayReader(private val available: () -> Boolean, private val source: () -> SleepSource) {
     suspend fun read(record: NightRecord): SleepOverlay {
-        if (record.isTestRun || io.github.willzy12h.nocturne.core.link.DeviceId.isDemo(record.deviceId))
+        if (record.isQuickPreset || record.isTestRun || io.github.willzy12h.nocturne.core.link.DeviceId.isDemo(record.deviceId))
             return SleepOverlay(SleepAvailability.EMPTY)
         if (!available()) return SleepOverlay(SleepAvailability.ABSENT)
         return try {

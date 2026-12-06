@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.night.manualRuntimeMaximum
 import io.github.willzy12h.nocturne.night.manualMinutesUntil
@@ -45,11 +46,15 @@ internal fun RemoteRunDuration(model: AppViewModel, s: DeviceStatus, device: Str
     }
 
     val maximumMinutes = if (s.isRunning) manualRuntimeMaximum(s) else 0
-    val timerChoices = listOf(15, 30, 45, 60, 120, 240, 480).filter { it <= maximumMinutes }
-        .ifEmpty { listOf(maximumMinutes).filter { it > 0 } }
-    RemoteCard(stringResource(R.string.remote_run_duration)) {
+    val timerChoices = listOf(30, 60, 120, 240).filter { it <= maximumMinutes }
+    RemoteCard(stringResource(R.string.remote_run_duration), action = {
         if (s.isRunning && canControl) Text(stringResource(R.string.remote_reported_remaining,
-            durationText((s.remainingSeconds + 59) / 60)), color = tokens.ink, style = MaterialTheme.typography.titleLarge)
+            durationText((s.remainingSeconds + 59) / 60)), color = tokens.ink, style = MaterialTheme.typography.titleMedium)
+    }) {
+        if (s.mode == Mode.TURBO) {
+            Text(stringResource(R.string.runtime_turbo), style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+            return@RemoteCard
+        }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             timerChoices.forEach { minutes ->
                 AssistChip({ runDuration(captureDuration(model.graph, s, minutes, device)) }, enabled = canControl,

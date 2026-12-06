@@ -105,7 +105,8 @@ object ReplacementPolicy {
 
 @Serializable data class PendingEnd(val identity: NightIdentity, val event: io.github.willzy12h.nocturne.core.store.HistoryEvent,
     val isTestRun: Boolean = false, val confirmedCompletionAt: String? = null,
-    val isNap: Boolean = false, val standbyObservedAt: String? = null)
+    val isNap: Boolean = false, val standbyObservedAt: String? = null,
+    val isQuickPreset: Boolean = false)
 
 /** Submission target carried across the service handoff and checked under command ownership. */
 internal class SubmissionTarget(val deviceId: String?) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {

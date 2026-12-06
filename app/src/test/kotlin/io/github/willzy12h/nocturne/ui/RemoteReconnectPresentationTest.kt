@@ -73,12 +73,12 @@ class RemoteReconnectPresentationTest {
     @Test fun appSwitchKeepsRemoteReadingsAndControlsVisibleWithTheConnectionIndicator() {
         openRemoteAndReconnect()
         assertReadings("25°C")
-        assertLastSeenHeat("remote")
+        assertLastSeenHeat()
         assertEquals(LinkState.CONNECTING, model.linkState.value)
         compose.onNode(hasText("Cool") and hasClickAction()).performScrollTo().assertIsEnabled()
         compose.onNodeWithContentDescription("Temperature").performScrollTo().assertIsNotEnabled()
         assertTonightConnection()
-        assertLastSeenHeat("home")
+        assertLastSeenHeat()
         compose.navTab("Settings")
         compose.onNodeWithTag("settings-page-bedjet").performScrollTo().performClick()
         switch("Lights").performScrollTo().assertIsDisplayed().assertIsOn().assertIsNotEnabled()
@@ -92,7 +92,7 @@ class RemoteReconnectPresentationTest {
         assertReadings("25°C")
         compose.onNode(hasText("Cool") and hasClickAction()).performScrollTo().assertIsEnabled()
         compose.onNodeWithContentDescription("Fan").performScrollTo().assertIsNotEnabled()
-        assertLastSeenHeat("remote")
+        assertLastSeenHeat()
         assertEquals(LinkState.READY, model.linkState.value)
         assertTonightConnection()
         compose.navTab("Settings")
@@ -104,7 +104,9 @@ class RemoteReconnectPresentationTest {
         compose.openRemote()
         assertReadings("30°C")
         compose.onNodeWithText("Last seen: Heat", substring = true).assertDoesNotExist()
-        compose.onNodeWithTag("remote-status").assertTextContains("Heating now", substring = true)
+        inDeviceReport {
+            compose.onNodeWithTag("remote-details-status").assertTextContains("Heating now", substring = true)
+        }
         compose.onNodeWithContentDescription("Fan").performScrollTo().assertIsEnabled()
     }
 
@@ -218,23 +220,34 @@ class RemoteReconnectPresentationTest {
         assertSame(receipt, link.latestSourcedStatus())
     }
 
-    private fun assertLastSeenHeat(screen: String) {
-        val status = if (screen == "remote") "remote-status" else "home-run-status"
-        compose.onNodeWithTag(status).performScrollTo().assertTextEquals("Last seen: Heat")
-        compose.onNodeWithText("Heating now", substring = true).assertDoesNotExist()
+    private fun inDeviceReport(assertions: () -> Unit) {
+        compose.onNodeWithTag("header-readings").performClick()
+        assertions()
+        compose.onNodeWithText(compose.activity.getString(R.string.remote_close)).performClick()
+    }
+
+    private fun assertLastSeenHeat() {
+        compose.onNodeWithTag("header-readings")
+            .assertContentDescriptionEquals(compose.activity.getString(R.string.bedside_readings_unavailable))
+        inDeviceReport {
+            compose.onNodeWithTag("remote-details-status").performScrollTo().assertTextEquals("Last seen: Heat")
+            compose.onNodeWithText("Heating now", substring = true).assertDoesNotExist()
+        }
     }
 
     private fun assertReadings(air: String) {
         val room = "22°C"
-        compose.onNodeWithTag("remote-temperature").performScrollTo().assertIsDisplayed().assertTextEquals(air)
-            .assertContentDescriptionEquals(compose.activity.getString(R.string.remote_air_room, air, room))
-        compose.onNodeWithTag("remote-room").assertIsDisplayed()
-            .assertTextEquals(compose.activity.getString(R.string.reading_room, room))
+        inDeviceReport {
+            compose.onNodeWithTag("remote-details-temperature").performScrollTo().assertIsDisplayed().assertTextEquals(air)
+                .assertContentDescriptionEquals(compose.activity.getString(R.string.remote_air_room, air, room))
+            compose.onNodeWithTag("remote-details-room").assertIsDisplayed()
+                .assertTextEquals(compose.activity.getString(R.string.reading_room, room))
+        }
     }
 
     private fun assertTonightConnection() {
         compose.navTab("Tonight")
-        compose.onNodeWithTag("status-connection").assertIsDisplayed()
+        compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertIsDisplayed()
             .assertTextEquals(compose.activity.getString(R.string.parity_status_demo))
     }
 

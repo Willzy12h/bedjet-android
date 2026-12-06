@@ -136,7 +136,7 @@ internal fun rememberSleepDays(model: AppViewModel, loadDays: Int, comparisonDay
         }
     }
     val records = remember(history, demo) {
-        (if (demo) history else History.withoutDemo(history)).filterNot { it.isTestRun }
+        (if (demo) history else History.withoutDemo(history)).filterNot { it.isTestRun || it.isQuickPreset }
     }
     val days = remember(read, records, zone) { SleepInsights.join(read?.nights.orEmpty(), records, zone) { historyPlan(it) } }
     return SleepPageData(days, read?.availability, !demo && !healthOn, read?.partial == true)

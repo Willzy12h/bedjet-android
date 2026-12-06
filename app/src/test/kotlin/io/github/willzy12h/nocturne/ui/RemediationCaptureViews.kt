@@ -14,8 +14,8 @@ internal fun captureTonightSurfaces(ui: U06Fixture, shot: (String) -> Unit) {
     compose.onNodeWithText(ui.s(R.string.parity_choose_profile)).assertIsDisplayed()
     shot("tonight-chooser")
     dialogButton(ui.s(R.string.uat_quick_cancel)).performClick()
-    compose.onNode(hasText(ui.s(R.string.action_edit)) and hasClickAction() and
-        hasAnyAncestor(hasTestTag("quick-controls"))).performScrollTo().performClick()
+    ui.openSavedPresets()
+    compose.onNodeWithTag("quick-edit-all").performScrollTo().performClick()
     shot("quick-defaults")
     val heat = ui.s(R.string.uat_quick_edit, ui.s(Format.modeNameRes(Mode.HEAT)))
     dialogButton(heat).performScrollTo().performClick()
@@ -23,7 +23,8 @@ internal fun captureTonightSurfaces(ui: U06Fixture, shot: (String) -> Unit) {
     captureScrollEnd(ui)
     shot("quick-default-heat-bottom")
     dialogButton(ui.s(R.string.uat_quick_cancel)).performClick()
-    dialogButton(ui.s(R.string.uat_setup_done)).performClick()
+    compose.closeSavedPresets()
+    ui.tab("Tonight")
 }
 
 /** Additional opt-in native captures; callers own the palette and deterministic GraphLifecycle fixture. */

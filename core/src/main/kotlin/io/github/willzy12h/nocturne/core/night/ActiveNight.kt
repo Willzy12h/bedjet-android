@@ -69,6 +69,7 @@ import java.time.ZonedDateTime
      * its window (see AlarmPolicy.earliest). Null for every other night. */
     val shortAlarmNightMinutes: Int? = null,
     val isNap: Boolean = false,
+    val isQuickPreset: Boolean = false,
 ) {
     val identity: NightIdentity get() = NightIdentity(recordId, revision)
     /** Resume rebuilds remaining steps as durations. A nap that depends on a fixed clock must retain its wake. */

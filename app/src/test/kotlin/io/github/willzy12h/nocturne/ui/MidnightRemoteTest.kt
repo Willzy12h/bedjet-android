@@ -34,7 +34,7 @@ class MidnightRemoteTest {
         ui.compose.openRemote()
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
         val initial = ui.model.status.value!!
-        val strip = ui.compose.onNodeWithTag("remote-report-strip")
+        val strip = ui.compose.onNodeWithTag("header-readings")
         val headerTop = strip.fetchSemanticsNode().boundsInRoot.top
         val decrease = ui.s(R.string.remote_decrease, ui.s(R.string.remote_target_temperature), ui.s(R.string.remote_step_c))
         ui.compose.onNodeWithContentDescription(decrease).performScrollTo().assertIsEnabled().performClick()

@@ -31,12 +31,13 @@ class ActiveIndicatorTest {
     }
     @After fun restoreClock() { ui.compose.mainClock.autoAdvance = true }
     private fun warm() {
-        // Compact Tonight has no collapsible sections; scroll the actual preset into view.
+        ui.openSavedPresets()
         val control = ui.compose.onNodeWithTag("quick-mode-HEAT")
         control.performScrollTo()
         ui.compose.mainClock.autoAdvance = false
         control.performClick()
         ui.waitUntil { ui.graph.link.status.value?.mode == Mode.HEAT && ui.graph.actions.busy.value.runningLabel == null }
+        ui.openSavedPresets()
         ui.waitUntil { ui.compose.onAllNodesWithTag("quick-active-HEAT", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun legacyAction() = reportedQuickAction(ui.graph.link.status.value, ui.graph.link.state.value,
@@ -52,6 +53,7 @@ class ActiveIndicatorTest {
         ui.compose.mainClock.advanceTimeBy(3_000)
         assertEquals("The pulse settles; it never loops indefinitely", 7f, width(), .2f)
         ui.compose.mainClock.autoAdvance = true
+        ui.compose.closeSavedPresets()
         tab(R.string.tab_settings)
         ui.compose.onNodeWithTag("quick-active-HEAT", useUnmergedTree = true).assertDoesNotExist()
         ui.compose.mainClock.autoAdvance = true
@@ -76,7 +78,7 @@ class ActiveIndicatorTest {
         ui.waitUntil { ui.graph.link.status.value?.mode == Mode.EXTENDED_HEAT }
         ui.compose.openRemote()
         ui.compose.onNode(hasText(ui.s(R.string.mode_long_heat)) and hasClickAction()).performScrollTo().assertIsSelected()
-        ui.compose.navTab("Tonight")
+        ui.openSavedPresets()
         ui.compose.onNodeWithTag("quick-active-HEAT", useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -91,12 +93,14 @@ class ActiveIndicatorTest {
             ui.graph.link.status.value?.mode == Mode.TURBO }
         ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("night-active-phase", useUnmergedTree = true).assertExists()
+        ui.openSavedPresets()
         ui.compose.onNodeWithTag("quick-active-TURBO", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test fun manualTurboDoesNotClaimTheUploadedQuickBoostIsActive() {
         ui.compose.runOnUiThread { ui.model.run(io.github.willzy12h.nocturne.night.NightActions.Command.TURBO) }
         ui.waitUntil { ui.graph.link.status.value?.let { it.mode == Mode.TURBO && it.extra?.programStep == 0 } == true }
+        ui.openSavedPresets()
         assertNull("Manual Turbo must not invent the legacy uploaded Boost identity", legacyAction())
         ui.compose.onNodeWithTag("quick-active-TURBO", useUnmergedTree = true).assertExists()
     }
@@ -106,12 +110,18 @@ class ActiveIndicatorTest {
         ui.waitUntil { ui.graph.repository.runtime.value.slotWrite?.confidence == io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED &&
             ui.graph.link.status.value?.let { it.mode == Mode.TURBO && (it.extra?.programStep ?: 0) > 0 } == true }
         assertEquals(Command.BOOST, legacyAction())
+        ui.openSavedPresets()
         ui.compose.onNodeWithTag("quick-active-BOOST", useUnmergedTree = true).assertExists()
         ui.compose.onNodeWithTag("quick-active-TURBO", useUnmergedTree = true).assertDoesNotExist()
-        ui.compose.onNodeWithTag("home-run-status").performScrollTo().assertTextContains("Boost · Turbo", substring = true)
+        ui.compose.closeSavedPresets()
+        ui.compose.onNodeWithTag("remote-mode-TURBO").performScrollTo().assertIsSelected()
+        ui.compose.onNodeWithTag("header-readings").performClick()
+        ui.compose.onNodeWithTag("remote-details-status").performScrollTo().assertTextContains("Boost · Turbo", substring = true)
+        ui.compose.onNode(hasText(ui.s(R.string.remote_close)) and hasAnyAncestor(isDialog())).performClick()
+        ui.openSavedPresets()
     }
 
-    @Test fun tonightAndRemoteShowTheSameConfirmedUpcomingFanChange() {
+    @Test fun tonightShowsTheUpcomingFanChangeAndRemoteShowsTheConfirmedCurrentFan() {
         val profile = requireNotNull(ui.model.tonightsProfile())
         ui.compose.runOnUiThread { kotlinx.coroutines.runBlocking {
             ui.graph.repository.saveProfile(profile.copy(limits = ProfileLimits(),
@@ -123,9 +133,9 @@ class ActiveIndicatorTest {
         val home = ui.compose.onNodeWithTag("home-run-status").performScrollTo()
         home.assertTextContains("Cooling now · 40% fan", substring = true)
         home.assertTextContains("Fan rises to 80%", substring = true)
-        val headline = home.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
         ui.compose.openRemote()
-        ui.compose.onNodeWithTag("remote-status").assertTextEquals(headline)
+        ui.compose.onNodeWithText("Step 1 of ", substring = true).performScrollTo().assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.a11y_percent, 40), substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun aConfirmedSlotJournalDoesNotHideLaterManualReceiptsButUncertainWritesDo() {
@@ -164,8 +174,10 @@ class ActiveIndicatorTest {
         ui.compose.runOnUiThread { kotlinx.coroutines.runBlocking {
             ui.graph.repository.updateSettings { it.copy(extendCool = it.extendWarm) }
         } }
+        ui.openSavedPresets()
         ui.compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().performClick()
         ui.waitUntil { ui.graph.link.status.value?.mode == Mode.HEAT && ui.graph.actions.busy.value.runningLabel == null }
+        ui.openSavedPresets()
         assertNull("Identical legacy presets cannot identify a Warm or Cool request", legacyAction())
         // The new mode grid has exactly one Heat button: it may show the actual reported manual mode.
         ui.compose.onNodeWithTag("quick-active-HEAT", useUnmergedTree = true).assertExists()

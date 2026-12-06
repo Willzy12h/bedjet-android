@@ -32,13 +32,20 @@ class NightActions(private val graph: Graph) {
     private val context get() = graph.context
     private val lock = Mutex()
     /** Link reports and request boundaries share one process order; queued reports keep their original receipt. */
-    class StatusReceipt internal constructor(val epoch: String, val sequence: Long)
+    class StatusReceipt internal constructor(val epoch: String, val sequence: Long, val progressSequence: Long? = null)
     private val statusEpoch = StatusReceiptOrder.processId
     private val observationStartedSequence = StatusReceiptOrder.next()
     internal fun statusReceipt() = StatusReceipt(statusEpoch, StatusReceiptOrder.next())
-    private fun receiptOf(report: SourcedStatus) = StatusReceipt(statusEpoch, report.receiptOrder)
+    private fun receiptOf(report: SourcedStatus) = StatusReceipt(statusEpoch, report.receiptOrder, report.progressReceiptOrder)
     private fun receiptOf(status: DeviceStatus, target: String?): StatusReceipt? =
         graph.link.latestSourcedStatus()?.takeIf { it.status === status && it.isFrom(target) }?.let(::receiptOf)
+    /** A programme containing a timed pause can look like standby while later steps are still queued. */
+    private fun ActiveNight?.containsTimedPause() = this != null &&
+        (applied.steps.any { it.mode == Mode.WAIT } || applied.programSteps.any { it.mode == Mode.WAIT })
+
+    private fun standbyEvidence(status: DeviceStatus, needsProgress: Boolean, currentProgress: Boolean): Boolean =
+        status.mode == Mode.STANDBY && (!needsProgress || (currentProgress && status.extra?.programStep == 0))
+
     private data class StatusObservation(val status: DeviceStatus, val target: String?, val receivedAt: ZonedDateTime,
         val source: String?, val receipt: StatusReceipt?)
     private data class ProgrammeBoundary(val identity: NightIdentity, val target: String, val receipt: Long? = null)
@@ -146,6 +153,70 @@ class NightActions(private val graph: Graph) {
             }
         }
     }
+
+    internal data class QuickStart(val request: CommandRequest, val preset: QuickPreset, val slot: Int,
+        val generation: Long, val report: SourcedStatus?, val ownerLabel: String) {
+        val seen get() = report?.status
+        val requiresReview get() = request.expected != null || seen?.isRunning == true || (seen?.extra?.programStep ?: 0) > 0
+
+        fun sameRun(latest: SourcedStatus?, preparedReceipt: Long? = null): Boolean {
+            val original = report ?: return false
+            if (latest == null || !latest.isFrom(request.deviceId)) return false
+            val before = original.status
+            val after = latest.status
+            val progress = after.extra?.programStep
+            val originalProgress = before.extra?.programStep ?: return false
+            if ((progress == null && latest.receiptOrder != preparedReceipt) ||
+                (progress != null && progress != originalProgress) || before.mode != after.mode) return false
+            if (before.mode.usesFan && (before.fanStep != after.fanStep || before.targetTemperature != after.targetTemperature)) return false
+            if (!requiresReview) return true
+            val elapsed = ((latest.measuredAtElapsedMs ?: 0L) - (original.measuredAtElapsedMs ?: 0L)).coerceAtLeast(0L) / 1000L
+            return kotlin.math.abs((before.remainingSeconds - elapsed).coerceAtLeast(0L) - after.remainingSeconds) <= 5L
+        }
+    }
+
+    internal fun captureQuickPreset(preset: QuickPreset, seen: DeviceStatus?): QuickStart {
+        val request = capture(Command.START_NIGHT, requireIdentity = true)
+        val owner = repo.activeNight.value
+        val label = when {
+            owner?.isQuickPreset == true -> owner.profile?.name ?: text(R.string.quick_sequence_current_run)
+            owner?.isNap == true -> text(R.string.quick_sequence_current_nap)
+            owner != null && !owner.trackingManual -> text(R.string.quick_sequence_current_night)
+            else -> text(R.string.quick_sequence_current_run)
+        }
+        val report = graph.link.latestSourcedStatus()?.takeIf { it.isFrom(request.deviceId) && it.status == seen }
+        return QuickStart(request, preset, repo.settings.value.workingSlot, repo.runtime.value.generation, report, label)
+    }
+
+    internal fun quickStillCurrent(start: QuickStart): Boolean = repo.settings.value.let {
+        it.workingSlot == start.slot && it.deviceId() == start.request.deviceId && start.preset in it.customPresets
+    }
+
+    internal suspend fun startQuickPreset(start: QuickStart): CommandOutcome =
+        owned(start.preset.name, start.request.deviceId, MIN_BUDGET_MS, origin = CommandOrigin.APP) {
+            val target = start.request.deviceId ?: return@owned refused(R.string.runtime_choose_target)
+            val request = start.request
+            if (request.expected != repo.activeNight.value?.identity || !quickStillCurrent(start) ||
+                repo.runtime.value.generation != start.generation) return@owned stale()
+            if (start.requiresReview && !request.replacementConfirmed)
+                return@owned CommandOutcome(OutcomeKind.CONFIRMATION_REQUIRED, text(R.string.runtime_replace_confirmation))
+            slotBackupsRefusal(start.slot)?.let { return@owned it }
+            connected {
+                if (!start.sameRun(freshReport(newProgress = true))) return@connected stale()
+                var preparedReceipt: Long? = null
+                val prepared = graph.runner().prepareQuickPreset(start.preset, start.slot, target, request.expected, repo.activeNight.value)
+                if (prepared is Preparation.Ready) advanceGeneration()
+                apply(prepared, R.string.quick_sequence_started, validate = {
+                    if (!quickStillCurrent(start) || !start.sameRun(graph.link.latestSourcedStatus(), preparedReceipt))
+                        throw PlanException(text(R.string.runtime_stale))
+                }, afterWrite = {
+                    val verified = freshReport(newProgress = true)
+                    if (!start.sameRun(verified)) throw PlanException(text(R.string.runtime_stale))
+                    // prepareForStart deliberately clears only progress before the guarded START write.
+                    preparedReceipt = verified.receiptOrder
+                })
+            }
+        }
 
     fun shortTestPreview(): ShortTestPreview? = repo.settings.value.deviceId()?.let {
         ShortTestPreview(it, repo.settings.value.workingSlot, graph.now())
@@ -463,77 +534,6 @@ class NightActions(private val graph: Graph) {
             })
         }
     }
-    /** Resolve once under the owner, before a connection can suspend or the command changes generation. */
-    private fun timedPreset(command: Command): ActionPreset? = repo.settings.value.let { settings ->
-        when (command) {
-            Command.SNOOZE_WARM -> settings.snoozeWarm
-            Command.SNOOZE_COOL -> settings.snoozeCool
-            Command.EXTEND_WARM -> settings.extendWarm
-            Command.EXTEND_COOL -> settings.extendCool
-            else -> null
-        }
-    }
-
-    private suspend fun run(request: CommandRequest, manualPreset: ActionPreset?,
-        automaticWake: io.github.willzy12h.nocturne.core.plan.WakeChoice? = null, stillEligible: () -> Boolean = { true },
-        onPrepared: (PreparedChange) -> Unit = {}, scheduledStart: ZonedDateTime? = null): CommandOutcome {
-        if (request.deviceId != repo.settings.value.deviceId()) return stale(R.string.runtime_target_changed)
-        val command = request.command
-        if (command == Command.RESUME) return resumeLocked()
-        if (command == Command.START_NIGHT) {
-            val profile = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
-            if (profile == null) return refused(if (request.profileId == null) R.string.runtime_add_profile else R.string.runtime_profile_deleted)
-            if (request.reviewedProfileHash != null && request.reviewedProfileHash != reviewedProfileHash(profile))
-                return stale(R.string.shortcut_changed)
-            val s = repo.settings.value
-            if (request.reviewedWakeOverride != null &&
-                (s.resolveWakeOverride(graph.now())?.wakeAt != request.reviewedWakeOverride || repo.tonightsProfile()?.id != profile.id))
-                return stale(R.string.runtime_wake_night_changed)
-            advanceGeneration()
-            val old = repo.activeNight.value
-            val alarm = AlarmSource.describe(context, s)
-            val explicit = s.resolveWakeOverride(graph.now())
-            val override = explicit ?: automaticWake?.let {
-                io.github.willzy12h.nocturne.core.plan.TonightOverride(it.time.toString(), graph.now().toString())
-            }
-            val prepared = graph.runner().prepareStart(profile, alarm?.time, s.workingSlot, request.deviceId!!,
-                old?.identity, old, override, s, alarm?.creator, scheduledStart)
-            val attributed = if (explicit == null && automaticWake != null && prepared is Preparation.Ready)
-                Preparation.Ready(prepared.change.copy(intended = prepared.change.intended.copy(
-                    wakeOrigin = WakeOrigin.AUTO_START, wakeFromAlarm = automaticWake.fromAlarm))) else prepared
-            if (attributed is Preparation.Ready) onPrepared(attributed.change)
-            return apply(attributed, R.string.runtime_started, validate = {
-                if (!stillEligible()) throw PlanException(text(R.string.auto_start_skip_changed))
-            })
-        }
-        if (command == Command.REAPPLY) {
-            val night = repo.activeNight.value ?: return refused(R.string.runtime_no_night)
-            if (night.isNap) return refused(R.string.nap_fixed_wake)
-            if (night.isTestRun) return refused(R.string.short_test_fixed_plan)
-            if (night.trackingManual) return refused(R.string.runtime_manual_tracking)
-            val profile = repo.profile(night.profileId) ?: return refused(R.string.runtime_profile_deleted)
-            takeoverBeforeRewrite(night)?.let { return it }
-            advanceGeneration()
-            return apply(graph.runner().reapply(night, profile, night.identity, repo.settings.value.resolveWakeOverride(graph.now())?.wakeAt?.let(ZonedDateTime::parse)), R.string.runtime_reapplied)
-        }
-        advanceGeneration(preserveOffer = command in TIMED_MANUAL || repo.activeNight.value?.trackingManual != false || repo.activeNight.value?.hasClockTimedNap == true)
-        return when (command) {
-            Command.OFF, Command.END_NIGHT -> manualChange(text(R.string.runtime_off), endsNight = true, confirms = { it.mode == Mode.STANDBY },
-                isOff = true, phoneOff = request.effectiveOrigin() == CommandOrigin.APP,
-                unconfirmed = text(R.string.runtime_off_unconfirmed)) { graph.controller().stop() }
-            Command.TURBO -> quick(request.actionPreset ?: ActionPreset(Mode.TURBO, 86, 100, 10),
-                request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_turbo))
-            Command.COOL -> quick(request.actionPreset ?: repo.settings.value.extendCool,
-                request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_cooling))
-            Command.WARM -> quick(request.actionPreset ?: repo.settings.value.extendWarm,
-                request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_warming))
-            Command.BOOST -> boostLocked(request.actionPreset)
-            Command.SNOOZE_WARM -> timedManual(requireNotNull(manualPreset), EventKind.SNOOZED, text(R.string.runtime_snooze_warm))
-            Command.SNOOZE_COOL -> timedManual(requireNotNull(manualPreset), EventKind.SNOOZED, text(R.string.runtime_snooze_cool))
-            Command.EXTEND_WARM -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_warm))
-            Command.EXTEND_COOL -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_cool))
-            else -> refused(R.string.runtime_ineligible)
-        }
     suspend fun savePlannedStageFans(profile: Profile, target: String?, signature: String, values: Map<Int, Int>): CommandOutcome =
         owned(text(R.string.stage_fan_action), target) {
             if (repo.activeNight.value != null || repo.tonightsProfile() != profile) return@owned stale()
@@ -580,6 +580,78 @@ class NightActions(private val graph: Graph) {
             }
         }
 
+    /** Resolve once under the owner, before a connection can suspend or the command changes generation. */
+    private fun timedPreset(command: Command): ActionPreset? = repo.settings.value.let { settings ->
+        when (command) {
+            Command.SNOOZE_WARM -> settings.snoozeWarm
+            Command.SNOOZE_COOL -> settings.snoozeCool
+            Command.EXTEND_WARM -> settings.extendWarm
+            Command.EXTEND_COOL -> settings.extendCool
+            else -> null
+        }
+    }
+
+    private suspend fun run(request: CommandRequest, manualPreset: ActionPreset?,
+        automaticWake: io.github.willzy12h.nocturne.core.plan.WakeChoice? = null, stillEligible: () -> Boolean = { true },
+        onPrepared: (PreparedChange) -> Unit = {}, scheduledStart: ZonedDateTime? = null): CommandOutcome {
+        if (request.deviceId != repo.settings.value.deviceId()) return stale(R.string.runtime_target_changed)
+        val command = request.command
+        if (command == Command.RESUME) return resumeLocked()
+        if (command == Command.START_NIGHT) {
+            val profile = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
+            if (profile == null) return refused(if (request.profileId == null) R.string.runtime_add_profile else R.string.runtime_profile_deleted)
+            if (request.reviewedProfileHash != null && request.reviewedProfileHash != reviewedProfileHash(profile))
+                return stale(R.string.shortcut_changed)
+            val s = repo.settings.value
+            if (request.reviewedWakeOverride != null &&
+                (s.resolveWakeOverride(graph.now())?.wakeAt != request.reviewedWakeOverride || repo.tonightsProfile()?.id != profile.id))
+                return stale(R.string.runtime_wake_night_changed)
+            advanceGeneration()
+            val old = repo.activeNight.value
+            val alarm = AlarmSource.describe(context, s)
+            val explicit = s.resolveWakeOverride(graph.now())
+            val override = explicit ?: automaticWake?.let {
+                io.github.willzy12h.nocturne.core.plan.TonightOverride(it.time.toString(), graph.now().toString())
+            }
+            val prepared = graph.runner().prepareStart(profile, alarm?.time, s.workingSlot, request.deviceId!!,
+                old?.identity, old, override, s, alarm?.creator, scheduledStart)
+            val attributed = if (explicit == null && automaticWake != null && prepared is Preparation.Ready)
+                Preparation.Ready(prepared.change.copy(intended = prepared.change.intended.copy(
+                    wakeOrigin = WakeOrigin.AUTO_START, wakeFromAlarm = automaticWake.fromAlarm))) else prepared
+            if (attributed is Preparation.Ready) onPrepared(attributed.change)
+            return apply(attributed, R.string.runtime_started, validate = {
+                if (!stillEligible()) throw PlanException(text(R.string.auto_start_skip_changed))
+            })
+        }
+        if (command == Command.REAPPLY) {
+            val night = repo.activeNight.value ?: return refused(R.string.runtime_no_night)
+            if (night.isQuickPreset) return refused(R.string.quick_sequence_fixed)
+            if (night.isNap) return refused(R.string.nap_fixed_wake)
+            if (night.isTestRun) return refused(R.string.short_test_fixed_plan)
+            if (night.trackingManual) return refused(R.string.runtime_manual_tracking)
+            val profile = repo.profile(night.profileId) ?: return refused(R.string.runtime_profile_deleted)
+            takeoverBeforeRewrite(night)?.let { return it }
+            advanceGeneration()
+            return apply(graph.runner().reapply(night, profile, night.identity, repo.settings.value.resolveWakeOverride(graph.now())?.wakeAt?.let(ZonedDateTime::parse)), R.string.runtime_reapplied)
+        }
+        advanceGeneration(preserveOffer = command in TIMED_MANUAL || repo.activeNight.value?.trackingManual != false || repo.activeNight.value?.hasClockTimedNap == true)
+        return when (command) {
+            Command.OFF, Command.END_NIGHT -> manualChange(text(R.string.runtime_off), endsNight = true, confirms = { it.mode == Mode.STANDBY },
+                isOff = true, phoneOff = request.effectiveOrigin() == CommandOrigin.APP,
+                unconfirmed = text(R.string.runtime_off_unconfirmed)) { graph.controller().stop() }
+            Command.TURBO -> quick(request.actionPreset ?: ActionPreset(Mode.TURBO, 86, 100, 10),
+                request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_turbo))
+            Command.COOL -> quick(request.actionPreset ?: repo.settings.value.extendCool,
+                request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_cooling))
+            Command.WARM -> quick(request.actionPreset ?: repo.settings.value.extendWarm,
+                request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_warming))
+            Command.BOOST -> boostLocked(request.actionPreset)
+            Command.SNOOZE_WARM -> timedManual(requireNotNull(manualPreset), EventKind.SNOOZED, text(R.string.runtime_snooze_warm))
+            Command.SNOOZE_COOL -> timedManual(requireNotNull(manualPreset), EventKind.SNOOZED, text(R.string.runtime_snooze_cool))
+            Command.EXTEND_WARM -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_warm))
+            Command.EXTEND_COOL -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_cool))
+            else -> refused(R.string.runtime_ineligible)
+        }
     }
     private suspend fun apply(preparation: Preparation, message: Int,
         validate: () -> Unit = {}, afterWrite: suspend () -> Unit = {}): CommandOutcome {
@@ -638,7 +710,7 @@ class NightActions(private val graph: Graph) {
         }
         val existing = repo.history.value.firstOrNull { it.id == night.recordId }
         val record = existing ?: NightRecord(night.recordId, night.profileId, night.profile!!.name, night.startedAt,
-            night.wakeAt, night.wakeFromAlarm, night.applied.steps, deviceId = night.deviceId, isTestRun = night.isTestRun, isNap = night.isNap)
+            night.wakeAt, night.wakeFromAlarm, night.applied.steps, deviceId = night.deviceId, isTestRun = night.isTestRun, isQuickPreset = night.isQuickPreset, isNap = night.isNap)
         val revised = NightMutation.Applied(change.plan, night).recordRevision(record)
         val started = existing == null || change.request.kind == ChangeKind.START
         val events = if (night.applied in record.revisions) record.events else record.events +
@@ -651,7 +723,7 @@ class NightActions(private val graph: Graph) {
                 })
         // A new programme confirmed after an earlier observed standby has a new running interval.
         val restarted = record.standbyObservedAt != null && night.applied !in record.revisions
-        val confirmedRun = continuous && !repo.settings.value.demoMode && !night.isTestRun && !DeviceId.isDemo(night.deviceId) &&
+        val confirmedRun = continuous && !repo.settings.value.demoMode && !night.isQuickPreset && !night.isTestRun && !DeviceId.isDemo(night.deviceId) &&
             night.deviceId.startsWith("ble:") && night.confidence == Confidence.CONFIRMED && night.pending == null
         repo.addRecord(revised.copy(events = events, bedJetRunConfirmed = confirmedRun,
             standbyObservedAt = if (restarted) null else record.standbyObservedAt,
@@ -693,7 +765,7 @@ class NightActions(private val graph: Graph) {
                     repo.history.value.none { record -> record.id == it.recordId }) {
                     repo.addRecord(NightRecord(intended.recordId, intended.profileId, intended.profile!!.name, intended.startedAt,
                         intended.wakeAt, intended.wakeFromAlarm, intended.applied.steps, deviceId = intended.deviceId,
-                        isTestRun = intended.isTestRun, isNap = intended.isNap))
+                        isTestRun = intended.isTestRun, isQuickPreset = intended.isQuickPreset, isNap = intended.isNap))
                 }
                 if (it.confidence != Confidence.CONFIRMED) Notifications.cancelQuiet(context)
             }, validate = validate, onConfirmed = { programmeConfirmed(change.intended, it) },
@@ -805,7 +877,7 @@ class NightActions(private val graph: Graph) {
      * prove a change took effect. Null [matches] confirms nothing.
      */
     private suspend fun sentAndConfirmed(matches: ((DeviceStatus) -> Boolean)?, allowCurrentStatus: Boolean = false,
-        requireProgress: Boolean = true,
+        requireProgress: Boolean = true, standbyNeedsProgress: Boolean = false,
         send: suspend () -> Unit): Boolean = coroutineScope {
         val target = repo.settings.value.deviceId()
         graph.link.latestSourcedStatus() // Stamp a cached default-link receipt before the send boundary.
@@ -819,18 +891,21 @@ class NightActions(private val graph: Graph) {
             send()
             if (matches == null) false
             else {
+                fun matchesReport(report: SourcedStatus): Boolean = matches(report.status) &&
+                    (!standbyNeedsProgress || report.status.isRunning ||
+                        standbyEvidence(report.status, true, report.progressReceiptOrder == report.receiptOrder))
                 fun currentMatches() = graph.link.latestSourcedStatus()?.let { latest ->
-                    latest.isFrom(target) && (allowCurrentStatus || latest.receiptOrder > sentAfter) && matches(latest.status)
+                    latest.isFrom(target) && (allowCurrentStatus || latest.receiptOrder > sentAfter) && matchesReport(latest)
                 } == true
                 currentMatches() || withTimeoutOrNull(confirmMs) {
-                    reports.receiveAsFlow().first { it.receiptOrder > sentAfter && matches(it.status) && currentMatches() }
-                } != null || (freshlyShows(requireProgress, matches) && currentMatches())
+                    reports.receiveAsFlow().first { it.receiptOrder > sentAfter && matchesReport(it) && currentMatches() }
+                } != null || (freshlyShows(requireProgress || standbyNeedsProgress, ::matchesReport) && currentMatches())
             }
         } finally { watcher.cancel() }
     }
     /** One fresh read of the target; a read that fails confirms nothing. */
-    private suspend fun freshlyShows(requireProgress: Boolean = true, matches: (DeviceStatus) -> Boolean): Boolean =
-        try { matches(freshStatus(requireProgress)) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+    private suspend fun freshlyShows(requireProgress: Boolean, matches: (SourcedStatus) -> Boolean): Boolean =
+        try { matches(freshReport(requireProgress)) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
     /** How long [sentAndConfirmed] waits for a matching report before reading the BedJet afresh; tests shorten it. */
     internal var confirmMs = 5_000L
     /**
@@ -863,7 +938,8 @@ class NightActions(private val graph: Graph) {
                     endRequestedSequence = requestedReceipt.sequence, retime = null, alarmInbox = null) }
                 NightAlarms.cancelRetry(context)
             }
-            val confirmed = sentAndConfirmed(confirms, allowCurrentStatus, requireProgress = !endsNight) {
+            val confirmed = sentAndConfirmed(confirms, allowCurrentStatus, requireProgress = !endsNight,
+                standbyNeedsProgress = endsNight && night.containsTimedPause()) {
                 if (endsNight && night != null) phoneOffReceipt = requestedReceipt.takeIf { phoneOff }
                 writeMayHaveHappened = true
                 work()
@@ -871,7 +947,7 @@ class NightActions(private val graph: Graph) {
             if (endsNight && night != null) {
                 if (confirmed) {
                     val end = PendingEnd(night.identity, event(EventKind.STOPPED, message), isTestRun = night.isTestRun,
-                        isNap = night.isNap, standbyObservedAt = if (isOff) graph.now().toString() else null)
+                        isQuickPreset = night.isQuickPreset, isNap = night.isNap, standbyObservedAt = if (isOff) graph.now().toString() else null)
                     confirmedEnd = end
                     finishLocked(night, EventKind.STOPPED, message, end)
                 }
@@ -961,7 +1037,7 @@ class NightActions(private val graph: Graph) {
         if (repo.activeNight.value?.identity == night.identity) finishLocked(night, kind, detail)
     }
     private suspend fun finishLocked(night: ActiveNight, kind: EventKind, detail: String,
-        end: PendingEnd = PendingEnd(night.identity, event(kind, detail), isTestRun = night.isTestRun, isNap = night.isNap,
+        end: PendingEnd = PendingEnd(night.identity, event(kind, detail), isTestRun = night.isTestRun, isQuickPreset = night.isQuickPreset, isNap = night.isNap,
             confirmedCompletionAt = confirmedCompletion(night, kind))) {
         val runtime = repo.runtime.value
         val fromAppOff = end.standbyObservedAt != null && kind == EventKind.STOPPED && runtime.endRequested == night.identity &&
@@ -986,7 +1062,7 @@ class NightActions(private val graph: Graph) {
     /** A clock or an ENDED label alone cannot turn uncertain tracking into a confirmed completed programme. */
     private fun confirmedCompletion(night: ActiveNight, kind: EventKind): String? = night.endsAt.takeIf {
         kind == EventKind.ENDED && night.confidence == Confidence.CONFIRMED && night.pending == null &&
-            !night.trackingManual && !hasUnreconciledProgramme(night) && !night.isTestRun && !repo.settings.value.demoMode &&
+            !night.trackingManual && !hasUnreconciledProgramme(night) && !night.isQuickPreset && !night.isTestRun && !repo.settings.value.demoMode &&
             !io.github.willzy12h.nocturne.core.link.DeviceId.isDemo(night.deviceId) &&
             repo.runtime.value.retime == null && repo.runtime.value.alarmInbox == null &&
             !graph.now().isBefore(ZonedDateTime.parse(night.endsAt)) &&
@@ -999,8 +1075,8 @@ class NightActions(private val graph: Graph) {
         if (active == null || active.identity == end.identity) {
             repo.completeHistoryRecord(end.identity.nightId, end.event, end.confirmedCompletionAt, end.standbyObservedAt)
             publishNight(null)
-            if (!end.isTestRun && !end.isNap && active?.isTestRun != true && active?.isNap != true &&
-                repo.history.value.none { it.id == end.identity.nightId && (it.isTestRun || it.isNap) })
+            if (!end.isQuickPreset && !end.isTestRun && !end.isNap && active?.isTestRun != true && active?.isNap != true &&
+                repo.history.value.none { it.id == end.identity.nightId && (it.isQuickPreset || it.isTestRun || it.isNap) })
                 repo.updateSettings { it.clearWakeOverride() }
             NightAlarms.cancel(context)
             Notifications.cancelWakeUp(context)
@@ -1023,7 +1099,7 @@ class NightActions(private val graph: Graph) {
         advanceGeneration()
         val detail = text(R.string.runtime_ended)
         finishLocked(n, EventKind.ENDED, detail, PendingEnd(n.identity, event(EventKind.ENDED, detail), n.isTestRun,
-            confirmedCompletionAt = confirmedCompletion(n, EventKind.ENDED), isNap = n.isNap,
+            confirmedCompletionAt = confirmedCompletion(n, EventKind.ENDED), isQuickPreset = n.isQuickPreset, isNap = n.isNap,
             standbyObservedAt = standbyObservedAt?.toString()))
         return true
     }
@@ -1091,6 +1167,7 @@ class NightActions(private val graph: Graph) {
             if (!retimePending) NightAlarms.cancelRetry(context)
             return refused(R.string.runtime_no_night)
         }
+        if (night.isQuickPreset) return local(R.string.quick_sequence_fixed)
         if (night.isNap) return local(R.string.nap_fixed_wake)
         if (!graph.now().isBefore(ZonedDateTime.parse(night.wakeUpStart))) {
             expireRetimeFor(night.recordId)
@@ -1670,7 +1747,7 @@ class NightActions(private val graph: Graph) {
     suspend fun wakeUp(expected: NightIdentity?) = lock.withLock { wakeUpLocked(expected) }
     private suspend fun wakeUpLocked(expected: NightIdentity?) {
         val n = repo.activeNight.value ?: return
-        if (n.identity != expected || n.trackingManual || n.isNap || n.confidence != Confidence.CONFIRMED || repo.runtime.value.wakeShown == n.identity ||
+        if (n.identity != expected || n.trackingManual || n.isQuickPreset || n.isNap || n.confidence != Confidence.CONFIRMED || repo.runtime.value.wakeShown == n.identity ||
             hasUnreconciledProgramme(n) ||
             graph.now().isBefore(ZonedDateTime.parse(n.wakeUpStart)) || !graph.now().isBefore(ZonedDateTime.parse(n.endsAt))) return
         repo.updateRuntime { it.copy(wakeShown = n.identity, manualWakeShown = false) }
@@ -1718,12 +1795,14 @@ class NightActions(private val graph: Graph) {
         val n = repo.activeNight.value ?: return
         if (finishRequestedEnd(status, receipt, receivedAt)) return
         if (!admitProgrammeReceipt(observed, n)) return
-        // Off is established by the head itself; no optional programme-progress tail can make it running.
+        // Ambiguous standby still invalidates ownership, but cannot establish a stop during a timed pause.
         if (n.confidence == Confidence.CONFIRMED && !n.trackingManual && !status.isRunning) {
             val latest = graph.link.latestSourcedStatus()
+            val needsProgress = n.containsTimedPause()
             val witnessed = receipt?.epoch == statusEpoch && receipt.sequence > observationStartedSequence &&
                 DeviceId.same(n.deviceId, target) && latest != null && latest.receiptOrder >= receipt.sequence &&
-                latest.isFrom(n.deviceId) && !latest.status.isRunning
+                latest.isFrom(n.deviceId) && standbyEvidence(status, needsProgress, receipt.progressSequence == receipt.sequence) &&
+                standbyEvidence(latest.status, needsProgress, latest.progressReceiptOrder == latest.receiptOrder)
             if (witnessed && !receivedAt.isBefore(ZonedDateTime.parse(n.endsAt)) && expireLocked(n.identity, receivedAt)) return
             recordTakeover(n, standbyObservedAt = if (witnessed) receivedAt else null)
             return
@@ -1918,14 +1997,17 @@ class NightActions(private val graph: Graph) {
         val night = repo.activeNight.value ?: return false
         val request = repo.runtime.value
         val requestedSequence = request.endRequestedSequence?.takeIf { request.endRequestedEpoch == statusEpoch }
-        if (request.endRequested != night.identity || status.isRunning || receipt == null || receipt.epoch != statusEpoch ||
+        val needsProgress = night.containsTimedPause()
+        if (request.endRequested != night.identity || receipt == null || receipt.epoch != statusEpoch ||
+            !standbyEvidence(status, needsProgress, receipt.progressSequence == receipt.sequence) ||
             receipt.sequence <= maxOf(observationStartedSequence, requestedSequence ?: observationStartedSequence)) return false
         val latest = graph.link.latestSourcedStatus()
         if (latest != null && latest.receiptOrder >= receipt.sequence &&
-            (!latest.isFrom(night.deviceId) || latest.status.isRunning)) return false
+            (!latest.isFrom(night.deviceId) || !standbyEvidence(latest.status, needsProgress,
+                latest.progressReceiptOrder == latest.receiptOrder))) return false
         val detail = request.endRequestedLabel ?: text(R.string.runtime_stopped)
         finishLocked(night, EventKind.STOPPED, detail, PendingEnd(night.identity, event(EventKind.STOPPED, detail),
-            isTestRun = night.isTestRun, isNap = night.isNap, standbyObservedAt = receivedAt.toString()))
+            isTestRun = night.isTestRun, isQuickPreset = night.isQuickPreset, isNap = night.isNap, standbyObservedAt = receivedAt.toString()))
         return true
     }
     /** An automatic or programme-preserving rewrite never silently undoes a physical-remote change (IR-01).
@@ -1939,7 +2021,8 @@ class NightActions(private val graph: Graph) {
         val report = freshReport()
         val receivedAt = graph.now()
         if (matchesCurrentProgramme(n, report.status, receivedAt)) return null
-        recordTakeover(n, standbyObservedAt = receivedAt.takeIf { report.isFrom(n.deviceId) && !report.status.isRunning })
+        recordTakeover(n, standbyObservedAt = receivedAt.takeIf { report.isFrom(n.deviceId) &&
+            standbyEvidence(report.status, n.containsTimedPause(), report.progressReceiptOrder == report.receiptOrder) })
         return CommandOutcome(OutcomeKind.UNKNOWN, text(R.string.runtime_takeover), notificationHandled = true)
     }
     private suspend fun recordTakeover(n: ActiveNight, standbyObservedAt: ZonedDateTime? = null) {
@@ -2124,6 +2207,7 @@ class NightActions(private val graph: Graph) {
             if (n != null || profile == null || profile.id != startAfterSave.profileId ||
                 reviewedProfileHash(profile) != startAfterSave.reviewedProfileHash) return@owned stale(R.string.shortcut_changed)
         }
+        if (n?.isQuickPreset == true) return@owned refused(R.string.quick_sequence_fixed)
         if (n?.isNap == true) return@owned refused(R.string.nap_fixed_wake)
         if (n?.isTestRun == true) return@owned refused(R.string.short_test_fixed_plan)
         if (n != null && (n.confidence != Confidence.CONFIRMED || n.trackingManual)) return@owned refused(R.string.runtime_reconcile_needed)
@@ -2464,7 +2548,7 @@ class NightActions(private val graph: Graph) {
     internal fun wakeChangePending(night: ActiveNight? = repo.activeNight.value, runtime: RuntimeState = repo.runtime.value,
         settings: Settings = repo.settings.value): Boolean {
         val target = settings.deviceId()
-        if (night == null || night.isNap || night.deviceId != target) return false
+        if (night == null || night.isQuickPreset || night.isNap || night.deviceId != target) return false
         return runtime.retime?.let { it.expected == night.identity && it.deviceId == target } == true ||
             runtime.alarmInbox?.let { it.nightId == night.recordId && it.deviceId == target } == true
     }

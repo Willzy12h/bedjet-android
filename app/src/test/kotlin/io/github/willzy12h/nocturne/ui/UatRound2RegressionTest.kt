@@ -70,8 +70,8 @@ class UatRound2RegressionTest {
 
     @Test fun U1_readyWithoutACurrentSelectedReportMustNotSayConnected() {
         val model = model(target = "ble:AA:BB:CC:DD:EE:01")
-        compose.setContent { MaterialTheme { StatusLine(model, onRemote = {}) } }
-        compose.onNodeWithTag("status-connection").assertTextContains("connecting", substring = true)
+        compose.setContent { MaterialTheme { StatusLine(model, onReport = {}) } }
+        compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertTextContains("connecting", substring = true)
     }
 
     @Test fun U2_anUnidentifiedPhoneAlarmHasAnActionableNeutralLabel() {

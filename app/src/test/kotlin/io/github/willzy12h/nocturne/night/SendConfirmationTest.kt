@@ -5,6 +5,7 @@ import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.*
 import io.github.willzy12h.nocturne.core.night.*
+import io.github.willzy12h.nocturne.core.plan.Phase
 import io.github.willzy12h.nocturne.core.plan.Presets
 import io.github.willzy12h.nocturne.core.protocol.*
 import io.github.willzy12h.nocturne.core.store.*
@@ -93,6 +94,53 @@ class SendConfirmationTest {
     private fun text(id: Int, vararg args: Any) = context.getString(id, *args)
 
     // Off and End night
+
+    private suspend fun startWithTimedPause(): ActiveNight {
+        useRealHistory()
+        val profile = graph.repository.tonightsProfile()!!
+        graph.repository.saveProfile(profile.copy(start = listOf(Phase(Mode.WAIT, 80, 5, 10),
+            Phase(Mode.HEAT, 64, 30, 20))))
+        return start().also { assertEquals(Mode.WAIT, demo.status.value!!.mode) }
+    }
+
+    @Test fun standbyDuringTimedPauseInvalidatesTrackingWithoutRecordingAStop() = runBlocking {
+        val night = startWithTimedPause()
+        advance(2)
+        reportStatus = { it.copy(mode = Mode.STANDBY) }
+        graph.actions.observeStatus(link.latestSourcedStatus()!!, target)
+        assertEquals(Confidence.UNKNOWN, graph.repository.activeNight.value?.confidence)
+        assertNull(graph.repository.history.value.single().standbyObservedAt)
+        assertTrue(events(night).none { it.kind == EventKind.STOPPED || it.kind == EventKind.ENDED })
+    }
+
+    @Test fun offDuringTimedPauseNeedsFreshZeroProgressAndNeverResendsDuringRecovery() = runBlocking {
+        val night = startWithTimedPause()
+        val writesBefore = sent.count(press(Mode.STANDBY))
+        swallow = press(Mode.STANDBY)
+        reportStatus = { it.copy(mode = Mode.STANDBY) }
+        assertEquals(OutcomeKind.UNKNOWN, run(NightActions.Command.OFF).kind)
+        assertEquals(writesBefore + 1, sent.count(press(Mode.STANDBY)))
+        assertEquals(night.identity, graph.repository.runtime.value.endRequested)
+
+        headsOnly = true
+        demo.tick()
+        graph.actions.observeStatus(link.latestSourcedStatus()!!, target)
+        assertEquals(night.identity, graph.repository.activeNight.value?.identity)
+        headsOnly = false
+        demo.send(Codec.setMode(Mode.STANDBY)!!)
+        val complete = link.latestSourcedStatus()!!
+        val cachedProgress = complete.copy(progressReceiptOrder = complete.receiptOrder - 1)
+        foreign = cachedProgress
+        graph.actions.observeStatus(cachedProgress, target)
+        assertEquals(night.identity, graph.repository.activeNight.value?.identity)
+        assertNull(graph.repository.history.value.single().standbyObservedAt)
+
+        foreign = null
+        graph.actions.observeStatus(complete, target)
+        assertNull(graph.repository.activeNight.value)
+        assertEquals(1, events(night).count { it.kind == EventKind.STOPPED })
+        assertEquals(writesBefore + 1, sent.count(press(Mode.STANDBY)))
+    }
 
     @Test fun stoppingANapRecordsStandbyAndPreservesTonightsWakeChoice() = runBlocking {
         useRealHistory()

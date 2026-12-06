@@ -27,7 +27,7 @@ import java.time.ZonedDateTime
 /** Use an actual ending event from this morning on the selected unit. A planned wake alone is insufficient. */
 internal fun morningRecord(records: List<NightRecord>, now: ZonedDateTime, target: String?): NightRecord? {
     if (now.hour >= 12 || target == null) return null
-    return records.asSequence().filter { !it.isTestRun && !it.isNap && DeviceId.same(it.deviceId, target) }
+    return records.asSequence().filter { !it.isQuickPreset && !it.isTestRun && !it.isNap && DeviceId.same(it.deviceId, target) }
         .mapNotNull { record ->
             val end = record.events.asSequence().filter { it.kind == EventKind.ENDED || it.kind == EventKind.STOPPED }
                 .mapNotNull { runCatching { ZonedDateTime.parse(it.at).withZoneSameInstant(now.zone) }.getOrNull() }

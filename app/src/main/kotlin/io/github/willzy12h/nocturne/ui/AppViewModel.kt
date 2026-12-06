@@ -113,8 +113,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, bedJetName())
     /** Keep the selected sleep session while moving between tabs and Settings pages. */
     internal val selectedSleepSession = MutableStateFlow<String?>(null)
-    val history = repo.history.map { records -> records.filterNot { it.isTestRun } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.history.value.filterNot { it.isTestRun })
+    val history = repo.history.map { records -> records.filterNot { it.isTestRun || it.isQuickPreset } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.history.value.filterNot { it.isTestRun || it.isQuickPreset })
     fun morningCheckIn(nightId: String): MorningCheckIn? = repo.morningCheckIn(nightId)
 
     fun recordMorningCheckIn(nightId: String, comfort: MorningComfort, bedding: Bedding?, expectedFeedback: HistoryEvent?,
@@ -423,6 +423,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal fun runQuickPreset(start: NightActions.QuickStart, replace: Boolean) {
+        val request = start.request.copy(replacementConfirmed = replace)
+        val tap = ConnectingCommand(start.preset.name, false, request.deviceId, start.seen, startsNight = false) {
+            graph.actions.quickStillCurrent(start) && activeNight.value?.identity == request.expected &&
+                repo.runtime.value.generation == start.generation
+        }
+        act(tap = tap) { graph.actions.startQuickPreset(start.copy(request = request)) }
+    }
+
     fun shortTestPreview(): ShortTestPreview? = graph.actions.shortTestPreview()
     fun startShortTest(preview: ShortTestPreview) = act { graph.actions.startShortTest(preview) }
 
@@ -721,15 +730,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         withContext(Dispatchers.Main) { refreshAlarm(); report(outcome) }
     }
 
-    /** A native picker retains the displayed night, even if another night starts before its approval. */
-    fun setTonightWake(wake: ZonedDateTime?,
-        expected: io.github.willzy12h.nocturne.core.night.NightIdentity? = activeNight.value?.identity,
-        target: String? = settings.value.deviceId(), startAfterSave: CommandRequest? = null) {
-        act(hardware = expected != null, onSuccess = {
-            if (startAfterSave != null && wake != null) {
-                val profile = repo.tonightsProfile()
-                if (profile != null && profile.id == startAfterSave.profileId && startPreview(profile).plan != null)
-                    runCaptured(startAfterSave.copy(reviewedWakeOverride = wake.toString()))
     /** Save tasks enter lastSave immediately, so a following Start waits for the most recent drag. */
     internal val stageFans = StageFanEdits(viewModelScope, { action -> save(action) },
         savePlanned = { profile, target, signature, values ->
@@ -744,6 +744,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         })
 
+    /** A native picker retains the displayed night, even if another night starts before its approval. */
+    fun setTonightWake(wake: ZonedDateTime?,
+        expected: io.github.willzy12h.nocturne.core.night.NightIdentity? = activeNight.value?.identity,
+        target: String? = settings.value.deviceId(), startAfterSave: CommandRequest? = null) {
+        act(hardware = expected != null, onSuccess = {
+            if (startAfterSave != null && wake != null) {
+                val profile = repo.tonightsProfile()
+                if (profile != null && profile.id == startAfterSave.profileId && startPreview(profile).plan != null)
+                    runCaptured(startAfterSave.copy(reviewedWakeOverride = wake.toString()))
             }
         }) {
             if (activeNight.value?.identity != expected) refusal(text(R.string.runtime_wake_night_changed))

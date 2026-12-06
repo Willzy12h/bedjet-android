@@ -371,7 +371,7 @@ class AppSmokeTest {
             when (label) {
                 "Tonight" -> compose.onNodeWithText("Start night now").performScrollTo().assertIsDisplayed()
                 "Profiles" -> compose.onNodeWithTag("profiles-new", useUnmergedTree = true).assertIsDisplayed()
-                "Remote" -> compose.onNodeWithTag("remote-report-strip").assertIsDisplayed()
+                "Remote" -> compose.onNodeWithTag("header-readings").assertIsDisplayed()
                 "Settings" -> compose.onNodeWithTag("settings-page-bedjet").assertIsDisplayed()
             }
         }

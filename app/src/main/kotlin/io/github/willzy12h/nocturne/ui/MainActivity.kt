@@ -81,15 +81,18 @@ class MainActivity : ComponentActivity() {
     // Built from this activity's own Application rather than the process-wide default factory, which keeps the first one it saw.
     private val model: AppViewModel by viewModels { viewModelFactory { initializer { AppViewModel(application) } } }
     private var tonightRequest by mutableIntStateOf(0)
+    private var requestedPresets by mutableStateOf(false)
 
     private fun consumeTonightRequest(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_EDIT_PRESETS, false) == true) {
             intent.removeExtra(EXTRA_EDIT_PRESETS)
+            requestedPresets = true
             model.presetEditingRequested.value = true
             tonightRequest++
         }
         if (intent?.getBooleanExtra("openTonight", false) == true) {
             intent.removeExtra("openTonight")
+            requestedPresets = false
             tonightRequest++
         }
     }
@@ -111,14 +114,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
             NocturneTheme(settings, theme.at, paletteOverride = theme.palette) {
-                NocturneApp(model, tonightRequest)
+                NocturneApp(model, tonightRequest, requestedPresets)
                 ThemeDuePrompt(theme)
             }
         }
     }
 
     companion object {
-        /** Opens Tonight with its Quick presets editor, for the widgets' "Edit presets in Nocturne". */
+        /** Opens Remote with its saved presets, for the widgets' "Edit presets in Nocturne". */
         const val EXTRA_EDIT_PRESETS = "editPresets"
     }
 
@@ -152,14 +155,15 @@ private data class ProfileDraft(val original: Profile, val edited: Profile, val 
     val futureStartsOnly: Boolean = false)
 
 @androidx.compose.runtime.Composable
-private fun NocturneApp(model: AppViewModel, tonightRequest: Int) {
+private fun NocturneApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean) {
     val settings by model.settings.collectAsStateWithLifecycle()
     // Editor drafts and captured dialogues belong to their real or disposable demo session.
-    key(settings.demoMode) { SessionApp(model, tonightRequest) }
+    key(settings.demoMode) { SessionApp(model, tonightRequest, requestedPresets) }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @androidx.compose.runtime.Composable
-private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
+private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean) {
     val configuration = LocalConfiguration.current
     val compactNavigation = configuration.fontScale >= 1.5f && configuration.screenWidthDp < 400
     val view = LocalView.current
@@ -232,10 +236,11 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
                 draftJson = null
             }
             closeSchedule()
-            tab = Tab.TONIGHT
+            tab = if (requestedPresets) Tab.REMOTE else Tab.TONIGHT
         }
     }
 
+    var showDeviceReport by remember { mutableStateOf(false) }
     draftJson?.let { json ->
         val draft = Json.decodeFromString<ProfileDraft>(json)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = MaxContentWidth)) {
@@ -255,6 +260,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
         } }
         return
     }
+    BedJetReportDialog(model, showDeviceReport, onDismiss = { showDeviceReport = false })
     BackHandler(enabled = scheduleFrom != null) {
         if (weeklyPicker != null) { weeklyPicker = null; weeklySelection = null }
         else closeSchedule()
@@ -263,7 +269,8 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
         topBar = {
             Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val tokens = paletteTokens
-                Row(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth().padding(horizontal = 16.dp)) {
+                androidx.compose.foundation.layout.FlowRow(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth()
+                    .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(Modifier.heightIn(min = 56.dp).nocturneFocusRing(inside = true).clickable(role = Role.Button,
                         onClickLabel = stringResource(R.string.tab_tonight)) { closeSchedule(); tab = Tab.TONIGHT },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -274,6 +281,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
                         }
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
                     }
+                    Box(Modifier.align(Alignment.CenterVertically)) { HeaderTemperatures(model) { showDeviceReport = true } }
                 }
                 HorizontalDivider(color = tokens.outline)
                 ConnectionActionStatus(model, Modifier.widthIn(max = MaxContentWidth).padding(horizontal = 16.dp))
@@ -375,7 +383,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int) {
         else when (tab) {
             Tab.TONIGHT -> TonightScreen(model, modifier, onEdit = edit, onEditPhase = editPhase,
                 onOpenSchedule = openSchedule,
-                onOpenRemote = { tab = Tab.REMOTE },
+                onOpenReport = { showDeviceReport = true },
                 onOpenBackups = { tab = Tab.SETTINGS; alarmsRequest = 0; sleepRequest = 0; backupsRequest++ },
                 onOpenAlarmSettings = { tab = Tab.SETTINGS; backupsRequest = 0; sleepRequest = 0; alarmsRequest++ },
                 onOpenSleep = { tab = Tab.SETTINGS; backupsRequest = 0; alarmsRequest = 0; sleepRequest++ })

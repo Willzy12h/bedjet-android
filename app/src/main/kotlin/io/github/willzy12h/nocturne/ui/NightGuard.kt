@@ -48,6 +48,18 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
     pending?.let { captured ->
         val (what, running, temporary, action, resume) = captured
         val name = running.profile?.name ?: profiles.firstOrNull { it.id == running.profileId }?.name ?: stringResource(R.string.tonights_night)
+        val fixedProgramme = running.isNap || running.isQuickPreset
+        val stopLabel = when {
+            running.isNap -> R.string.nap_end
+            running.isQuickPreset -> R.string.bedside_end_preset
+            else -> R.string.guard_confirm
+        }
+        val keepLabel = when {
+            running.isNap -> R.string.nap_switch_keep
+            running.isQuickPreset -> R.string.bedside_keep_preset
+            else -> R.string.guard_keep
+        }
+        val replacement = stringResource(if (fixedProgramme) R.string.bedside_replace_run else R.string.guard_running_waking, name, what)
         var minutes by remember(captured) { mutableIntStateOf(temporary?.preset?.minutes ?: 1) }
         val request = temporary?.forMinutes(minutes)
         val preview = remember(request, night, model.now()) { request?.let(model.graph.actions::previewTemporary) }
@@ -56,10 +68,10 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
         val canConfirm = if (useTemporary) preview?.plan != null else temporary?.canEnd != false
         AlertDialog(
             onDismissRequest = { pending = null },
-            title = { Text(stringResource(when { resume -> R.string.guard_resume_title; temporary == null -> R.string.guard_title; else -> R.string.temporary_title })) },
+            title = { Text(stringResource(when { resume -> R.string.guard_resume_title; temporary == null -> if (fixedProgramme) stopLabel else R.string.guard_title; else -> R.string.temporary_title })) },
             text = {
                 if (temporary == null) Text(if (resume) stringResource(R.string.guard_resume_body)
-                    else stringResource(R.string.guard_running_waking, name, what))
+                    else replacement)
                 else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(useTemporary, { useTemporary = true }, label = { Text(stringResource(R.string.temporary_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
                     FilterChip(!useTemporary, { useTemporary = false }, label = { Text(stringResource(R.string.temporary_end_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
@@ -77,7 +89,7 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
                             Text(stringResource(R.string.remote_temporary_shorter, durationText(temporary.maximumMinutes), durationText(it.minutes)))
                         }
                     } else {
-                        Text(stringResource(R.string.guard_running_waking, name, what))
+                        Text(replacement)
                         requestedEndDetail(context, temporary, settings.fahrenheit)?.let { Text(it) }
                     }
                     (if (useTemporary) preview?.refusal else endingRefusal)?.let { Text(it) }
@@ -89,14 +101,14 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
                 if (useTemporary && request != null) model.runCaptured(request)
                 else model.withConfirmedNight(running.identity, action)
             }, enabled = canConfirm) {
-                Text(stringResource(when { resume -> R.string.recovery_resume_programme; useTemporary -> R.string.temporary_confirm; else -> R.string.guard_confirm }))
+                Text(stringResource(when { resume -> R.string.recovery_resume_programme; useTemporary -> R.string.temporary_confirm; else -> stopLabel }))
             } },
             dismissButton = { TextButton(onClick = { pending = null }) {
-                Text(stringResource(if (resume) R.string.feature_cancel else R.string.guard_keep)) } },
+                Text(stringResource(if (resume) R.string.feature_cancel else keepLabel)) } },
         )
     }
     return NightGuard { what, temporary, resume, action ->
         val running = model.activeNight.value
-        if (running == null) action() else pending = GuardedAction(what, running, temporary, action, resume)
+        if (running == null) action() else pending = GuardedAction(what, running, temporary.takeUnless { running.isQuickPreset }, action, resume)
     }
 }

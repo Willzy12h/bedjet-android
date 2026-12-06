@@ -1,18 +1,12 @@
 package io.github.willzy12h.nocturne.ui
 
 import android.os.SystemClock
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,8 +16,15 @@ import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.deviceId
 import kotlinx.coroutines.flow.mapNotNull
 
+/** Persist the last sensor time for this target so a disconnected report can be dated. */
 @Composable
-internal fun RemoteReport(model: AppViewModel, settings: Settings, current: Boolean, canRequest: Boolean, off: () -> Unit) {
+internal fun BedJetReportDialog(model: AppViewModel, visible: Boolean, onDismiss: () -> Unit) {
+    val settings by model.settings.collectAsStateWithLifecycle()
+    key(settings.deviceId()) { DeviceReportForTarget(model, settings, visible, onDismiss) }
+}
+
+@Composable
+private fun DeviceReportForTarget(model: AppViewModel, settings: Settings, visible: Boolean, onDismiss: () -> Unit) {
     val status by model.status.collectAsStateWithLifecycle()
     val target = settings.deviceId()
     val selectedLink = model.graph.link
@@ -32,28 +33,18 @@ internal fun RemoteReport(model: AppViewModel, settings: Settings, current: Bool
     }
     // A disconnect clears the live packet. Keep its last sensor time only for the same selected unit.
     val stamp by measurementTimes.collectAsStateWithLifecycle(initialValue = null)
-    val tokens = paletteTokens
-    var details by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.fillMaxWidth().testTag("remote-report-strip").background(tokens.surface, shape)
-        .border(1.dp, tokens.outline, shape).padding(horizontal = 12.dp, vertical = 2.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { StatusLine(model) }
-            if (settings.deviceId() != null) IconButton(onClick = { details = true }) {
-                Icon(painterResource(R.drawable.ic_nc_info), contentDescription = stringResource(R.string.remote_device_report),
-                    tint = tokens.ink2)
-            }
-        }
-        if (status != null) Box(Modifier.padding(bottom = 8.dp)) {
-            BedJetReadings(model, settings, "remote", compact = true)
-        } else if (settings.deviceId() != null) Text(stringResource(R.string.remote_connect),
-            Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
-    }
-    if (details) {
+    val guard = rememberNightGuard(model)
+    if (visible) {
+        val state by model.linkState.collectAsStateWithLifecycle()
+        val live by model.hasLiveStatus.collectAsStateWithLifecycle()
+        val recent by model.readingFresh.collectAsStateWithLifecycle()
+        val current = remoteReportIsCurrent(state, live, settings.demoMode, recent)
+        val canRequest = canRequestBedJet(model)
+        val offLabel = stringResource(R.string.guard_turn_off)
         val time = remember(settings.deviceId(), stamp) {
             stamp?.let { SystemClock.elapsedRealtime() - it }?.takeIf { it >= 0 }?.let { model.now().minusNanos(it * 1_000_000L) }
         }
-        AlertDialog(onDismissRequest = { details = false },
+        AlertDialog(onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.remote_device_report)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -67,8 +58,12 @@ internal fun RemoteReport(model: AppViewModel, settings: Settings, current: Bool
                     else if (!settings.demoMode) Text(stringResource(R.string.remote_report_age_unavailable))
                 }
             },
-            confirmButton = { NocturneTextButton({ details = false }) { Text(stringResource(R.string.remote_close)) } },
-            dismissButton = { NocturneTextButton({ details = false; off() }, enabled = canRequest) {
+            confirmButton = { NocturneTextButton(onDismiss) { Text(stringResource(R.string.remote_close)) } },
+            dismissButton = { NocturneTextButton({
+                val request = model.graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.OFF, requireIdentity = true)
+                onDismiss()
+                guard.confirm(offLabel) { model.runCaptured(request.copy(replacementConfirmed = request.expected != null)) }
+            }, enabled = canRequest) {
                 Text(stringResource(R.string.mode_off))
             } })
     }

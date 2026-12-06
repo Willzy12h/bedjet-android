@@ -287,13 +287,18 @@ class GattLink(
      * Every status goes out with the session that reported it; see [sourcedStatus]. Without a session there is no
      * status, so [status] is never left set while [sourcedStatus] is empty.
      */
-    private fun publish(session: Session?, value: DeviceStatus?, receiptOrder: Long = StatusReceiptOrder.next()) {
+    private fun publish(session: Session?, value: DeviceStatus?, receiptOrder: Long = StatusReceiptOrder.next(), cachedProgress: Boolean = false) {
         val shown = value?.takeIf { session != null }
         _sourcedStatus.value = if (session == null || shown == null) null else {
             // Adding accessory data to the previous head is not a new sensor measurement.
             val previous = _sourcedStatus.value
             val measuredAt = if (previous?.receiptOrder == receiptOrder) previous.measuredAtElapsedMs else clock()
-            SourcedStatus(DeviceId.ble(session.address), shown, receiptOrder, measuredAt)
+            val progress = when {
+                shown.extra == null -> null
+                cachedProgress -> previous?.progressReceiptOrder
+                else -> receiptOrder
+            }
+            SourcedStatus(DeviceId.ble(session.address), shown, receiptOrder, measuredAt, progress)
         }
         _status.value = shown
     }
@@ -378,15 +383,16 @@ class GattLink(
      * the first part and serves the remainder (program progress, LED and beep settings) to a read of the same
      * characteristic.
      */
-    private fun receiveStatus(session: Session, chunk: ByteArray) {
+    private fun receiveStatus(session: Session, chunk: ByteArray, readFor: ByteArray? = null) {
         if (current !== session) return
         if (!selected(session.address)) return retire(session)
         if (!Codec.isStatusStart(chunk)) {
             val head = session.lastHead ?: return
+            if (readFor != null && readFor !== head) return
             Codec.parseStatus(head + chunk)?.extra?.let { extra ->
                 synchronized(startStatusLock) {
                     if (current !== session || !selected(session.address)) return
-                    if (startPending) return
+                    if (startPending || session.lastHead !== head) return
                     session.lastExtra = extra
                     // This enriches the published head, without a new observation of its mode or countdown.
                     val receipt = _sourcedStatus.value?.receiptOrder ?: return
@@ -418,7 +424,7 @@ class GattLink(
         synchronized(startStatusLock) {
             if (current !== session || !selected(session.address)) return
             session.lastHead = chunk
-            publish(session, parsed.copy(extra = if (startPending) null else session.lastExtra))
+            publish(session, parsed.copy(extra = if (startPending) null else session.lastExtra), cachedProgress = true)
         }
         // While a start is pending a remainder read would only be dropped, and would hold up the start.
         if (startPending || !statusDemand) return
@@ -430,7 +436,7 @@ class GattLink(
             session.lastRemainderRead = now
             session.scope.launch {
                 try {
-                    if (statusDemand) receiveStatus(session, exchange(session, Kind.READ, Attr.STATUS) { it.read(Attr.STATUS) })
+                    if (statusDemand) receiveStatus(session, exchange(session, Kind.READ, Attr.STATUS) { it.read(Attr.STATUS) }, readFor = chunk)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

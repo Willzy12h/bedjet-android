@@ -27,11 +27,13 @@ class QuickPendingStateTest {
     @After fun restoreClock() { ui.compose.mainClock.autoAdvance = true }
 
     @Test fun completedPresetClearsSendingWithoutWaitingForAnUnrelatedTimer() {
+        ui.openSavedPresets()
         val heat = ui.compose.onNodeWithTag("quick-mode-HEAT").performScrollTo()
         ui.compose.mainClock.autoAdvance = false
         heat.performClick()
         ui.waitUntil { ui.graph.link.status.value?.mode == Mode.HEAT &&
             ui.graph.actions.busy.value.runningLabel == null && !ui.model.busy.value }
+        ui.openSavedPresets()
         // Finish the model -> snapshot -> layout frame hand-off, without advancing a 15-second fallback.
         repeat(3) { ui.compose.mainClock.advanceTimeByFrame(); ui.compose.waitForIdle() }
         ui.compose.onNodeWithTag("quick-sending-HEAT", useUnmergedTree = true).assertDoesNotExist()
@@ -44,8 +46,10 @@ class QuickPendingStateTest {
         val holder = ui.graph.scope.launch { ui.graph.actions.exclusive { entered.complete(Unit); release.await() } }
         try {
             ui.waitUntil { entered.isCompleted }
+            ui.openSavedPresets()
             ui.compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().performClick()
             ui.waitUntil { ui.graph.actions.busy.value.queuedCount > 0 }
+            ui.openSavedPresets()
             ui.compose.onNodeWithTag("quick-sending-HEAT", useUnmergedTree = true).assertExists()
             ui.compose.mainClock.autoAdvance = false
             ui.compose.mainClock.advanceTimeBy(15_001)

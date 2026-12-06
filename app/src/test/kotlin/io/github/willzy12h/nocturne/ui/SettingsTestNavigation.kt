@@ -15,6 +15,20 @@ internal fun ComposeTestRule.backSettingsPage() {
 /** Remote is a main tab; Tonight's status line also opens it. */
 internal fun ComposeTestRule.openRemote() = navTab("Remote")
 
+internal fun ComposeTestRule.openSavedPresets() {
+    if (onAllNodesWithTag("saved-presets-close").fetchSemanticsNodes().isEmpty()) {
+        if (onAllNodesWithTag("remote-saved-presets").fetchSemanticsNodes().isEmpty()) openRemote()
+        onNodeWithTag("remote-saved-presets").performScrollTo().performClick()
+        if (!mainClock.autoAdvance) mainClock.advanceTimeByFrame()
+    }
+    onNodeWithTag("quick-controls").assertExists()
+}
+
+internal fun ComposeTestRule.closeSavedPresets() {
+    onNodeWithTag("saved-presets-close").performScrollTo().performClick()
+    waitForIdle()
+}
+
 /**
  * A main tab by its label (text or, in compact navigation, content description). "History" and "Sleep"
  * are the Sleep page nested in Settings.
