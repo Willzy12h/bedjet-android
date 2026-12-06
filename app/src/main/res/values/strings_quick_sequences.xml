@@ -34,5 +34,4 @@
     <string name="quick_sequence_temp">Target temperature</string>
     <string name="quick_sequence_fan">Fan speed</string>
     <string name="quick_sequence_value">%1$s · %2$s</string>
-    <string name="quick_sequence_end_guard">This will end %1$s and %2$s.</string>
 </resources>

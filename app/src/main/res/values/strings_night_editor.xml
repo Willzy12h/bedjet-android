@@ -7,7 +7,6 @@
     <string name="parity_status_offline">offline</string>
     <string name="parity_status_sending">Sending…</string>
     <string name="parity_status_demo">Demo · no BedJet connected</string>
-    <string name="parity_remote_link">Remote ›</string>
     <string name="parity_back">‹ %1$s</string>
     <string name="parity_change">Change</string>
     <string name="parity_choose_profile">Tonight\'s profile</string>

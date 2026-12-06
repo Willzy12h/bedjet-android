@@ -1,23 +1,16 @@
 <resources>
-    <string name="midnight_fan_speed">Fan speed</string>
     <string name="midnight_fan_percent">%1$d%%</string>
     <string name="midnight_active_phase">Active · %1$s</string>
     <string name="midnight_chart_step">%1$s, %2$s, %3$d%% fan, %4$s–%5$s</string>
     <string name="midnight_night_programme">Night programme</string>
     <string name="midnight_planned_programme">Planned programme</string>
     <string name="midnight_wake_target">Wake target</string>
-    <string name="midnight_wake_this_morning">Wake this morning</string>
-    <string name="midnight_active_stage">Active stage</string>
-    <string name="midnight_status">Device status</string>
     <string name="midnight_stage_unknown">Current stage unknown</string>
-    <string name="midnight_stage_until">Until %1$s · then %2$s</string>
-    <string name="midnight_morning">Morning</string>
     <string name="midnight_morning_recap">Morning recap</string>
     <string name="midnight_good_morning">Good morning</string>
     <string name="midnight_no_standby">No standby report recorded</string>
     <string name="midnight_view_history">View history</string>
     <string name="midnight_overnight_activity">Overnight activity</string>
-    <string name="midnight_profiles_saved">Saved profiles</string>
     <string name="midnight_time_source">%1$s · %2$s</string>
     <string name="midnight_plan_next">Plan tonight</string>
     <string name="midnight_hide_next">Hide tonight’s plan</string>
