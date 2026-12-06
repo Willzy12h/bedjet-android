@@ -361,10 +361,21 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                     else -> R.string.midnight_night_programme
                 }),
                     style = MaterialTheme.typography.labelLarge, color = tokens.ink2)
-                if (night == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(profileName, Modifier.weight(1f).semantics { heading() }, color = tokens.ink, style = MaterialTheme.typography.titleLarge)
-                    if (profiles.isNotEmpty()) AccentLink(stringResource(R.string.parity_change),
-                        { choiceDraft = chosen?.id; choosing = true }, Modifier.testTag("tonight-change"))
+                if (night == null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(profileName, Modifier.weight(1f).testTag("tonight-profile-name").semantics { heading() },
+                            color = tokens.ink, style = MaterialTheme.typography.titleLarge)
+                        if (profiles.isNotEmpty()) AccentLink(stringResource(R.string.parity_change),
+                            { choiceDraft = chosen?.id; choosing = true }, Modifier.testTag("tonight-change"))
+                    }
+                    val day = settings.manualNightDate(now).dayOfWeek
+                    val scope = if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
+                        else if (profile == null) stringResource(R.string.tonight_no_schedule)
+                        else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
+                            stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
+                        else stringResource(R.string.tonight_from_fallback)
+                    Text(scope,
+                        Modifier.testTag("tonight-profile-scope"), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
                 }
                 if (night != null && !night.isNap) {
                     TonightRunningStatus(night, nightStatus, runtime, settings, profileName, phoneAlarm, runningEvidence, now,
@@ -404,16 +415,6 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                         }
                         Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
                             Modifier.size(22.dp).rotate(turn).testTag("tonight-detail-chevron"), tint = tokens.ink2)
-                    }
-                    if (night == null) {
-                        val day = settings.manualNightDate(now).dayOfWeek
-                        val scope = if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
-                            else if (profile == null) stringResource(R.string.tonight_no_schedule)
-                            else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
-                                stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
-                            else stringResource(R.string.tonight_from_fallback)
-                        Text(stringResource(R.string.midnight_time_source, scope, profileName),
-                            Modifier.testTag("tonight-profile-scope"), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
                     }
                     if (showDetail && night?.isNap != true && night?.isTestRun != true)
                         StageBreakdown(model, p, profile, night, runningEvidence, settings)
