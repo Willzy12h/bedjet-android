@@ -6,11 +6,11 @@
 
 /* ---------------- Constants ---------------- */
 const DAY = 1440;
-const CLOCK_MIN = 18 * 60, CLOCK_MAX = 36 * 60;          // Monday 18:00 to Tuesday 12:00
+const CLOCK_MIN = 18 * 60, CLOCK_MAX = 36 * 60;          // Simulated evening through the following noon.
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const TODAY = new Date(2026, 11, 4);                         // Monday 9 November 2026
+const TODAY = new Date(2026, 11, 4);                         // Friday 4 December 2026, before Saturday’s morning recap.
 
 const MODES = {
   turbo: { label: 'Turbo', short: 'Turbo', min: 43, max: 43 },
@@ -122,6 +122,22 @@ function makeProfile(key, id, extra = {}) {
     clone(PRESETS[key]), extra);
 }
 
+function fanStepKey(step,live){
+  const id=[step.phase,step.i,step.mode,step.temp];
+  if(live)id.push(step.a,step.b);
+  return id.join(':');
+}
+function tonightFanPlan(profile){
+  const edits=S.tonightFanEdits;
+  return edits&&edits.signature===JSON.stringify(profile)?{...profile,fanSteps:edits.values}:profile;
+}
+function withFanSteps(steps,edits,live){
+  if(!edits)return steps;
+  return steps.map(s=>{
+    const fan=edits[fanStepKey(s,live)];
+    return fan===undefined?s:{...s,fan};
+  });
+}
 function compile(p, bed, wake, extras = []) {
   const segs = [];
   let t = bed;
@@ -141,7 +157,7 @@ function compile(p, bed, wake, extras = []) {
   p.wakeUp.forEach((s, i) => { segs.push({ ...s, a: t, b: t + s.dur, phase: 'wakeUp', i }); t += s.dur; });
   p.after.forEach((s, i) => { segs.push({ ...s, a: t, b: t + s.dur, phase: 'after', i }); t += s.dur; });
   extras.forEach((s) => { segs.push({ ...s, a: t, b: t + s.dur, phase: 'extra', i: 0 }); t += s.dur; });
-  return segs;
+  return withFanSteps(segs,p.fanSteps,false);
 }
 const planEnd = (segs) => (segs.length ? segs[segs.length - 1].b : 0);
 const wakeAt = (segs) => { const w = segs.filter((s) => s.phase === 'wakeUp'); return w.length ? w[w.length - 1].b : null; };
@@ -221,6 +237,17 @@ const NAV = { list: [], i: -1, push: window.parent === window };
 let R; NAV.push = window.parent === window;
 const ROOT = () => ({ tab: 'tonight', paths: { tonight: [{ p: 'home' }], remote: [{ p: 'home' }], profiles: [{ p: 'home' }], settings: [{ p: 'home' }] }, overlay: null, home: false });
 const curPage = () => { const st = R.paths[R.tab]; return st[st.length - 1]; };
+function routeFromHash() {
+  const route = ROOT();
+  const [tab, page] = location.hash.slice(1).split('/');
+  if (tab === 'home') route.home = true;
+  if (Object.hasOwn(route.paths, tab)) route.tab = tab;
+  const settingsPages = ['device','appearance','notifications','nightwake','sleep','health','permissions','backups','about'];
+  if ((tab === 'settings' && settingsPages.includes(page)) || (tab === 'tonight' && page === 'sleep')) {
+    route.paths[tab].push({p: page});
+  }
+  return route;
+}
 function hashOf(r) {
   if (r.home) return '#home';
   const page = r.paths[r.tab][r.paths[r.tab].length - 1];
@@ -265,9 +292,11 @@ function goIndex(i) {
   render(samePage ? null : dir, prevKey !== overlayKey());
 }
 window.addEventListener('popstate', (e) => {
-  const i = e.state && typeof e.state.demo === 'number' ? e.state.demo : 0;
-  if (!NAV.list[i]) return;
-  goIndex(i);
+  const i = e.state?.demo;
+  if (Number.isInteger(i) && NAV.list[i]) return goIndex(i);
+  NAV.list = NAV.list.slice(0, NAV.i + 1);
+  NAV.i = NAV.list.length;
+  commit(routeFromHash(), 'fade', true);
 });
 const overlayKey = () => (R && R.overlay ? JSON.stringify(R.overlay) : '');
 
@@ -289,12 +318,12 @@ function tick(k) {
 
 /* ---------------- BedJet simulation ---------------- */
 let sendEpoch = 0; // Reset bumps this so a send still in flight is dropped.
-function send(label, apply, quiet = false) {
+function send(label, apply, quiet = false, kind = null, onFailure = null) {
   if (S.outOfRange) { toast("Can't reach the BedJet. Nothing was sent."); return false; }
   if(S.link==='sending')return false;
-  S.link = 'sending'; render();
+  S.sendingKind = kind; S.link = 'sending'; render();
   const epoch = sendEpoch;
-  setTimeout(() => { if (epoch !== sendEpoch) return; if(S.outOfRange){S.link='ok';render();toast('Connection lost. Outcome unknown.');return;} if(S.refuseNext){S.refuseNext=false;S.link='ok';render();toast('BedJet declined the change.');return;} apply(); S.link = 'ok'; render(); if (!quiet) toast(label); }, 420);
+  setTimeout(() => { if (epoch !== sendEpoch) return; if(S.outOfRange){S.link='ok';onFailure?.('Change unconfirmed');render();toast('Connection lost. Outcome unknown.');return;} if(S.refuseNext){S.refuseNext=false;S.link='ok';onFailure?.('Change declined');render();toast('BedJet declined the change.');return;} const applied=apply(); S.link = 'ok'; render(); if (!quiet && applied!==false) toast(label); }, 420);
   return true;
 }
 function runPreset(pr) {
@@ -327,21 +356,33 @@ function nightSegs() {
     segs.push({ ...z, phase: 'snooze', i: 0 });
     segs.sort((x, y) => x.a - y.a);
   }
-  return segs;
+  return withFanSteps(segs,n.liveFanSteps,true);
 }
 
+// An editable stage keeps its planned mode so increasing the fan restores it.
+function stageOutputMode(step){
+  return step.mode==='wait'||step.fan===0?'off':step.mode;
+}
+function stageOutputName(step){
+  return stageOutputMode(step)==='off' && step.mode!=='wait'?'Off':stepName(step);
+}
+function simulateStageReport(device,step,stepNumber){
+  const mode=stageOutputMode(step);
+  Object.assign(device,{stepNumber,mode,temp:step.temp??device.temp,fan:mode==='off'?0:step.fan,endsAt:step.b,then:null});
+}
 function simulateMinute() {
   const bj = S.bedjet;
   if (S.night && S.outOfRange) return;
   if (S.night) {
     const segs = nightSegs();
     const s = segAt(segs, S.clock);
-    if (s) Object.assign(bj, { mode: s.mode === 'wait' ? 'off' : s.mode, temp: s.temp ?? bj.temp, fan: s.fan ?? bj.fan, endsAt: s.b, then: null });
+    if (s) simulateStageReport(bj,s,segs.indexOf(s)+1);
     const ws = segs.find((x) => x.phase === 'wakeUp');
     if (ws && !S.night.notified && S.clock >= ws.a) { S.night.notified = true; wakeNotification(); }
     if (S.clock >= planEnd(segs)) finishNight();
   } else if (bj.endsAt != null && S.clock >= bj.endsAt) {
-    if (bj.queue && bj.queue.length) { const [nx, ...more] = bj.queue; S.bedjet = { ...nx, then: null, queue: more }; }
+    if (bj.queue && bj.queue.length) { const [nx, ...more] = bj.queue; S.bedjet = { ...nx, then: null, queue: more };
+      if(nx.presetName&&nx.mode!=='off')Object.assign(S.remote,{mode:nx.mode,temp:nx.temp,fan:nx.fan,runFor:nx.dur}); }
     else if (bj.then) { const t = bj.then; S.bedjet = { mode: t.mode, temp: t.temp, fan: t.fan, endsAt: S.clock + t.dur, then: null }; }
     else S.bedjet = { ...bj, mode: 'off', endsAt: null, queue: null };
   }
@@ -387,12 +428,19 @@ function wakeFor(p) {
     return { at: nightAbs(S.settings.alarm), src: `${ALARM_APPS[S.settings.alarmFrom].name} alarm` };
   return { at: nightAbs(p.wake), src: S.night ? "Profile's wake time" : 'Profile fallback' };
 }
-function startNight(auto = false) {
+function runningNap(){return !S.night && S.bedjet.nap && S.bedjet.mode!=='off'}
+function startNight(auto = false, napOwner = null) {
+  if(runningNap() && S.bedjet!==napOwner){
+    if(!auto){S.napToNightOwner=S.bedjet;open({k:'napToNight'})}
+    return;
+  }
   const p = tonightProfile();
   const go = () => {
+    if(napOwner && (!runningNap()||S.bedjet!==napOwner))return false;
+    delete S.bedjet.nap;delete S.bedjet.napAlarmAt;delete S.bedjet.presetName;S.bedjet.queue=null;
     const w = wakeFor(p);
-    S.night = { profile: clone(p), bed: Math.round(S.clock), wake: w.at, src: w.src === 'Profile fallback' ? "Profile's wake time" : w.src, extras: [], notified: false, startAir: S.air,events:[[dayTime(S.clock),'Night started'],[dayTime(S.clock),'Wake set for '+dayTime(w.at)]] };
-    S.morning=false;simulateMinute();
+    S.night = { profile: clone(tonightFanPlan(p)), bed: Math.round(S.clock), wake: w.at, src: w.src === 'Profile fallback' ? "Profile's wake time" : w.src, extras: [], notified: false, startAir: S.air,events:[[dayTime(S.clock),'Night started'],[dayTime(S.clock),'Wake set for '+dayTime(w.at)]] };
+    S.tonightFanEdits=null;S.morning=false;simulateMinute();
     tick('start');
   };
   if (S.night||S.link==='sending')return;
@@ -757,7 +805,7 @@ PAGES.settings_home = () => {
     ['notifications', 'bell', 'Notifications', `${S.settings.wakeButtons.length} wake-up buttons`],
     ['sleep', 'sleep', 'Night history', `${S.nights.length} nights`],
     ['health', 'heart', 'Health Connect', S.settings.hcRead ? 'On' : 'Off'],
-    ['about', 'info', 'Help and about', 'Version 1.3.0'],
+    ['about', 'info', 'Help and about', 'Demo · '+document.documentElement.dataset.build],
   ];
   return `<h1 class="h-page">Settings</h1><div class="list">${rows.map(([k, ic, t, s]) => `<button class="listrow" data-a="settingsPage" data-v="${k}"><span class="ic">${svg(ic)}</span><span class="grow"><span class="t">${t}</span><br><span class="s">${esc(s)}</span></span><span class="chev">›</span></button>`).join('')}</div>`;
 };
@@ -847,9 +895,9 @@ PAGES.health = () => `${topbar('Settings')}<h1 class="h-page">Health Connect</h1
   <p class="small faint" style="margin:10px 2px 0">Nocturne only reads from Health Connect. It never writes or changes anything there.</p>`;
 
 PAGES.about = () => `${topbar('Settings')}<h1 class="h-page">Help and about</h1>
-  <div class="card"><div style="font:700 22px Bricolage,Figtree">Nocturne</div><div class="small muted">Version 1.3.0</div>
+  <div class="card"><div style="font:700 22px Bricolage,Figtree">Nocturne</div><div class="small muted">Demo · ${esc(document.documentElement.dataset.build)}</div>
   <p class="small faint">A free, open-source app for the BedJet 3. Not affiliated with or endorsed by BedJet LLC.</p>
-  <p class="small" style="color:var(--warn);margin-bottom:0">Interactive browser demo with a simulated BedJet. Based on Nocturne ${esc(document.documentElement.dataset.build)} · ${esc(document.documentElement.dataset.commit)} · ${esc(document.documentElement.dataset.generated)}.</p></div>
+  <p class="small" style="color:var(--warn);margin-bottom:0">Interactive browser demo with a simulated BedJet. Nocturne ${esc(document.documentElement.dataset.build)} preview · main baseline ${esc(document.documentElement.dataset.commit)} · ${esc(document.documentElement.dataset.generated)}.</p></div>
   <div class="list">
     <a class="listrow" style="color:inherit;text-decoration:none" href="https://github.com/Willzy12h/bedjet-android/releases/latest" target="_blank" rel="noopener"><span class="grow"><span class="t">Check for a newer build</span><br><span class="s">Opens the releases in your browser, newest first, to see available versions and download the APK</span></span><span class="chev">↗</span></a>
     <a class="listrow" style="color:inherit;text-decoration:none" href="https://github.com/Willzy12h/bedjet-android/blob/main/PRIVACY.md" target="_blank" rel="noopener"><span class="grow"><span class="t">Privacy</span><br><span class="s">No servers, accounts or analytics</span></span><span class="chev">↗</span></a>
@@ -972,7 +1020,7 @@ OVERLAYS.menu = (o) => {
   else if (o.id.startsWith('profile:')) {
     const [, pid, idx] = o.id.split(':'); const i = Number(idx);
     items = [['Edit', 'editProfile', pid], ...(i > 0 ? [['Move up', 'moveProfile', `${pid}:-1`]] : []), ...(i < S.profiles.length - 1 ? [['Move down', 'moveProfile', `${pid}:1`]] : []),
-      ['Duplicate', 'dupProfile', pid], ['Keep on BedJet slot…', 'toastOnly', 'Kept on BedJet slot 2 (demo)'], ['Delete', 'askDeleteById', pid, 'bad']];
+      ...(!S.profiles[i]?.fav ? [['Make default profile','fav',pid]] : []), ['Duplicate', 'dupProfile', pid], ['Keep on BedJet slot…', 'toastOnly', 'Kept on BedJet slot 2 (demo)'], ['Delete', 'askDeleteById', pid, 'bad']];
   }
   const style = o.y > 520 ? `bottom:${o.sh - o.y + 4}px` : `top:${o.y + o.h + 4}px`;
   return `<div class="menu" role="menu" style="right:${Math.max(10, o.sw - o.x - o.w)}px;${style}">${items.map(([l, a, v, c]) => `<button role="menuitem" class="${c || ''}" data-a="menuPick" data-v="${a}|${v ?? ''}">${esc(l)}</button>`).join('')}</div>`;
@@ -1447,12 +1495,7 @@ function boot() {
   S = freshState();
   els.screen = $('.screen');
   renderShell();
-  R = ROOT();
-  const h = (location.hash || '').slice(1).split('/');
-  if (['tonight', 'remote', 'profiles', 'settings'].includes(h[0])) R.tab = h[0];
-  if (h[0] === 'home') R.home = true;
-  if (h[0] === 'settings' && h[1] && PAGES[h[1]]) R.paths.settings.push({ p: h[1] });
-  if (h[0] === 'tonight' && h[1] === 'sleep') R.paths.tonight.push({ p: 'sleep' });
+  R = routeFromHash();
   NAV.list = [clone(R)]; NAV.i = 0;
   try { history.replaceState({ demo: 0 }, '', hashOf(R)); } catch { NAV.push = false; }
   wire();
@@ -1464,17 +1507,16 @@ function boot() {
   if (stamp) stamp.textContent = `Based on Nocturne ${st.build} (commit ${st.commit}). Generated ${st.generated}.`;
 }
 document.addEventListener('DOMContentLoaded', boot);
-/* Night simulator. Controls operate on the simulated device. */
+/* Bedside screens share the simulated controller above. */
 const proposed=true;
 document.documentElement.classList.toggle('proposed',proposed);
-const dayTime=t=>(t>=2*DAY?'Sun ':t>=DAY?'Sat ':'Fri ')+hhmm(t);
+const dayTime=t=>(sceneName==='evening'?['Sat ','Sun ','Mon '][Math.min(2,Math.floor(t/DAY))]:(t>=2*DAY?'Sun ':t>=DAY?'Sat ':'Fri '))+hhmm(t);
 const period={start:'First step',middle:'Quiet middle',wakeUp:'Wake-up',after:'After waking',snooze:'Temporary change',extra:'Extra time'};
 const radio=(label,act,v,sel)=>'<button class="chip'+(sel?' on':'')+'" data-a="'+act+'" data-v="'+esc(v)+'" aria-pressed="'+!!sel+'">'+esc(label)+'</button>';
 const btn=(label,act,v='',cls='tonal')=>'<button class="btn '+cls+'" data-a="'+act+'" data-v="'+esc(v)+'">'+esc(label)+'</button>';
 const line=(a,b)=>'<div class="specrow"><span>'+esc(a)+'</span><b>'+esc(b)+'</b></div>';
 const sky=(label,title,sub)=>'<header class="sky"><div class="skylabel">'+esc(label)+'</div><h2>'+esc(title)+'</h2><p>'+esc(sub)+'</p></header>';
 let expanded=false, lastSeen=null, weekly=[],assignmentDay=4, sceneName='', napMinutes=90,tempMode='cool',tempMinutes=15;
-function emit(type,value){if(parent!==window)parent.postMessage({phone:true,type,value},location.origin)}
 function observed(){const n=S.night;if(!n||S.outOfRange)return;const s=segAt(nightSegs(),S.clock);if(s)lastSeen={time:Math.floor(S.clock),stage:period[s.phase],wake:n.wake}}
 function resetScene(scene){
  sendEpoch++;setPlaying(false);S=freshState();expanded=false;lastSeen=null;sceneName=scene;napMinutes=90;S.clock=DAY+120;S.settings.alarm=scene==='empty'?null:600;S.settings.hcRead=false;S.settings.theme='dark';
@@ -1528,17 +1570,6 @@ PAGES.appearance=()=>oldAppearance()+'<p class="small muted">'+(S.settings.theme
 const oldFeel=A.feel;A.feel=v=>{if(proposed)S.nights[0].bedding=S.bedding||'';oldFeel(v)};
 OVERLAYS.checkin=()=>{let h=oldCheck();if(!proposed)return h;return h.replace('<div class="stack"', '<div class="kicker">Bedding · optional</div><div class="chips">'+['Skip','Cloud Sheet','Under duvet'].map(v=>radio(v,'bedding',v,(S.bedding||'Skip')===v)).join('')+'</div><div class="stack"')};A.bedding=v=>{S.bedding=v;render()};
 PAGES.sleep=()=>{let h=oldSleep();const n=S.nights[S.sleepSel]||S.nights[0];let recap=(proposed?sky('Morning recap',n.reviewEnd==='Report gap'?'Last report received':'Your night',n.date+' · '+n.profile):'')+'<div class="card">'+(proposed?line('End of programme',n.reviewEnd||'No standby evidence recorded')+(n.events||[]).map(([t,e])=>line(t,e)).join('')+line('Bedding',n.bedding&&n.bedding!=='Skip'?n.bedding:'Unspecified'):'')+(S.sleepSel===0?btn('Morning check-in','openOverlay','checkin','tonal block'):'')+'</div>';return h.replace('<h1 class="h-page">Night history</h1>','<h1 class="h-page">Night history</h1>'+recap)};
-const originalTab=A.tab;A.tab=v=>{originalTab(v);emit('tab',v)};
-function openScreen(v){
- if(v==='morning'){A.simScene('morning');return}
- if(v==='tonight'&&sceneName==='morning'){A.simScene('late');return}
- if(v==='stage'){if(!S.night)resetScene('running');v='tonight'}
- if(['tonight','remote','profiles','settings'].includes(v)){nav(r=>{r.home=false;r.tab=v;r.overlay=null;r.paths[v]=[{p:'home'}]},'fade');return}
- if(v==='home'){PANEL.showHome();return}
- let tab=v==='sleep'?'tonight':'profiles';nav(r=>{r.tab=tab;r.home=false;r.overlay=null;r.paths[tab]=[{p:'home'}]},'fade');
- if(v==='editor')A.editProfile(S.profiles[0].id);else if(v==='weekly'||v==='sleep')push({p:v});
-}
-window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent||!e.data?.studio)return;if(e.data.type==='scene')resetScene(e.data.value);if(e.data.type==='navigate')openScreen(e.data.value);if(e.data.type==='nextStage')jumpStage()});
 function isNightPalette(){const st=S.settings,minute=tod(S.clock);return st.theme==='dark'||(st.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches)||(st.theme==='scheduled'&&(st.nightAt===st.dayAt||((minute-(st.nightAt??1320)+DAY)%DAY<((st.dayAt??420)-(st.nightAt??1320)+DAY)%DAY)))}
 PAGES.appearance=()=>{const st=S.settings,night=isNightPalette(),dayPalette=st.dayPalette||'overcast';const swatch=(title,field,current,active,values)=>'<div class="h-sec">'+title+(active?' · In use now':'')+'</div><div class="card swatches">'+values.map(k=>radio(k==='overcast'?'Overcast':PALETTES[k].name,'applyPalette',field+':'+k,k===current)).join('')+'</div>';
  return topbar('Settings')+'<h1 class="h-page">Appearance</h1><div class="chips">'+['system','light','dark','scheduled'].map(k=>radio(k[0].toUpperCase()+k.slice(1),'theme',k,k===st.theme)).join('')+'</div><p class="captionline">'+(night?'Using your night palette.':'Using your day palette. Choose Overcast for a light background.')+'</p>'+(st.theme==='scheduled'?'<div class="card"><label>Night from <input data-schedule="nightAt" type="time" value="'+hhmm(st.nightAt??1320)+'"></label><br><label>Day from <input data-schedule="dayAt" type="time" value="'+hhmm(st.dayAt??420)+'"></label></div>':'')+swatch('Night palette','palette',st.palette,night,Object.keys(PALETTES))+swatch('Day palette','dayPalette',dayPalette,!night,['overcast',...Object.keys(PALETTES)])+'<div class="list">'+setRow('Show °F','Temperatures in Fahrenheit',sw(st.fahrenheit,'setBool','fahrenheit','Show Fahrenheit'))+'</div>'};
@@ -1576,25 +1607,7 @@ function climate(){
 }
 function presetsView(){return '<section class="module presets">'+blockHeading('Quick presets',smallLink(S.editPresets?'Done':'Edit','toggleEditPresets'))+'<div class="presetGrid">'+S.presets.map(pr=>{let title=pr.id==='boost'?'Boost':pr.id==='off'?'Off':MODES[pr.mode].label;return '<button data-a="preset" data-v="'+esc(pr.id)+'" class="quick q-'+pr.id+'" data-mode="'+esc(pr.mode||pr.id)+'"><i aria-hidden="true">'+presetIcon(pr.mode||pr.id)+'</i><b>'+esc(title)+'</b></button>'}).join('')+'</div></section>'}
 function programmeChart(segments, activeIndex = -1) {
- const groups = [];
- for (const [index, step] of segments.entries()) {
-   if (step.b <= step.a) continue;
-   if (groups.at(-1)?.phase !== step.phase) groups.push({ phase: step.phase, steps: [], duration: 0 });
-   const group = groups.at(-1);
-   group.steps.push(step);
-   group.duration += step.b - step.a;
-   if (index === activeIndex) group.active = true;
- }
- if (!groups.length) return '';
- const fan = step => ['wait','off'].includes(step.mode) ? 0 : clamp(Number(step.fan) || 0, 0, 100);
- const caption = step => stepName(step) + ' · ' + fan(step) + '% fan · ' + hhmm(step.a) + '–' + hhmm(step.b);
- const description = groups.map(g => (g.active ? 'Active · ' : '') + period[g.phase] + '. ' + g.steps.map(caption).join(', ')).join('. ');
- const bars = groups.map(g => {
-   const steps = g.steps.map(step => '<i data-fan="' + fan(step) + '" title="' + esc(caption(step)) + '" style="flex:' + (step.b-step.a) + ';height:' + fan(step) + '%;background:' + modeColor(step.mode,step.temp) + '"></i>').join('');
-   return '<span class="fanStage' + (g.active ? ' active' : '') + '" style="flex:' + g.duration + '">' + steps + '</span>';
- }).join('');
- const legend = groups.map(g => '<span class="' + (g.active ? 'current' : '') + '"><i style="background:' + modeColor(g.steps[0].mode,g.steps[0].temp) + '"></i>' + (g.active ? 'Active · ' : '') + esc(period[g.phase]) + '</span>').join('');
- return '<div class="programmeFigure"><div class="fanCaption" aria-hidden="true">Fan speed</div><div class="fanPlot" role="img" aria-label="' + esc('Fan speed. ' + description) + '"><div class="fanScale" aria-hidden="true"><span>100%</span><span>0%</span></div><div class="fanBars">' + bars + '</div></div><div class="planlegend">' + legend + '</div></div>';
+ return softFanChart(segments, activeIndex);
 }
 function timelineView(p,seq,n,idx) {
  const phaseGraphic = programmeChart(seq, n && !S.outOfRange ? idx : -1);
@@ -1620,7 +1633,7 @@ function tonight(){
  return '<div class="dateLine">'+esc(day)+'<span>·</span>'+hhmm(S.clock)+'</div>'+pageHeading(morning?'Morning':'Tonight',connection())+'<div class="nightGrid"><div class="nightMain">'+main+info+'</div><div class="nightSide">'+presetsView()+'</div></div>';
 }
 PAGES.tonight_home=tonight;
-OVERLAYS.sim=()=>sheet('<h2>Night simulator</h2><p class="small muted">Simulated BedJet 3 · '+dayTime(S.clock)+'.</p><div class="simList">'+(S.night?btn('Advance to next stage','simAdvance','','primary block')+btn('Finish the night','simFinish','','tonal block'):'')+btn(S.outOfRange?'Restore connection':'Lose connection','simRange','','tonal block')+btn(S.settings.alarm==null?'Report a 10:00 alarm':'Report no phone alarm','simAlarm','','tonal block')+btn('Restart at 02:00','simScene','late','tonal block')+btn('Preview a running night','simScene','running','tonal block')+btn('Preview morning recap','simScene','morning','tonal block')+'<a class="btn tonal block" href="https://github.com/Willzy12h/bedjet-android/releases/latest">Download Nocturne for Android</a><a class="btn tonal block" href="https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md">Android screen gallery</a>'+btn(S.refuseNext?'Cancel simulated refusal':'Decline next command','simRefuse','','tonal block')+btn('Preview widgets','simWidget','','tonal block')+btn('Close','back','','ghost block')+'</div>');
+OVERLAYS.sim=()=>sheet('<h2>Night simulator</h2><p class="small muted">Interactive browser demo · simulated BedJet 3 · '+dayTime(S.clock)+'.</p><div class="simList">'+btn('Preview Saturday evening','evening','','tonal block')+(S.night?btn('Advance to next stage','simAdvance','','primary block')+btn('Finish the night','simFinish','','tonal block'):'')+btn(S.outOfRange?'Restore connection':'Lose connection','simRange','','tonal block')+btn(Object.hasOwn(S,'napAlarmReport')?(S.napAlarmReport?'Remove nap alarm':'Report a five-minute nap alarm'):S.settings.alarm==null?'Report a 10:00 alarm':'Report no phone alarm','simAlarm','','tonal block')+btn('Restart at 02:00','simScene','late','tonal block')+btn('Preview a running night','simScene','running','tonal block')+btn('Preview morning recap','simScene','morning','tonal block')+'<a class="btn tonal block" href="https://github.com/Willzy12h/bedjet-android/releases/latest">Download Nocturne for Android</a><a class="btn tonal block" href="https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md">Android screen gallery</a>'+btn(S.refuseNext?'Cancel simulated refusal':'Decline next command','simRefuse','','tonal block')+btn('Preview widgets','simWidget','','tonal block')+btn('Close','back','','ghost block')+'</div>');
 function dismissSheet(){nav(r=>{r.overlay=null},null,true)}
 A.simScene=v=>{resetScene(v);S.morning=v==='morning';R=ROOT();NAV.list=[clone(R)];NAV.i=0;render()};
 A.simRange=()=>{if(!S.outOfRange)S.reportAt=S.clock;observed();S.outOfRange=!S.outOfRange;if(!S.outOfRange&&S.night)simulateMinute();dismissSheet()};
@@ -1697,7 +1710,7 @@ function durationResult(d){
  return Number(d.hours)*60+Number(d.minutes);
 }
 function finishLabel(minutes){
- const t=Math.floor(S.clock)+minutes;return ['Friday','Saturday','Sunday'][Math.floor(t/DAY)]+' at '+hhmm(t);
+ const t=Math.floor(S.clock)+minutes;const weekdays=sceneName==='evening'?['Saturday','Sunday','Monday']:['Friday','Saturday','Sunday'];return weekdays[Math.floor(t/DAY)]+' at '+hhmm(t);
 }
 let durationDraft;
 A.customDuration=()=>{
@@ -1712,7 +1725,7 @@ function durationFeedback(d){
 OVERLAYS.manualDuration=()=>{
  const d=durationDraft;if(!d)return sheet('<h2>Custom duration</h2>'+btn('Close','back'));
  const status=durationFeedback(d);
- return sheet('<h2>Custom duration</h2><div class="chips">'+radio('Duration','durationTab','length',d.tab==='length')+radio('Finish at','durationTab','finish',d.tab==='finish')+'</div><div class="durationFields">'+(d.tab==='finish'?'<label>Finish at<input type="time" data-duration="end" value="'+esc(d.end)+'"></label>':['hours','minutes'].map(k=>'<label>'+k[0].toUpperCase()+k.slice(1)+'<input inputmode="numeric" type="text" maxlength="2" data-duration="'+k+'" value="'+esc(d[k])+'"></label>').join(''))+'</div><p id="durationFeedback" aria-live="polite">'+esc(status.text)+'</p><div class="btn-row"><button class="btn tonal" data-a="back">Cancel</button><button class="btn primary" data-a="applyDuration" '+(status.ok?'':'disabled')+'>Apply</button></div>')
+ return sheet('<h2>Custom duration</h2><p>Maximum for these settings: '+durationLabel(maxDuration())+'</p><div class="chips">'+radio('Duration','durationTab','length',d.tab==='length')+radio('Finish at','durationTab','finish',d.tab==='finish')+'</div><div class="durationFields">'+(d.tab==='finish'?'<label>Finish at<input type="time" data-duration="end" value="'+esc(d.end)+'"></label>':['hours','minutes'].map(k=>'<label>'+k[0].toUpperCase()+k.slice(1)+'<input inputmode="numeric" type="text" maxlength="2" data-duration="'+k+'" value="'+esc(d[k])+'"></label>').join(''))+'</div><p id="durationFeedback" aria-live="polite">'+esc(status.text)+'</p><div class="btn-row"><button class="btn tonal" data-a="back">Cancel</button><button class="btn primary" data-a="applyDuration" '+(status.ok?'':'disabled')+'>Apply</button></div>')
 };
 A.durationTab=k=>{
  const d=durationDraft,total=durationResult(d);
@@ -1761,13 +1774,566 @@ PAGES.sleep=()=>{
  const n=S.nights[S.sleepSel]||S.nights[0],rows=S.nights.slice(0,14).map((r,i)=>'<button class="listrow" data-a="sleepSel" data-v="'+i+'"><span class="grow"><b>'+esc(r.date)+'</b><br><small>'+esc(r.profile)+'</small></span>'+esc(hhmm(r.bed)+'–'+hhmm(r.wake))+'</button>').join('');
  return topbar(R.tab==='settings'?'Settings':'Tonight')+pageHeading('Night history')+'<section class="module">'+blockHeading(n.date)+line('Profile',n.profile)+line('Programme start',hhmm(n.bed))+line('Wake',hhmm(n.wake))+line('End of programme',n.reviewEnd||'No standby report recorded')+(n.events||[]).map(([t,e])=>line(t,e)).join('')+line('Bedding',n.bedding&&n.bedding!=='Skip'?n.bedding:'Unspecified')+(n.feel?line('Check-in',({right:'Just right',hot:'Too hot',cold:'Too cold'})[n.feel]||n.feel):'')+(S.sleepSel===0?btn('Morning check-in','openOverlay','checkin','tonal block'):'')+'</section><div class="h-sec">Recent nights</div><div class="list">'+rows+'</div>'
 };
-document.addEventListener('DOMContentLoaded',()=>{
- const entry = clone(R);
- resetScene('late');
- R = entry;
- NAV.list = [clone(entry)];
- render();
- emit('ready');
-});
+const pulseKey = 'nocturne-step-width-v1';
+let pulseStyle = storage.get(pulseKey) === 'duration' ? 'duration' : 'equal';
+function pulseOptions() {
+  return '<div class="pulseOptions" role="group" aria-label="Graph style">'+
+    radio('Equal steps','graphStyle','equal',pulseStyle==='equal')+
+    radio('By duration','graphStyle','duration',pulseStyle==='duration')+'</div>';
+}
+function fanPercent(step) {
+  return ['off','wait'].includes(step.mode) ? 0 : clamp(step.fan,0,100);
+}
+function programmeLegend(segments) {
+  const groups=[];
+  segments.forEach((step,index)=>{
+    const colour=modeColor(step.mode,step.temp);
+    let group=groups.at(-1);
+    if (!group || group.mode!==step.mode || group.colour!==colour || group.numbers.length>=3) {
+      group={mode:step.mode,colour,numbers:[]};
+      groups.push(group);
+    }
+    group.numbers.push(step.active?'<strong>'+ (index+1) +'</strong>':String(index+1));
+  });
+  return '<figcaption class="programmeLegend">'+groups.map(g=>
+    '<span class="legendEntry"><i style="background:'+g.colour+'"></i><span>'+g.numbers.join(' · ')+' '+esc(MODES[g.mode].label)+'</span></span>'
+  ).join(' ')+'</figcaption>';
+}
+function softFanChart(steps, activeIndex = -1, mini = false) {
+  const segments = steps.map((s,i)=>({...s, active:i===activeIndex})).filter(s=>s.b>s.a);
+  if (!segments.length) return '';
+  const bars = segments.map(s=>({minutes:s.b-s.a,fan:fanPercent(s),colour:modeColor(s.mode,s.temp),active:s.active}));
+  const description = segments.map((s,i)=>(s.active?'Active · ':'')+'Step '+(i+1)+' · '+stageOutputName(s)+' · '+fanPercent(s)+'% fan, '+hhmm(s.a)+'–'+hhmm(s.b));
+  const cap=mini?'':'<div class="curveCap"><b>'+segments.length+(segments.length===1?' step':' steps')+'</b> · Height shows fan speed</div>';
+
+  return '<figure class="softCurve '+(mini?'mini':'')+'" aria-label="'+esc(description.join('. '))+'">'+cap+'<div class="curveRow"><span class="curveAxis"><span>100%</span><span>0%</span></span>'+drawStageBars(bars,pulseStyle)+'</div>'+(mini?'':programmeLegend(segments))+'</figure>';
+}
+{
+ let showAllNights=false;
+ const shortTime=t=>new Intl.DateTimeFormat('en-GB',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:'UTC'}).format(new Date(tod(t)*60000)).replace(/\s+/g,' ');
+ const namedDay=t=>['Friday','Saturday','Sunday','Monday'][(Math.floor(t/DAY)+(sceneName==='evening'?1:0))%4];
+ function setEvening(){
+   resetScene('evening'); S.clock=18*60+46;S.room=21.5;S.air=22.5;S.tonightProfile='p5';
+   const p=tonightProfile();p.middle.fanFrom=10;p.middle.fanTo=10;p.after=[step('cool',22,20,15)];
+   S.settings.alarmFrom='samsung';S.settings.alarm=600;S.presets.find(p=>p.id==='heat').temp=40;
+   render();
+ }
+ const prevReset=resetScene;
+ resetScene=function(scene){prevReset(scene); if(!S.presets.some(p=>p.id==='ext'))S.presets.push({id:'ext',mode:'ext',temp:30,fan:50,dur:150});render()};
+ const oldClock=renderClock;
+ renderClock=function(){
+   oldClock();
+   const air=S.outOfRange?'—':airValue(),room=S.outOfRange?'—':currentTemp(S.room);
+   const readings=els.screen.querySelector('.headerReadings');
+   if(readings){
+     readings.innerHTML='<span>Air <b>'+esc(air)+'</b></span><span>Room <b>'+esc(room)+'</b></span>';
+     readings.setAttribute('aria-label',S.outOfRange?'Temperature readings unavailable. Open BedJet report':'BedJet air '+air+', room '+room+'. Open BedJet report');
+   }
+ };
+ const oldShell=renderShell;
+ renderShell=function(){
+   oldShell();
+   els.screen.querySelector('.headEnd .simBtn').outerHTML='<button class="headerReadings" data-a="openOverlay" data-v="deviceReport"></button>';
+ };
+ function screenTitle(title,withConnection=false){
+   const status=S.outOfRange?'Out of reach':S.link==='sending'?'Sending…':'Connected';
+   return '<div class="bedsideTitle"><h1>'+title+'</h1>'+(withConnection?'<button class="linkStatus" data-a="openOverlay" data-v="deviceReport"><i class="'+(S.outOfRange?'away':'')+'"></i>BedJet · '+status+'</button>':'')+'</div>';
+ }
+ function sendingStageFans(){return S.link==='sending'&&S.sendingKind==='stageFans'}
+ function reportedStep(seq,acknowledged=false){
+   if(!S.night||S.outOfRange||(S.link==='sending'&&!acknowledged))return -1;
+   const report=S.bedjet,index=report.stepNumber-1,step=seq[index];
+   if(!step||S.clock<step.a||S.clock>=step.b||report.endsAt!==step.b)return -1;
+   const mode=stageOutputMode(step);
+   return report.mode===mode&&(mode==='off'||(step.temp===report.temp&&step.fan===report.fan))?index:-1;
+ }
+ // Stage changes belong to this plan. Middle steps remain individually addressable.
+ const pendingFans=new Map();
+ let editOwner,editSignature,fanTimer,fanFlight=null,fanStatus='';
+ function setFanStatus(message){
+   fanStatus=message;
+   const status=els.page.querySelector('.fanMessage');
+   if(status && status.textContent!==message)status.textContent=message;
+ }
+ function fanContext(){
+   const night=S.night,profile=night?night.profile:tonightProfile();
+   const seq=night?nightSegs():compile(tonightFanPlan(profile),Math.ceil(S.clock),wakeFor(profile).at);
+   const signature=night?'':JSON.stringify(profile);
+   if(editOwner!==(night||profile)||editSignature!==signature){pendingFans.clear();clearTimeout(fanTimer);fanTimer=null;fanFlight=null;fanStatus='';editOwner=night||profile;editSignature=signature}
+   return {night,profile,seq};
+ }
+ function canEditFan(step,activeIndex,night){
+   return step.b>step.a && !['off','wait'].includes(step.mode) &&
+     (!night || (activeIndex>=0 && S.clock<step.b));
+ }
+ function fanLadder(seq,activeIndex){
+   const {night,profile}=fanContext(),{fanMax}=profile.limits;
+   const rows=seq.map((step,index)=>{
+     const fan=fanPercent(step),key=fanStepKey(step,!!night),editing=canEditFan(step,activeIndex,night);
+     const value=pendingFans.get(key)??fanFlight?.get(key)??fan,title=period[step.phase]||step.phase;
+     const name='Step '+(index+1)+' '+title+' fan speed';
+     const rail=editing?'<input class="slider stageFan" type="range" '+(S.link==='sending'&&!sendingStageFans()?'disabled ':'')+'data-stagefan="'+esc(key)+'" data-in="fan-'+esc(key)+'" min="0" max="'+fanMax+'" step="5" value="'+value+'" aria-label="'+esc(name)+'" aria-valuetext="'+(value===0?'0 percent, off':value+' percent')+'" style="--fill:'+modeColor(step.mode,step.temp)+';--pct:'+(value/fanMax*100)+'%">':'<span class="fanRail" aria-hidden="true" style="--strength:'+fan+'%;--rail:'+modeColor(step.mode,step.temp)+'"></span>';
+     return '<div class="fanRow"><div><b>'+(index+1)+'. '+esc(title)+(index===activeIndex?' · Active':'')+'</b><small>'+hhmm(step.a)+'–'+hhmm(step.b)+' · '+esc(stepName(step))+'</small></div>'+rail+'<strong>'+(editing?value:fan)+'%</strong></div>';
+   }).join('');
+   const note=fanStatus || (night&&activeIndex<0?'Waiting for a matching BedJet report.':'0% turns airflow off for this step.');
+   return '<div class="fanBreakdown"><p class="fanHint"><span aria-hidden="true">Waiting for a matching BedJet report.</span><span class="fanMessage" role="status" aria-live="polite">'+esc(note)+'</span></p>'+rows+'</div>';
+ }
+ function validFan(step,value,profile,night,idx){
+   return step && canEditFan(step,idx,night) && Number.isInteger(value) && value%5===0 &&
+     (value===0||value>=profile.limits.fanMin) && value<=profile.limits.fanMax &&
+     (value===0||step.mode!=='heat'||step.b-Math.max(step.a,night?S.clock:step.a)<=maxDuration(step.mode,step.temp,value));
+ }
+ function scheduleFans(){
+   if(fanFlight||fanTimer!=null||!pendingFans.size)return;
+   fanTimer=setTimeout(()=>{fanTimer=null;flushFans()},100);
+ }
+ function flushFans(){
+   const {night,profile,seq}=fanContext();
+   if(!night||fanFlight||!pendingFans.size)return;
+   const fail=message=>{pendingFans.clear();fanFlight=null;setFanStatus(message);render()};
+   const index=reportedStep(seq);
+   if(index<0)return fail('Change unconfirmed');
+   const batch=new Map(pendingFans);
+   pendingFans.clear();fanFlight=batch;
+   const accepted=send('',()=>{
+     if(S.night!==night||fanFlight!==batch)return;
+     const current=nightSegs(),active=reportedStep(current,true);
+     const edits=[...batch].map(([key,value])=>({key,value,index:current.findIndex(step=>fanStepKey(step,true)===key)}));
+     if(active<0 || edits.some(edit=>!validFan(current[edit.index],edit.value,profile,night,active)))return fail('Programme changed · check this step');
+     night.liveFanSteps={...night.liveFanSteps,...Object.fromEntries(batch)};
+     const live=edits.find(edit=>edit.index===active);
+     if(live)simulateStageReport(S.bedjet,{...current[active],fan:live.value},active+1);
+     fanFlight=null;
+     if(!pendingFans.size){
+       const last=edits.at(-1);
+       setFanStatus(edits.length>1?'Steps updated':'Step '+(last.index+1)+(last.index===active?' updated · ':' saved · ')+last.value+'%');
+     }
+     scheduleFans();
+   },true,'stageFans',message=>{if(S.night===night&&fanFlight===batch)fail(message)});
+   if(!accepted)fail('Change unconfirmed');
+ }
+ document.addEventListener('input',e=>{
+   const el=e.target,key=el.dataset.stagefan;if(!key)return;
+   const {night,profile,seq}=fanContext(),idx=reportedStep(seq,sendingStageFans());
+   const index=seq.findIndex(s=>fanStepKey(s,!!night)===key),step=seq[index];
+   if(!step||!canEditFan(step,idx,night))return;
+   let value=Number(el.value);
+   if(value>0&&value<profile.limits.fanMin)
+     value=(pendingFans.get(key)??fanFlight?.get(key)??step.fan)===0?profile.limits.fanMin:0;
+   if(!validFan(step,value,profile,night,idx)){
+     value=pendingFans.get(key)??fanFlight?.get(key)??step.fan;
+     setFanStatus('Outside the limits for this step');
+   }else if(!night){
+     const plan=tonightFanPlan(profile);
+     S.tonightFanEdits={signature:JSON.stringify(profile),values:{...plan.fanSteps,[key]:value}};
+     setFanStatus('Step '+(index+1)+' saved · '+value+'%');
+   }else{
+     pendingFans.set(key,value);
+     setFanStatus('Updating step '+(index+1)+'…');scheduleFans();
+   }
+   el.value=value;
+   el.style.setProperty('--pct',(value/Math.max(1,Number(el.max))*100)+'%');
+   el.setAttribute('aria-valuetext',value===0?'0 percent, off':value+' percent');
+   el.closest('.fanRow').querySelector('strong').textContent=value+'%';
+   if(!night&&!S.dragging)render();
+ });
+ A.graphStyle=v=>{if(!['equal','duration'].includes(v))return;pulseStyle=v;storage.set(pulseKey,v);render();els.page.querySelector('.pulseOptions [aria-pressed="true"]')?.focus({preventScroll:true})};
+ A.evening=setEvening;
+ const freshNap=()=>({startMode:'now',endMode:'duration',minutes:90,start:null,end:null});
+ const nowMinute=()=>Math.floor(S.clock);
+ const napLabel=t=>namedDay(t)+' '+shortTime(t);
+ const alarmForNap=()=>Object.hasOwn(S,'napAlarmReport')?S.napAlarmReport:
+   S.settings.alarm==null?null:{time:nightAbs(S.settings.alarm),source:S.settings.alarmFrom};
+ const rangeFor=plan=>resolveNap(plan,nowMinute(),alarmForNap(),CLOCK_MAX);
+ let napDraft;
+ function alarmOffer(d){
+   const a=alarmForNap(),start=d.startMode==='now'?nowMinute():d.start;
+   if(!a||start==null||a.time<=start||a.time>CLOCK_MAX)return null;
+   return a;
+ }
+ function napSummary(plan){
+   const r=rangeFor(plan);
+   return r.error||napLabel(r.start)+' – '+(Math.floor(r.start/DAY)===Math.floor(r.end/DAY)?shortTime(r.end):napLabel(r.end))+' · '+durationLabel(r.minutes);
+ }
+ function startNapRun(plan,owner,scheduled=false){
+   const r=rangeFor(plan);
+   if(r.error)return toast(r.error);
+   if(S.night!==owner)return toast('The night programme changed. Review the nap again.');
+   send('',()=>{
+     if(S.night!==owner||nowMinute()>=r.end||(scheduled&&(activePreset()||S.bedjet.mode!=='off'))){
+       toast('The nap could not start. Review the current BedJet state.');return;
+     }
+     if(plan.endMode==='alarm'&&rangeFor(plan).error){toast('The alarm changed. Review the nap again.');return}
+     stopNight();S.bedjet={mode:'cool',temp:22,fan:30,endsAt:r.end,nap:true,napAlarmAt:plan.endMode==='alarm'?r.end:null};
+     S.napPlan=freshNap();toast('Nap started until '+shortTime(r.end)+'.');
+   },true);
+ }
+ OVERLAYS.napToNight=()=>dialog('<h2>End nap and start tonight’s programme?</h2><p>Your night programme will take over from this nap.</p>'+btn('Keep nap running','back','','tonal block')+btn('End nap and start night','confirmNapToNight','','primary block'));
+ A.confirmNapToNight=()=>{
+   const owner=S.napToNightOwner;S.napToNightOwner=null;dismissSheet();
+   if(runningNap()&&S.bedjet===owner)startNight(false,owner);
+ };
+ A.endNap=()=>{
+   if(!runningNap())return;
+   const owner=S.bedjet;
+   send('Nap ended',()=>{
+     if(!runningNap()||S.bedjet!==owner)return false;
+     S.bedjet={...owner,mode:'off',fan:0,endsAt:null,nap:false,napAlarmAt:null};
+   });
+ };
+ const replaceProgramme=A.replaceNight;
+ A.replaceNight=()=>{if(R.overlay.kind!=='nap')return replaceProgramme();const confirmation=S.napConfirmation;dismissSheet();if(confirmation)startNapRun(confirmation.plan,confirmation.owner)};
+ A.napStart=()=>{
+   const plan={...(S.napPlan||freshNap())},r=rangeFor(plan);
+   if(r.error)return toast(r.error);
+   if(r.start>nowMinute()){S.queuedNap=plan;render();return toast('Nap scheduled for '+shortTime(r.start)+'.')}
+   if(S.night){S.napConfirmation={owner:S.night,plan};return open({k:'leaveNight',kind:'nap',value:'a nap'})}
+   startNapRun(plan,null);
+ };
+ const advanceClock=advanceTo;
+ advanceTo=t=>{
+   advanceClock(t);
+   const plan=S.queuedNap;
+   if(!plan||nowMinute()<plan.start)return;
+   S.queuedNap=null;
+   if(nowMinute()!==plan.start||S.night||activePreset()||S.bedjet.mode!=='off'||S.outOfRange||S.link==='sending'||rangeFor(plan).error){
+     S.napPlan=freshNap();render();return;
+   }
+   startNapRun(plan,null,true);
+ };
+ A.cancelNap=()=>{S.queuedNap=null;S.napPlan=freshNap();render();toast('Scheduled nap cancelled.')};
+ A.jumpNap=()=>{const plan=S.queuedNap;dismissSheet();if(plan)advanceTo(plan.start)};
+ const clockSim=OVERLAYS.sim;
+ OVERLAYS.sim=()=>clockSim().replace('<div class="simList">','<div class="simList">'+(S.queuedNap?btn('Advance to scheduled nap','jumpNap','','primary block'):''));
+ A.editNap=()=>{napDraft={...(S.queuedNap||S.napPlan||freshNap())};open({k:'napEditor'})};
+ function napTimeField(label,key,at){
+   return '<label>'+label+'<input type="time" data-nap="'+key+'" value="'+(Number.isInteger(at)?hhmm(at):'')+'"></label>';
+ }
+ function napAlarmDescription(alarm){
+   if(!alarm)return alarmForNap()?'No phone alarm after the selected start.':'No phone alarm reported';
+   const start=napDraft.startMode==='now'?nowMinute():napDraft.start;
+   return ALARM_APPS[alarm.source].name+' · '+shortTime(alarm.time)+' · '+durationLabel(alarm.time-start)+' after start';
+ }
+ OVERLAYS.napEditor=()=>{
+   const d=napDraft,r=rangeFor(d),alarm=alarmOffer(d);
+   const saveLabel=S.queuedNap?(r.start>nowMinute()?'Update schedule':'Save for immediate start'):'Save nap';
+   const starts=radio('Now','napMode','now',d.startMode==='now')+radio('At a time','napMode','at',d.startMode==='at');
+   const endAlarm='<button class="chip'+(d.endMode==='alarm'?' on':'')+'" data-a="napMode" data-v="alarm" aria-pressed="'+(d.endMode==='alarm')+'" aria-describedby="napAlarmStatus" '+(alarm?'':'disabled')+'>Use phone alarm</button>';
+   const ends=radio('Duration','napMode','duration',d.endMode==='duration')+radio('At a time','napMode','end',d.endMode==='end')+endAlarm;
+   const mins='<div class="chips">'+[30,60,90,120].map(m=>radio(m+' min','napPreset',m,Number(d.minutes)===m)).join('')+'</div><label>Custom minutes<input inputmode="numeric" type="text" maxlength="3" data-nap="minutes" value="'+esc(String(d.minutes))+'"></label>';
+   return sheet('<h2>Edit nap</h2><div class="napEditor"><fieldset><legend>Start</legend><div class="chips">'+starts+'</div>'+(d.startMode==='at'?napTimeField('Start time','start',d.start):'')+'</fieldset><fieldset><legend>End</legend><div class="chips napEndModes">'+ends+'</div><p id="napAlarmStatus" class="small muted" aria-live="polite">'+esc(napAlarmDescription(alarm))+'</p>'+(d.endMode==='duration'?mins:d.endMode==='end'?napTimeField('End time','end',d.end):'')+'</fieldset><p class="napPreview" aria-live="polite">'+esc(napSummary(d))+'</p><div class="btn-row">'+btn('Cancel','back','','tonal')+'<button class="btn primary" data-a="saveNap" '+(r.error?'disabled':'')+'>'+saveLabel+'</button></div></div>');
+ };
+ A.napMode=v=>{
+   const d=napDraft;
+   if(v==='now'||v==='at'){d.startMode=v;if(v==='at'&&(d.start==null||d.start<nowMinute()))d.start=nowMinute()+15}
+   else if(v==='alarm'){const a=alarmOffer(d);if(!a)return;d.endMode=v;d.end=a.time;d.source=a.source}
+   else{d.endMode=v;if(v==='end'&&d.end==null)d.end=(d.startMode==='now'?nowMinute():d.start)+(Number(d.minutes)||90)}
+   render();
+ };
+ A.napPreset=v=>{napDraft.minutes=Number(v);render()};
+ document.addEventListener('input',e=>{
+   const k=e.target.dataset.nap;if(!k||!napDraft)return;
+   if(k==='minutes')napDraft.minutes=e.target.value;
+   else napDraft[k]=napClockTime(e.target.value,k==='start'||napDraft.startMode==='now'?nowMinute():napDraft.start??nowMinute());
+   const editor=els.overlay.querySelector('.napEditor');if(!editor)return;
+   editor.querySelector('.napPreview').textContent=napSummary(napDraft);
+   const save=editor.querySelector('[data-a="saveNap"]'),range=rangeFor(napDraft);
+   save.disabled=!!range.error;
+   if(S.queuedNap)save.textContent=range.start>nowMinute()?'Update schedule':'Save for immediate start';
+   const alarm=alarmOffer(napDraft);
+   editor.querySelector('[data-v="alarm"]').disabled=!alarm;
+   editor.querySelector('#napAlarmStatus').textContent=napAlarmDescription(alarm);
+   if(k==='minutes')editor.querySelectorAll('[data-a="napPreset"]').forEach(b=>{const on=Number(b.dataset.v)===Number(napDraft.minutes);b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)});
+ });
+ A.saveNap=()=>{
+   const r=rangeFor(napDraft);if(r.error)return;
+   S.napPlan={...napDraft};
+   S.queuedNap=S.queuedNap&&r.start>nowMinute()?{...napDraft}:null;
+   dismissSheet();toast(S.queuedNap?'Nap schedule updated.':'Nap plan saved.');
+ };
+ function napCard(){
+   const plan=S.queuedNap||S.napPlan||freshNap(),r=rangeFor(plan),running=S.bedjet.nap&&S.bedjet.mode!=='off'&&!S.night;
+   const title=S.queuedNap?'Scheduled nap':running?(S.outOfRange?'Nap status unknown':'Nap running'):'Quick nap';
+   const alarmAt=running?(S.bedjet.napAlarmAt===S.bedjet.endsAt?S.bedjet.napAlarmAt:null):plan.endMode==='alarm'?plan.end:null;
+   const alarmSelected=Number.isInteger(alarmAt);
+   const alarmTime=alarmSelected&&(Math.floor(alarmAt/DAY)===Math.floor(S.clock/DAY)?shortTime(alarmAt):napLabel(alarmAt));
+   const summary=alarmSelected?(running||r.error?'Saved phone alarm':'Phone alarm')+' · '+alarmTime:
+     running?'Planned end · '+napLabel(S.bedjet.endsAt):S.napPlan?napSummary(plan):durationLabel(plan.minutes);
+   let detail='';
+   if(alarmSelected&&!running)detail=r.error||((plan.startMode==='at'?'Starts '+napLabel(r.start)+' · ':'')+durationLabel(r.minutes));
+   if(!alarmSelected&&!running&&!S.queuedNap){const offer=alarmOffer(plan);if(offer)detail='Available alarm · '+shortTime(offer.time)}
+   const actions=S.queuedNap?smallLink('Cancel nap','cancelNap'):running?smallLink('Remote','tab','remote'):r.error?'':btn(r.start>nowMinute()?'Schedule nap':'Start nap','napStart','','tonal');
+   return '<section class="module napCard"><span class="napSymbol">'+svg('moon')+'</span><div class="napCopy"><h2>'+title+'</h2><span'+(alarmSelected?' class="chosenAlarm"':'')+'>'+esc(summary)+'</span>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div><div class="napActions">'+(running?'':smallLink('Edit','editNap'))+actions+'</div></section>';
+ }
+ const simAlarmToggle=A.simAlarm;
+ A.simAlarm=()=>{
+   if(!Object.hasOwn(S,'napAlarmReport'))return simAlarmToggle();
+   S.napAlarmReport=S.napAlarmReport?null:{time:nowMinute()+5,source:'whitenoise'};
+   dismissSheet();
+ };
+ OVERLAYS.savedPresets=()=>sheet('<h2>Saved presets</h2><div class="presetGrid">'+S.presets.filter(p=>p.id!=='off').map(p=>'<button class="quick" data-mode="'+esc(p.mode||p.id)+'" data-a="savedPreset" data-v="'+esc(p.id)+'">'+presetIcon(p.id)+'<b>'+esc(p.id==='boost'?'Boost':MODES[p.mode].label)+'</b></button>').join('')+'</div>'+btn(S.editPresets?'Done editing':'Edit presets','toggleEditPresets','','tonal block')+btn('Close','back','','ghost block'));
+ A.savedPreset=id=>{dismissSheet();A.preset(id)};
+ A.showPresets=()=>{S.editPresets=false;open({k:'savedPresets'})};
+ // A quick preset is an ordered list of timed remote steps.
+ const presetsKey='nocturne-custom-presets-v1';
+ const maxPresetSteps=32;
+ const sequenceModes=['turbo','heat','ext','cool','dry','wait'];
+ const activePreset=()=>!S.night&&!!S.bedjet.presetName&&S.bedjet.endsAt!=null;
+ const presetModeName=m=>m==='wait'?'Fan off':MODES[m].label;
+ const presetStepName=s=>s.fan===0?'Fan off':presetModeName(s.mode);
+ const defaultStep=m=>m==='wait'?step('wait',null,0,10):step(m,m==='turbo'?43:m==='heat'||m==='ext'?32:22,m==='turbo'?100:30,m==='turbo'?10:30);
+ function stepError(s){
+   if(!s||!sequenceModes.includes(s.mode))return 'Choose an operating mode.';
+   if(!Number.isInteger(s.dur)||s.dur<1)return 'Enter a duration in whole minutes.';
+   if(s.mode==='wait' && (s.fan!==0||s.temp!==null))return 'Choose a fan-off step.';
+   const mode=MODES[s.mode];
+   if(s.mode!=='wait' && (!Number.isInteger(s.temp)||s.temp<mode.min||s.temp>mode.max))return 'Choose a whole-degree target within the mode’s range.';
+   if(!Number.isInteger(s.fan)||s.fan<0||s.fan>100||s.fan%5)return 'Choose a fan speed in increments of 5%.';
+   if(s.mode==='turbo'&&(s.fan!==100||s.dur!==10))return 'Turbo runs for 10 minutes at 43 °C and 100%.';
+   const limit=maxDuration(stageOutputMode(s),s.temp,s.fan);
+   return s.dur>limit?'Shorten this step to '+durationLabel(limit)+' or less.':'';
+ }
+ function presetError(preset){
+   if(!preset?.name?.trim()||preset.name.length>60)return 'Give your preset a name of up to 60 characters.';
+   if(!Array.isArray(preset.steps)||preset.steps.length<1||preset.steps.length>maxPresetSteps)return 'Choose between 1 and 32 steps.';
+   let previous,continuousMinutes=0;
+   for(const [index,s] of preset.steps.entries()){
+     const prefix='Step '+(index+1)+' · ',error=stepError(s);
+     if(error)return prefix+error;
+     const mode=stageOutputMode(s);
+     const same=previous&&stageOutputMode(previous)===mode&&previous.temp===s.temp&&previous.fan===s.fan;
+     continuousMinutes=same?continuousMinutes+s.dur:s.dur;
+     if((mode==='heat'||mode==='turbo')&&continuousMinutes>maxDuration(mode,s.temp,s.fan))
+       return prefix+'Shorten the uninterrupted '+MODES[mode].label+' run.';
+     previous=s;
+   }
+   return '';
+ }
+ const stored=storage.get(presetsKey);
+ let customPresets=Array.isArray(stored)?stored.filter(p=>p&&typeof p.id==='string'&&p.id.trim()&&p.id.length<=128&&typeof p.name==='string'&&Array.isArray(p.steps)&&!presetError(p)):[];
+ let presetDraft,editingStep=0,replacement=null;
+ const presetById=id=>customPresets.find(p=>p.id===id);
+ const sequenceTime=p=>p.steps.reduce((sum,s)=>sum+s.dur,0);
+ const describeSteps=p=>p.steps.map(s=>presetStepName(s)+' '+durationLabel(s.dur)).join(' → ');
+ function examplePreset(quiet){return {id:'',name:quiet?'Turbo, rest and cool':'Turbo then cool',steps:quiet?[defaultStep('turbo'),defaultStep('wait'),defaultStep('cool')]:[defaultStep('turbo'),defaultStep('cool')]}}
+ function editCustom(id){
+   const existing=presetById(id);
+   presetDraft=existing?clone(existing):['example','quiet'].includes(id)?examplePreset(id==='quiet'):{name:'',id:'',steps:[defaultStep('cool')]};
+   editingStep=id==='quiet'?2:0;swapOverlay({k:'customPresetEditor'});
+ }
+ A.editCustom=editCustom;
+ function saveCollection(list){
+   try{localStorage.setItem(presetsKey,JSON.stringify(list));customPresets=list;return true}
+   catch{toast('Could not save presets in this browser.');return false}
+ }
+ A.saveCustom=()=>{
+   if(!presetDraft||presetError(presetDraft))return;
+   const p=clone(presetDraft);p.name=p.name.trim();
+   const exists=!!p.id;if(!exists)p.id=crypto.randomUUID();
+   if(!saveCollection(exists?customPresets.map(o=>o.id===p.id?p:o):[...customPresets,p]))return;
+   swapOverlay({k:'savedPresets'});toast('Preset saved.');
+ };
+ A.removeCustom=id=>{const p=presetById(id);if(p)swapOverlay({k:'deleteCustom',id})};
+ OVERLAYS.deleteCustom=o=>dialog('<h2>Delete '+esc(presetById(o.id)?.name||'preset')+'?</h2>'+btn('Keep preset','showPresetList','','tonal block')+btn('Delete preset','deleteCustom',o.id,'primary block'));
+ A.deleteCustom=id=>{if(saveCollection(customPresets.filter(p=>p.id!==id)))A.showPresetList()};
+ A.showPresetList=()=>swapOverlay({k:'savedPresets'});
+ function stepSummary(s){return s.fan===0?'0% fan':temp(s.temp)+' · '+s.fan+'% fan'}
+ function editorRow(s,i){
+   const active=i===editingStep;
+   const title='<button type="button" class="sequenceRowTitle" data-a="selectCustomStep" data-v="'+i+'" aria-expanded="'+active+'"><span class="stepNum">'+(i+1)+'</span><span><b>'+esc(presetStepName(s))+'</b><small>'+esc(stepSummary(s))+'</small></span><strong>'+esc(durationLabel(Number(s.dur)||0))+'</strong><i class="chevron"></i></button>';
+   if(!active)return '<section class="sequenceRow">'+title+'</section>';
+   const modes='<div class="modeSet" role="group" aria-label="Step mode">'+sequenceModes.map(m=>'<button class="runMode '+(s.mode===m?'selected':'')+'" aria-pressed="'+(s.mode===m)+'" data-mode="'+(m==='wait'?'off':m)+'" data-a="customStepMode" data-v="'+m+'">'+modeIcon(m)+'<span>'+presetModeName(m)+'</span></button>').join('')+'</div>';
+   const adjustable=s.mode!=='wait'&&s.mode!=='turbo',mode=MODES[s.mode];
+   const controls=adjustable?slider('presetTarget','Target temperature',s.temp,mode.min,Math.floor(mode.max),1,'temp',{fill:heatColour(s.temp),ends:[temp(mode.min),temp(Math.floor(mode.max))]})+
+     slider('presetAirflow','Fan speed',s.fan,0,100,5,'presetFan',{ends:['Off','100%']}):'';
+   const duration=s.mode==='turbo'?'':'<div class="presetDuration"><label>Duration <span><input type="number" inputmode="numeric" min="1" step="1" data-custom-field="dur" value="'+esc(s.dur??'')+'"> min</span></label></div>';
+   return '<section class="sequenceRow active">'+title+'<div class="sequenceFields">'+modes+controls+duration+'</div><div class="sequenceTools">'+(i>0?smallLink('Move up','moveCustom','-1'):'')+(i<presetDraft.steps.length-1?smallLink('Move down','moveCustom','1'):'')+(presetDraft.steps.length>1?smallLink('Remove step','dropCustomStep'):'')+'</div></section>';
+ }
+ A.customStepMode=m=>{
+   if(!sequenceModes.includes(m)||!presetDraft)return;
+   const previous=presetDraft.steps[editingStep];
+   if(previous.mode===m)return;
+   const next=defaultStep(m);
+   if(m!=='turbo'){
+     next.dur=previous.dur;
+     if(m!=='wait'&&previous.mode!=='wait'){
+       next.temp=clamp(Math.round(previous.temp),MODES[m].min,Math.floor(MODES[m].max));
+       next.fan=previous.fan;
+     }
+   }
+   presetDraft.steps[editingStep]=next;render();
+   els.overlay.querySelector('.runMode.selected')?.focus({preventScroll:true});
+ };
+ FMT.presetFan=v=>Number(v)===0?'0% · Off':v+'%';
+ function refreshPresetFields(){
+   const err=presetError(presetDraft);
+   const s=presetDraft.steps[editingStep];
+   els.overlay.querySelector('[data-a="saveCustom"]').disabled=!!err;
+   els.overlay.querySelector('.sequenceFeedback').textContent=err||'Total · '+durationLabel(sequenceTime(presetDraft));
+   const heading=els.overlay.querySelector('.sequenceRow.active .sequenceRowTitle');
+   if(!heading)return;
+   heading.querySelector('b').textContent=presetStepName(s);
+   heading.querySelector('small').textContent=stepSummary(s);
+   heading.querySelector('strong').textContent=s.dur==null?'—':durationLabel(s.dur);
+ }
+ IN.presetTarget=v=>{
+   const step=presetDraft.steps[editingStep];step.temp=Number(v);
+   els.overlay.querySelector('[data-in="presetTarget"]').style.setProperty('--fill',heatColour(step.temp));refreshPresetFields();
+ };
+ IN.presetAirflow=v=>{presetDraft.steps[editingStep].fan=Number(v);refreshPresetFields()};
+ OVERLAYS.customPresetEditor=()=>{
+   if(!presetDraft)return OVERLAYS.savedPresets();
+   const err=presetError(presetDraft);
+   return sheet('<h2>'+(presetDraft.id?'Edit preset':'New preset')+'</h2><div class="sequenceEditor"><label>Preset name<input maxlength="60" type="text" data-custom-field="name" placeholder="e.g. After a run" value="'+esc(presetDraft.name)+'"></label><div class="sequenceSteps">'+presetDraft.steps.map(editorRow).join('')+'</div>'+(presetDraft.steps.length<maxPresetSteps?btn('Add step','addCustomStep','','tonal'):'<p class="small muted">32-step limit reached</p>')+'<p class="sequenceFeedback small" role="status">'+esc(err||'Total · '+durationLabel(sequenceTime(presetDraft)))+'</p><div class="btn-row">'+btn('Cancel','showPresetList','','tonal')+'<button class="btn primary" data-a="saveCustom" '+(err?'disabled':'')+'>Save preset</button></div>'+(presetDraft.id?smallLink('Delete preset','removeCustom',presetDraft.id):'')+'</div>');
+ };
+ A.selectCustomStep=v=>{editingStep=editingStep===Number(v)?-1:Number(v);render()};
+ A.addCustomStep=()=>{if(presetDraft.steps.length>=maxPresetSteps)return;presetDraft.steps.push(defaultStep('cool'));editingStep=presetDraft.steps.length-1;render();els.overlay.querySelector('.sequenceRow.active')?.scrollIntoView({block:'nearest'})};
+ A.dropCustomStep=()=>{if(presetDraft.steps.length<2)return;presetDraft.steps.splice(editingStep,1);editingStep=Math.min(editingStep,presetDraft.steps.length-1);render()};
+ A.moveCustom=v=>{const j=editingStep+Number(v),steps=presetDraft.steps;if(j<0||j>=steps.length)return;[steps[j],steps[editingStep]]=[steps[editingStep],steps[j]];editingStep=j;render()};
+ document.addEventListener('input',e=>{
+   const key=e.target.dataset.customField;if(!key||!presetDraft||R.overlay?.k!=='customPresetEditor')return;
+   const s=presetDraft.steps[editingStep],value=e.target.value;
+   if(key==='name')presetDraft.name=value;
+   else if(key==='dur'&&s)s.dur=value===''?null:Number(value);
+   refreshPresetFields();
+ });
+ const builtInPresets=OVERLAYS.savedPresets;
+ OVERLAYS.savedPresets=()=>{
+   const mine=customPresets.map(p=>'<article class="personalPreset"><div><b>'+esc(p.name)+'</b><small>'+esc(describeSteps(p))+'</small></div><div>'+smallLink('Edit','editCustom',p.id)+btn('Run','runCustom',p.id,'tonal')+'</div></article>').join('');
+   return builtInPresets().replace('<div class="presetGrid">','<div class="myPresets"><div class="planHead"><h3>My presets</h3>'+smallLink('New preset','editCustom')+'</div>'+mine+(mine?'':'<button class="examplePreset" data-a="editCustom" data-v="example">Try Turbo then cool <small>10 min Turbo · 30 min Cool</small></button>')+'</div><h3>Built-in presets</h3><div class="presetGrid">');
+ };
+ function startCustom(p,owner,device){
+   if(!p||presetError(p)||S.night!==owner||S.bedjet!==device)return;
+   if(S.outOfRange||S.link==='sending')return toast(S.outOfRange?'BedJet out of reach.':'A request is pending.');
+   if(S.clock+sequenceTime(p)>CLOCK_MAX)return toast('This sequence ends after the simulator closes at noon.');
+   const plan=clone(p);
+   dismissSheet();
+   send('Preset started',()=>{
+     if(S.night!==owner||S.bedjet!==device)return false;
+     let end=Math.floor(S.clock);
+     const runs=plan.steps.map((s,i)=>{
+       end+=s.dur;
+       return {...s,mode:stageOutputMode(s),endsAt:end,presetName:plan.name,stepNumber:i+1,stepCount:plan.steps.length};
+     });
+     stopNight();S.bedjet={...runs[0],queue:runs.slice(1),then:null};
+     if(runs[0].mode!=='off')Object.assign(S.remote,{mode:runs[0].mode,temp:runs[0].temp,fan:runs[0].fan,runFor:runs[0].dur});
+   });
+ }
+ A.runCustom=id=>{
+   const p=presetById(id);if(!p)return;
+   if(S.night||activePreset()||S.bedjet.mode!=='off'){
+     replacement={p,owner:S.night,device:S.bedjet};return swapOverlay({k:'replaceWithPreset'});
+   }
+   startCustom(p,null,S.bedjet);
+ };
+ OVERLAYS.replaceWithPreset=()=>dialog('<h2>Start '+esc(replacement?.p.name||'preset')+'?</h2><p>This will end '+(S.night?'the night programme':runningNap()?'the nap':'the current run')+'.</p>'+btn('Keep running','showPresetList','','tonal block')+btn('End and start preset','confirmCustom','','primary block'));
+ A.confirmCustom=()=>{if(!replacement)return;const {p,owner,device}=replacement;replacement=null;if(S.night!==owner||S.bedjet!==device){A.showPresetList();return toast('The running step changed. Review the preset again.')}startCustom(p,owner,device)};
+ const presetSim=OVERLAYS.sim;
+ OVERLAYS.sim=()=>presetSim().replace('<div class="simList">','<div class="simList">'+(activePreset()?btn('Advance to end of preset step','advancePreset','','tonal block'):''));
+ A.advancePreset=()=>{const d=S.bedjet;dismissSheet();if(activePreset())advanceTo(d.endsAt)};
+
+ PAGES.tonight_home=()=>{
+  const n=S.night,p=n?n.profile:tonightProfile(),w=n?n.wake:wakeFor(p).at,seq=n?nightSegs():compile(tonightFanPlan(p),Math.ceil(S.clock),w);
+  const idx=reportedStep(seq,sendingStageFans()),cur=seq[idx],end=planEnd(seq);
+  if(n)observed();
+  const nap=runningNap(),morning=!n&&!nap&&S.morning;
+  const title=n?(cur?(period[cur.phase]||cur.phase):'Current step unknown'):shortTime(w);
+  const source=n?(cur?'<span class="liveStageMode"><span aria-hidden="true">'+esc(stepName(cur))+'</span><span>'+esc(stageOutputName(cur))+'</span></span> · <span class="liveFanReadout"><span>'+(cur.fan===0?'Fan off until '+shortTime(cur.b):cur.fan+'% fan')+'</span></span>':'Waiting for a device report'):esc(alarmInfo(p,w));
+  const hero='<section class="noctHero"><div class="heroContent"><div class="herotag">'+(n?(cur?'Running · Step '+(idx+1)+' of '+seq.length:'Night programme'):'Wake target · '+source)+'</div><h2 class="wakeTime">'+esc(title)+(!n?' <small>'+namedDay(w)+'</small>':'')+'</h2>'+(n?'<p>'+source+'</p><p class="liveWake">Wake · '+namedDay(w)+' '+shortTime(w)+'</p>':'')+'<div class="heroActions">'+(n?btn('Adjust','openOverlay','temporary','primary')+btn('End night','openOverlay','endNight','glassBtn'):btn('Start night','startNight','','primary')+btn('Change wake','openOverlay','wake','glassBtn'))+'</div></div></section>';
+  const info='<section class="module chartPanel pulsePanel"><div class="planHead"><div><small>Night programme</small><h2>'+esc(p.name)+'</h2></div>'+(!n?smallLink('Change','openOverlay','pickProfile'):'')+'</div>'+programmeChart(seq,idx)+'<div class="chartFoot"><span>'+esc(stepName(p.middle))+' · Off '+namedDay(end)+' '+shortTime(end)+'</span><button data-a="expandPlan" aria-expanded="'+expanded+'">Stage breakdown <i class="chevron"></i></button></div>'+(expanded?pulseOptions()+fanLadder(seq,idx):'')+'</section>';
+  const napHero=nap?'<section class="noctHero"><div class="heroContent"><div class="herotag">'+(S.outOfRange?'Nap status unknown · planned end':'Nap running · ends at')+'</div><h2 class="wakeTime">'+shortTime(S.bedjet.endsAt)+'</h2><p>'+namedDay(S.bedjet.endsAt)+(S.bedjet.napAlarmAt===S.bedjet.endsAt?' · Phone alarm':'')+'</p><p class="liveWake">Tonight’s wake · '+napLabel(w)+'</p><div class="heroActions">'+btn('End nap','endNap','','primary')+btn('Start night','startNight','','glassBtn')+'</div></div></section>':'';
+  return screenTitle('Tonight',true)+'<div class="tonightStack">'+(nap?napHero:morning?recapHero():hero)+(morning?'<section class="module">'+blockHeading('Overnight activity')+(S.nights[0].events||[]).map(([t,e])=>line(t,e)).join('')+'</section>':info)+(nap?'':napCard())+'</div>';
+ };
+ const oldRemote=PAGES.remote_home;
+ PAGES.remote_home=()=>{
+   const modes='<section class="module remoteModes">'+blockHeading('Operating mode',smallLink('Saved presets','showPresets'))+modeButtons()+'<div class="boostSummary">'+modeIcon('boost')+'<div><b>Boost</b><small>'+esc(boostSummary())+'</small></div>'+smallLink('Details','openOverlay','boostDetails')+'</div></section>';
+   if(S.night){
+     const seq=nightSegs(),idx=reportedStep(seq,sendingStageFans()),cur=seq[idx];
+     const status=cur?'Running · Step '+(idx+1)+' of '+seq.length:'Night programme';
+     const state=cur?stageOutputName(cur):'Current step unknown';
+     const facts=cur?(fanPercent(cur)?fanPercent(cur)+'% fan':'Fan off until '+shortTime(cur.b)):'Waiting for a device report';
+     return screenTitle('Remote')+'<div class="remoteLive"><section class="module liveStep"><small>'+status+'</small><h2>'+esc(state)+'</h2><p>'+esc(facts)+'</p>'+smallLink('Temporary change','openOverlay','temporary')+'</section>'+modes+'</div>';
+   }
+   const device=S.bedjet;
+   if(activePreset()){
+     const current=!S.outOfRange&&S.link!=='sending';
+     const status=current?'Preset · Step '+device.stepNumber+' of '+device.stepCount:'Preset';
+     const title=current?device.presetName:'Preset status unknown';
+     const detail=!current?'Waiting for a device report.':(device.mode==='off'?'Fan off':stepName(device)+' · '+device.fan+'% fan')+' until '+shortTime(device.endsAt);
+     return screenTitle('Remote')+'<div class="remoteLive"><section class="module liveStep"><small>'+status+'</small><h2>'+esc(title)+'</h2><p>'+esc(detail)+'</p></section>'+modes+'</div>';
+   }
+   const frag=pageTemplate(oldRemote());frag.querySelector('.headingRow')?.remove();frag.querySelector('.deviceStrip')?.remove();
+   frag.querySelector('.nightMain .module').outerHTML=modes;
+   const duration=frag.querySelector('.durationValue'),heading=duration.previousElementSibling;
+   heading.append(duration);duration.classList.add('inlineDuration');
+   const choices=frag.querySelector('.timerChoices');const max=maxDuration();
+   choices.innerHTML=[30,60,120,240].filter(m=>m<=max).map(m=>radio(durationLabel(m),'runFor',m,m===S.remote.runFor)).join('')+btn('Custom','customDuration','','tonal');
+   if(S.remote.mode==='turbo')choices.innerHTML='<span class="small muted">Turbo runs for 10 min.</span>';
+   return screenTitle('Remote')+[...frag.children].map(x=>x.outerHTML).join('');
+ };
+ PAGES.profiles_home=()=>{
+   const cards=S.profiles.map((p,i)=>{const on=S.tonightProfile===p.id,live=S.night?.profile.id===p.id,label=live?(reportedStep(nightSegs())>=0?'Running now':'Current programme'):on?(S.night?'Next night':'Tonight'):'',segs=compile(p,nightAbs(p.bed),nightAbs(p.wake));return '<article class="profile-card compactProfile '+(label?'chosen':'')+'" data-pid="'+esc(p.id)+'"><div class="profileTop"><button data-a="editProfile" data-v="'+esc(p.id)+'"><b>'+esc(p.name)+'</b></button>'+(label?'<span class="pill accent">'+label+'</span>':'')+'<button class="more" aria-label="Options for '+esc(p.name)+'" data-a="menu" data-v="profile:'+esc(p.id)+':'+i+'">⋯</button></div>'+softFanChart(segs,-1,true)+'<div class="profileFoot"><span>'+hhmm(p.bed)+'–'+hhmm(p.wake)+(p.wakeWithAlarm?' · or alarm':'')+'</span>'+(!on?smallLink(S.night?'Use next night':'Use tonight','useTonight',p.id):'')+'</div></article>'});
+   return screenTitle('Profiles')+'<div class="profileTools">'+btn('Weekly schedule','openWeekly','','tonal')+btn('Import','importProfile','','ghost')+btn('+ New','openOverlay','newProfile','primary')+'</div>'+pulseOptions()+'<div class="profileGrid">'+cards.join('')+'</div>';
+ };
+ A.useTonight=id=>{S.tonightProfile=id;render();toast((S.night?'Next night: ':'Tonight: ')+tonightProfile().name)};
+ const settings=PAGES.settings_home;
+ PAGES.settings_home=()=>{const frag=pageTemplate(settings());frag.querySelector('.headingRow')?.remove();return screenTitle('Settings')+[...frag.children].map(x=>x.outerHTML).join('')+'<div class="demoUtilities">'+smallLink('Simulator','openOverlay','sim')+'</div>'};
+ const historyPage=PAGES.sleep;
+ A.selectHistory=v=>{S.sleepSel=+v;render()};
+ A.allHistory=()=>{showAllNights=!showAllNights;render()};
+ PAGES.sleep=()=>{const n=S.nights[S.sleepSel]||S.nights[0];const rows=S.nights.slice(0,showAllNights?S.nights.length:4).map((r,i)=>'<button class="historyRow" aria-pressed="'+(i===S.sleepSel)+'" data-a="selectHistory" data-v="'+i+'"><span><b>'+esc(r.date)+'</b><small>'+esc(r.profile)+'</small></span><span>'+hhmm(r.bed)+'–'+hhmm(r.wake)+'</span></button>').join('');
+  return topbar(R.tab==='settings'?'Settings':'Tonight')+'<section class="noctHero dawn"><div class="heroContent"><div class="herotag">'+esc(n.date)+'</div><h2>'+esc(n.profile)+'</h2><p>Programme '+hhmm(n.bed)+'–'+hhmm(n.wake)+'</p></div></section><section class="module histFacts">'+line('Device evidence',n.reviewEnd||'No standby report recorded')+line('Bedding',n.bedding&&n.bedding!=='Skip'?n.bedding:'Unspecified')+(n.feel?line('Check-in',({right:'Just right',hot:'Too hot',cold:'Too cold'})[n.feel]||n.feel):'')+(S.sleepSel===0?smallLink('Morning check-in','openOverlay','checkin'):'')+(S.settings.hcRead?smallLink('Tracker detail','openTracker'):'')+'</section><section class="module">'+blockHeading('Recent nights',smallLink(showAllNights?'Show fewer':'Show all','allHistory'))+rows+'</section>';
+ };
+ A.openTracker=()=>push({p:'trackerReview'});PAGES.trackerReview=historyPage;
+ const params=new URLSearchParams(location.search);
+ document.addEventListener('DOMContentLoaded',()=>{
+   const entryRoute=clone(R);
+   const entryTab=entryRoute.tab;
+   if(params.has('case')){
+     const sample=params.get('case');
+     resetScene('running');
+     if(sample){
+       const profile=makeProfile('warmcool','p5',{middle:{mode:'cool',temp:22,tempTo:22,fanFrom:5,fanTo:5,steps:3},wakeUp:[step('wait',null,0,15),step('heat',33,35,15)]});
+       S.profiles=S.profiles.map(p=>p.id===profile.id?clone(profile):p); S.night.profile=profile; S.night.wake=S.night.bed+420; S.night.notified=true;
+       const sequence=nightSegs(), index=({turbo:0,heat:1,early:2,low:3,late:4,wait:5,wake:6})[sample]??3;
+       if(sample==='heat')S.night.liveFanSteps={[fanStepKey(sequence[index],true)]:40};
+       S.clock=sequence[index].a+1; simulateMinute(); observed();
+       if(sample==='lost')S.outOfRange=true;
+       if(sample==='standby'){
+         S.profiles=S.profiles.map(p=>p.id===profile.id?profile:p); S.tonightProfile=profile.id;
+         S.tonightWake=S.night.wake%DAY; S.clock=S.night.bed; S.night=null; S.bedjet={mode:'off',endsAt:null};
+       }
+       if(params.has('width'))pulseStyle=params.get('width')==='duration'?'duration':'equal';
+       render();
+     }
+   }else setEvening();
+   commit(entryRoute,null,true);
+   if(params.has('nap')){
+     const sample=params.get('nap');
+     if(['5','20','30','90','none'].includes(sample)){
+       S.napAlarmReport=sample==='none'?null:{time:nowMinute()+Number(sample),source:['5','20'].includes(sample)?'whitenoise':'samsung'};
+     }
+     const alarm=alarmForNap();
+     if(params.get('view')==='running'&&alarm){
+       S.bedjet={mode:'cool',temp:22,fan:30,endsAt:alarm.time,nap:true,napAlarmAt:alarm.time};render();
+     }else if(params.get('view')==='card'&&alarm){
+       S.napPlan={...freshNap(),endMode:'alarm',end:alarm.time,source:alarm.source};render();
+       els.page.querySelector('.napCard')?.scrollIntoView({block:'center'});
+     }else A.editNap();
+   }
+   if(params.get('detail')==='open'){
+     expanded=true;
+     render();
+   }
+   if(entryTab==='remote'){
+     if(params.get('custom')==='open'&&!S.night)A.customDuration();
+     if(params.has('presets')){
+       A.showPresets();
+       const preset=params.get('presets');
+       if(['quiet','example'].includes(preset))editCustom(preset);
+     }
+   }
+ });
+}
 
 })();

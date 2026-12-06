@@ -18,9 +18,11 @@ Bluetooth only. No account, no cloud, no internet permission. Not affiliated wit
 </p>
 <p align="center"><sub>Rendered against the simulated BedJet used by the tests.</sub></p>
 
-**[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** An HTML version of the app you can
-tap through in a browser, with a pretend BedJet and a clock you can run through the night. It isn't the app itself and
-starts at 02:00 with a 10:00 morning alarm. In the Simulator you can also preview a running night or the morning recap.
+**[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** It opens at 18:46 on Saturday with a simulated BedJet.
+Try a [five-minute nap](https://willzy12h.github.io/bedjet-android/demo/?nap=5&view=card#tonight),
+[adjust a running step’s fan](https://willzy12h.github.io/bedjet-android/demo/?case=heat&detail=open#tonight) or
+[build a Turbo then cool preset](https://willzy12h.github.io/bedjet-android/demo/?presets=example#remote).
+Settings → Simulator lets you preview a running night, the morning recap and Android widgets.
 
 **[See every screen →](https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md)** Every tab, page, sheet,
 menu and widget in the Midnight Ink palette. It is re-rendered automatically after each change to `main`.

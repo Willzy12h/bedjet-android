@@ -1,0 +1,203 @@
+/* Bedside layout. The scroll viewport still expands for accessibility text and longer content. */
+.bedside .statusbar{height:3.45rem;padding-inline:clamp(14px,3vw,42px)}
+.bedside .brand{font:700 1.5rem/1.1 Bricolage,Figtree,sans-serif;letter-spacing:-.035em;gap:9px}
+.bedside .brandMark{width:30px;height:30px}
+.bedside .headEnd{gap:4px}
+.bedside .headEnd .sb-time{display:none}
+.bedside .simBtn{font-size:.8125rem;min-width:44px;min-height:44px;padding:0 9px;border-color:transparent}
+.bedside .page{padding:10px max(14px,calc((100vw - 1030px)/2)) 14px}
+.bedside .page:not([data-route=home]){padding:12px max(14px,calc((100vw - 740px)/2)) 18px}
+.bedside .statusLine,.bedside .chartFoot,.profileTools,.profileTop,.profileFoot,.curveRow,.softCurve figcaption,.softCurve figcaption span,.historyRow{display:flex;align-items:center}
+.statusLine{justify-content:space-between;gap:6px 12px;flex-wrap:wrap;color:var(--ink2);font-size:.875rem;padding:0 1px 9px}
+.bedside .connection{font-size:.8125rem}
+.bedside .nightGrid,.bedside .remoteGrid,.bedside .settingsGrid,.bedside .profileGrid,.bedside .nightMain,.bedside .nightSide{gap:9px}
+.bedside :is(.module,.settingsGrid>section){padding:11px 14px;border-radius:18px}
+.bedside .noctHero{min-height:0;border-radius:18px;background-position:68% 57%}
+.bedside .heroContent{padding:13px 16px 12px}
+.bedside .noctHero .herotag{font-size:.875rem;line-height:1.15}
+.bedside .noctHero h2.wakeTime{font-size:2.55rem;line-height:1.05;margin:3px 0 2px;gap:3px 10px}
+.bedside .wakeTime small{font-size:1rem;letter-spacing:0}
+.bedside .noctHero p{font-size:.9rem;line-height:1.3;margin:0;max-width:none}
+.bedside .heroActions{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+.bedside .heroActions .btn{min-height:44px;padding:0 16px;font-size:.9375rem}
+.bedside .heroReadings{padding:0;margin-top:5px;border:0;font-size:.875rem;line-height:1.3}
+.bedside .blockHead{margin:0 0 5px}
+.bedside .blockHead h2,.bedside .planHead h2{font:700 1.16rem/1.15 Bricolage,Figtree;letter-spacing:-.025em;margin:0}
+.bedside .blockHead .btn,.bedside .planHead .btn,.bedside .chartFoot button,.bedside .profileFoot .btn{min-height:44px;font-size:.875rem;padding:0 4px;color:var(--tint)}
+.planHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.planHead small,.curveCap,.profileFoot,.historyRow small{font-size:.8125rem;color:var(--ink2)}
+.bedside .softCurve{margin:6px 0 0;line-height:1.15;text-align:left}
+.curveCap{margin:0 0 3px}
+.curveRow{gap:6px}
+.curveAxis{align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;text-align:right;color:var(--ink2);font-size:.75rem}
+.curveRow svg{width:0;min-width:0;flex:1;height:39px;display:block;overflow:visible}
+.softCurve .guide{stroke:var(--ink3);opacity:.25;stroke-width:.7;fill:none;vector-effect:non-scaling-stroke}
+.softCurve figcaption{flex-wrap:wrap;gap:4px 10px;color:var(--ink2);font-size:.8125rem;margin:3px 0 0}
+.softCurve figcaption span{gap:4px}.softCurve figcaption i{width:6px;height:6px;border-radius:50%}
+.softCurve .current{color:var(--ink);font-weight:700}
+.chartFoot{justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:.8125rem;color:var(--ink2)}
+.bedside .chartPanel{padding-bottom:4px}
+.bedside .controlsPanel{padding:7px 12px 11px}
+.controlTiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.controlTile{display:flex;align-items:center;text-align:left;gap:9px;padding:5px 12px;min-height:48px;border-radius:13px;background:color-mix(in srgb,var(--mode-ink,var(--accent)) 9%,var(--panel));border:1px solid color-mix(in srgb,var(--mode-ink,var(--accent)) 27%,var(--panel));min-width:0}
+.controlTile i{color:var(--mode-ink,var(--accent));display:grid;place-items:center}
+.controlTile i svg{width:21px;height:21px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.controlTile b,.controlTile small{display:block;line-height:1.14}
+.controlTile b{font-size:1rem}.controlTile small{color:var(--ink2);font-size:.8125rem;margin-top:2px}
+.controlTile[data-mode=off]{border-color:var(--ink2)}
+.bedside .deviceStrip{margin:0 0 8px;padding:6px 12px;min-height:44px}
+.bedside .modeSet{gap:5px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.bedside .runMode{display:flex;flex-direction:row;align-items:center;justify-content:center;min-height:48px;gap:6px;padding:5px}
+.bedside .runMode svg{width:19px;height:19px}
+.bedside .boostSummary{padding:6px 0 0;margin-top:7px}
+.bedside .boostSummary .btn{min-height:44px}
+.bedside .adjustGroup{display:grid;grid-template-columns:1fr auto;gap:0 7px;align-items:center}
+.bedside .adjustGroup+.adjustGroup{margin-top:7px;padding-top:7px}
+.bedside .slider-wrap{min-width:0}
+.bedside .fineButtons{gap:3px;margin:0}
+.bedside .fineButtons .smallbtn{min-width:44px;min-height:44px;padding:4px 7px;font-size:.8125rem}
+.bedside .slider{height:32px}
+.bedside .slider-ends{font-size:.75rem}
+.bedside .inlineDuration{font-size:1rem;margin:0;color:var(--tint)}
+.bedside .timerChoices{gap:5px;margin:6px 0 0}
+.bedside .timerChoices button{min-height:44px;padding:3px 11px}
+.profileTools{gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.profileTools .btn{font-size:.875rem;min-height:44px;padding:0 12px}
+.profileTools .btn:first-child{margin-right:auto}
+.compactProfile{background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:3px 12px 4px;min-width:0}
+.compactProfile.chosen{border-color:var(--tint)}
+.profileTop{gap:6px;justify-content:space-between}.profileTop button:first-child{flex:1;text-align:left;min-height:42px;font-size:1rem}
+.bedside .profileTop .more{min-height:44px;min-width:44px}
+.bedside .softCurve.mini{margin:0}
+.mini .curveRow svg{height:28px}
+.mini .curveAxis{font-size:.75rem;line-height:1}
+.profileFoot{min-height:34px;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.bedside .profileFoot .btn{min-height:38px}
+.bedside .settingsGrid>section{padding:10px 11px}
+.bedside .settingsGrid .blockHead{padding:2px 4px;margin:0 0 7px}
+.bedside .settingsGrid .listrow{padding:6px 12px;min-height:49px;gap:11px}
+.bedside .settingsGrid .ic{width:32px;height:32px;border-radius:10px}
+.bedside .settingsGrid .s{font-size:.8125rem;line-height:1.15}
+.bedside .settingsGrid .listrow .grow{line-height:1.14}
+.bedside [data-route=sleep] .topbar{margin:0 0 5px}
+.bedside [data-route=sleep]>.module{margin:8px 0 0}
+.bedside .histFacts .specrow{padding:5px 0}
+.historyRow{width:100%;min-height:51px;justify-content:space-between;text-align:left;gap:10px;padding:5px 9px;border-bottom:1px solid var(--edge);font-size:.9rem}
+.historyRow b,.historyRow small{display:block}.historyRow[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 9%,transparent);border-radius:8px}
+.fieldLabel textarea{display:block;width:100%;min-height:68px;margin:6px 0}
+@media(min-width:850px){.bedside .tabbar{top:3px}.bedside .page{padding-top:22px}.bedside .nightGrid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}.bedside .heroContent{padding:24px}.bedside .controlTile{min-height:61px}.bedside .profileGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:849px){.bedside .page{padding-inline:12px}.bedside .tabbar{padding-block:3px max(3px,env(safe-area-inset-bottom))}.bedside .brand{font-size:1.4rem}}
+@media(max-width:359px){.bedside .adjustGroup{grid-template-columns:1fr}.bedside .profileTools{gap:3px}.bedside .profileTools .btn{padding-inline:7px}.bedside .controlTile{padding-inline:7px}.bedside .modeSet{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:849px){
+.bedside .page[data-route=home]{padding-block:4px}
+.bedside .nightGrid,.bedside .nightMain,.bedside .nightSide,.bedside .remoteGrid,.bedside .profileGrid{gap:6px}
+.bedside .heroContent{padding-block:10px}
+.bedside .statusLine{padding-bottom:6px}
+.bedside .controlsPanel{padding-block:2px 6px}
+.bedside .controlsPanel .blockHead,.bedside .remoteGrid .blockHead{margin:0}
+.bedside .chartPanel{padding-block:5px 0}
+.bedside .softCurve{margin-top:2px}
+.bedside .chartPanel .softCurve{display:grid;grid-template-columns:auto 1fr;gap:3px 6px}
+.bedside .chartPanel .curveCap{grid-row:1;grid-column:1/-1;margin:0}
+.bedside .chartPanel .curveRow,.bedside .chartPanel figcaption{grid-column:1/-1}
+.bedside .controlTiles{gap:4px}
+.bedside .remoteGrid .module{padding-block:6px}
+.bedside .remoteGrid .deviceStrip,.bedside .profileTools{margin-bottom:4px}
+.bedside .compactProfile{padding-block:0}
+.bedside .softCurve.mini .curveRow svg{height:24px}
+.bedside .profileFoot .btn{min-height:44px}
+}
+/* Spacing for the programme chart and bedside controls. */
+.bedside.roomier .page{padding-block:18px}
+.bedside.roomier :is(.nightGrid,.remoteGrid,.settingsGrid,.profileGrid,.nightMain,.nightSide){gap:16px}
+.bedside.roomier :is(.module,.compactProfile,.settingsGrid>section){padding:16px}
+.bedside.roomier .heroContent{padding:20px}
+.bedside.roomier .controlTiles{gap:9px}
+.bedside.roomier .controlTile{min-height:58px}
+.bedside.roomier .softCurve.mini .curveRow svg{height:36px}
+.bedside.roomier .profileFoot{margin-top:7px}
+.bedside.roomier .settingsGrid .listrow{min-height:61px}
+.graphCompareLink{display:flex;align-items:center;justify-content:center;min-height:44px;margin-bottom:10px;background:var(--panel);color:var(--tint);border:1px solid var(--edge);border-radius:14px;font-weight:600;text-underline-offset:4px}
+.pulseOptions{display:flex;flex-wrap:wrap;gap:4px;margin:10px 0 14px}
+.bedside .pulseOptions .chip{border-radius:22px;color:var(--ink2);border:1px solid var(--edge);background:transparent;font-size:.875rem;min-height:44px;padding:5px 14px}
+.bedside .pulseOptions .chip.on{background:color-mix(in srgb,var(--accent) 14%,var(--panel));border-color:var(--tint);color:var(--ink)}
+.bedside.roomier .pulsePanel .curveRow svg{height:66px}
+.bedside.roomier .softCurve.mini .curveRow svg{height:43px}
+.bedside.roomier .pulsePanel figcaption{margin-block:8px}
+.fanBreakdown{border-top:1px solid var(--edge);margin-top:4px}
+.fanRow{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(38px,1fr) 3.1em;align-items:center;gap:12px;padding-block:10px;border-bottom:1px solid var(--edge)}
+.fanRow:last-child{border:0}.fanRow small{display:block;font-size:.84rem;color:var(--ink2);margin-top:3px}.fanRow strong{text-align:right;font-variant-numeric:tabular-nums}
+.fanRail{height:3px;border-radius:9px;background:var(--edge);position:relative}
+.fanRail:before{content:'';display:block;height:3px;background:var(--rail);width:var(--strength)}
+.fanRail:after{content:'';position:absolute;width:8px;height:8px;border-radius:50%;background:var(--rail);left:var(--strength);top:50%;transform:translate(-50%,-50%)}
+.markerLink{display:inline-flex;align-items:center;min-height:44px;color:var(--tint);font-size:.875rem;text-underline-offset:3px}
+
+/* Each mode and its step numbers travel together when a phone needs two lines. */
+.bedside .softCurve .programmeLegend{display:block;text-wrap:balance;line-height:1.6;word-spacing:.22em}
+.bedside .programmeLegend .legendEntry{display:inline-flex;align-items:center;vertical-align:middle;white-space:nowrap;word-spacing:normal;gap:.28em}
+.bedside .legendEntry>span{display:inline}
+.bedside .legendEntry strong{color:var(--ink);font-weight:700}
+.bedside .curveRow:has(.stageLane) .curveAxis{padding-bottom:max(20px,1.35rem)}
+/* Bedside controls */
+.bedside .headerReadings{display:flex;align-items:center;justify-content:flex-end;gap:clamp(8px,2.4vw,18px);min-height:44px;color:var(--ink2);font-size:.82rem;line-height:1.12}
+.headerReadings span{display:grid;gap:2px;text-align:left}.headerReadings b{color:var(--ink);font-size:.98rem;font-variant-numeric:tabular-nums}
+.bedside .bedsideTitle,.bedside .napCard,.demoUtilities{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bedsideTitle{justify-content:space-between;margin-bottom:12px}.bedsideTitle h1{margin:0;color:var(--ink);font:700 1.55rem/1.15 Bricolage,Figtree;letter-spacing:-.04em}
+.linkStatus{display:inline-flex;align-items:center;gap:7px;min-height:44px;color:var(--ink2);font-size:.875rem}.linkStatus i{width:8px;height:8px;border-radius:50%;background:var(--good)}.linkStatus i.away{background:var(--warn)}
+.tonightStack,.remoteLive{display:grid;gap:14px;min-width:0}
+.bedside .page[data-tab=tonight][data-route=home],.bedside .page:has(.remoteLive){padding-inline:max(12px,calc((100vw - 760px)/2))}
+.bedside .napCard{min-height:64px;padding-block:9px}.napCard h2,.liveStep h2{margin:0;font:700 1.2rem/1.1 Bricolage,Figtree}.napCard>div>span,.liveStep small{color:var(--ink2);font-size:.875rem}
+.napCard .btn{margin-left:auto;min-height:44px}.napSymbol{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--tint)}.napSymbol svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7}
+.bedside .liveStep{background:linear-gradient(115deg,color-mix(in srgb,var(--accent) 11%,var(--ground)),var(--panel));display:grid;gap:5px;justify-items:start}.liveStep h2{font-size:1.65rem}.liveStep p{margin:0;color:var(--ink2)}.liveStep .btn{min-height:44px;padding-inline:0}
+.bedside .remoteModes .runMode{min-height:55px}
+.demoUtilities{justify-content:center;margin:16px 0}.demoUtilities a{color:var(--tint);font-size:.875rem}
+.bedside .statusbar{height:auto;min-height:3.5rem;flex-wrap:wrap;padding-block:4px}.bedside .brand{min-height:44px}
+@media(min-width:850px){.remoteLive{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);align-items:start}}
+.bedside .noctHero p.liveWake{font-size:.875rem;color:var(--ink2);margin-top:4px}
+.napCard .napActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-left:auto}.napCard .napCopy{min-width:0;flex:1 1 8rem}.napCopy small{display:block;color:var(--tint);margin-top:3px}
+.napEditor{display:grid;gap:14px}.napEditor fieldset{min-width:0;border:0;border-top:1px solid var(--edge);margin:0;padding:8px 0}.napEditor legend{font-weight:700;padding-right:9px}.napEditor .chips{margin:3px 0 7px}.napEditor label{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--ink2)}
+.napEditor input{background:var(--ground);border:1px solid var(--edge);color:var(--ink);font:inherit;border-radius:9px;padding:8px;min-height:44px;width:8em}.napEndModes .chip{min-height:44px}.napEndModes .chip:disabled{color:var(--ink2);border-style:dashed;cursor:default}#napAlarmStatus{margin:4px 0 12px}.napEditor .napPreview{margin:0;color:var(--ink);font-weight:600}
+
+.napCard .napCopy .chosenAlarm{font-size:1rem;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
+
+.fanHint{font-size:.875rem;color:var(--ink2);margin:10px 0 2px}
+.bedside .fanRow{grid-template-columns:minmax(0,1.1fr) minmax(4.5rem,1fr) 3.1em;gap:10px}
+.bedside .fanRow .stageFan{width:100%;min-width:0;height:44px;margin:0}
+.fanActions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:10px}
+
+.fanActions [aria-disabled=true]{opacity:.52;cursor:default}
+.fanHint{display:grid}.fanHint span{grid-area:1/1}.fanHint [aria-hidden=true]{visibility:hidden}
+
+.liveFanReadout{display:inline-grid;vertical-align:baseline;white-space:nowrap;font-variant-numeric:tabular-nums}
+.liveFanReadout>span,.liveFanReadout::before{grid-area:1/1}
+.liveFanReadout::before{content:"Fan off until 12:59 pm";visibility:hidden}
+
+.liveStageMode{display:inline-grid;vertical-align:baseline}
+.liveStageMode>span{grid-area:1/1}.liveStageMode [aria-hidden=true]{visibility:hidden}
+
+.myPresets{margin-block:12px 22px}.myPresets h3,.myPresets .planHead{margin:0}
+.personalPreset,.examplePreset,.sequenceRow{border:1px solid var(--edge);border-radius:14px;background:var(--glass);color:var(--ink)}
+.personalPreset,.examplePreset{padding:12px;margin-top:8px;width:100%;text-align:start}
+.personalPreset{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.personalPreset>div:first-child{flex:1 1 9rem;min-width:0;overflow-wrap:anywhere}
+.personalPreset small,.examplePreset small,.sequenceRowTitle small{display:block;color:var(--ink2);font-size:.875rem;font-weight:400}
+.sequenceEditor,.sequenceSteps,.sequenceEditor label{display:grid;gap:8px}.sequenceEditor{gap:13px}
+.sequenceEditor input:not([type=range]){font:inherit;color:var(--ink);background:var(--ground);border:1px solid var(--edge);border-radius:9px;width:100%;min-width:0;min-height:44px;padding:6px 10px}
+.sequenceEditor label{font-size:.875rem;color:var(--ink2)}
+.sequenceRowTitle{width:100%;padding:12px;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;text-align:start;color:var(--ink)}
+.sequenceRowTitle .stepNum{color:var(--tint);font-variant-numeric:tabular-nums}
+.sequenceRowTitle strong{font-size:.875rem}.sequenceFields{display:grid;grid-template-columns:minmax(0,1fr);padding:0 12px 10px;gap:12px}
+.sequenceTools{display:flex;gap:4px;flex-wrap:wrap;padding:0 8px}.sequenceFeedback{margin:0}
+
+.sequenceRowTitle[aria-expanded=true] .chevron{transform:rotate(225deg)}
+.sequenceRow .stepNum{display:grid;place-items:center;min-width:1.7em;height:1.7em;border-radius:50%;background:var(--glass2)}
+.sequenceFields .slider-wrap{padding-block:4px;border-bottom:1px solid var(--edge)}
+.bedside .sequenceFields .slider{height:44px;width:100%}
+.sequenceEditor .presetDuration label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sequenceEditor .presetDuration input{width:4.5em;text-align:center}
+.plotWithLane{display:block;min-width:0;flex:1}
+.curveRow .plotWithLane svg{display:block;width:100%}
+.curveRow:has(.plotWithLane){align-items:flex-start}
+.stageLane{display:block;position:relative;height:max(20px,1.35rem);color:var(--ink,var(--fg,#faf6ff))}
+.stageNumber{position:absolute;transform:translateX(-50%);top:1px}
+.stageNumber{background:var(--ink,var(--fg,#faf6ff));color:var(--ground,var(--bg,#10111c));border-radius:999px;display:grid;place-items:center;min-width:1.2rem;height:1.2rem;padding-inline:.16rem;font:700 .875rem/1 Figtree,sans-serif}
