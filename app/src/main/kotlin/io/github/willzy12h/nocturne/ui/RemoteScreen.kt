@@ -61,7 +61,6 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
         RemoteLayout(modifier, header = {
             Text(stringResource(R.string.remote_title), modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
-            RemoteReport(model, settings, confirmed, canRequest, off)
         }) {
             BluetoothBanner(model)
             if (device == null) {
@@ -123,36 +122,27 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
 internal fun remoteReportIsCurrent(state: LinkState, live: Boolean, demo: Boolean, recent: Boolean): Boolean =
     state == LinkState.READY && live && (demo || recent)
 
-/** Keep the report visible where the controls still have enough space. Large text and short windows scroll together. */
 @Composable
 private fun RemoteLayout(modifier: Modifier, header: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
-    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        val pin = maxHeight >= 580.dp && LocalDensity.current.fontScale <= 1.3f
-        val maxHeaderHeight = maxHeight * .4f
-        if (pin) {
-            Column {
-                Column(Modifier.fillMaxWidth().heightIn(max = maxHeaderHeight).verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { header() }
-                Column(Modifier.weight(1f).verticalScroll(scroll).padding(top = 12.dp, bottom = FeedbackClearance),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-            }
-        } else {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = FeedbackClearance),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                header()
-                content()
-            }
-        }
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+        .padding(top = 18.dp, bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        header()
+        content()
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RemoteCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape)
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, Modifier.semantics { heading() }, color = tokens.ink, style = MaterialTheme.typography.titleLarge)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, Modifier.align(Alignment.CenterVertically).semantics { heading() },
+                color = tokens.ink, style = MaterialTheme.typography.titleLarge)
+            action?.invoke()
+        }
         content()
     }
 }
