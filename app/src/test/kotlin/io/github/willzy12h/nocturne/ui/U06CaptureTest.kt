@@ -160,12 +160,14 @@ private class CaptureViews(private val ui: U06Fixture) {
         ui.waitUntil { ui.graph.actions.status.value.confidence == Confidence.CONFIRMED }
         tonight(R.string.parity_end_night, "end")
         captureTop("tonight-running")
+        ui.compose.openSavedPresets()
         compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().performClick()
         compose.onNodeWithText(ui.s(R.string.temporary_title)).assertIsDisplayed()
         ui.capture("running-night-change-confirmation")
         captureScrollEnd(ui)
         ui.capture("running-night-change-confirmation-bottom")
         button(R.string.guard_keep).performClick()
+        ui.tab("Tonight")
         button(R.string.recovery_more).performScrollTo().performClick()
         compose.onNodeWithText(ui.s(R.string.recovery_recheck_alarm)).assertIsDisplayed()
         ui.capture("recovery-menu")
@@ -197,44 +199,17 @@ private class CaptureViews(private val ui: U06Fixture) {
         ui.tab("Tonight")
         captureTop("tonight-offline")
         compose.onNodeWithTag("status-symbol-DISCONNECTED").assertExists()
-        compose.onNodeWithTag("quick-mode-STANDBY").assertIsNotEnabled()
+        compose.openRemote()
+        compose.onNodeWithTag("remote-mode-STANDBY").assertIsNotEnabled()
     }
 
     private fun tonight(primaryId: Int, name: String) {
         val primary = button(primaryId).performScrollTo()
-        val quick = listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST", "STANDBY").map { mode ->
-            compose.onNodeWithTag("quick-mode-$mode")
-        }
-        compose.onNodeWithTag("quick-controls").performScrollTo()
-        compose.waitForIdle()
-        // The six-mode grid has three rows. Record one complete grid when it fits;
-        // otherwise record each complete two-column row, without clipping a target.
-        if (quick.all(::fullyVisible)) {
-            ui.capture("tonight-quick")
-            quick.forEach { node ->
-                node.assertIsDisplayed()
-                assertTrue("Every Quick target is fully visible in the grid capture", fullyVisible(node))
-            }
-        } else quick.chunked(2).forEachIndexed { row, nodes ->
-            nodes.first().performScrollTo()
-            nodes.last().performScrollTo()
-            compose.waitForIdle()
-            nodes.forEach { node ->
-                node.assertIsDisplayed()
-                assertTrue("Both targets must be fully visible in row $row", fullyVisible(node))
-            }
-            val left = nodes.first().fetchSemanticsNode().boundsInRoot
-            val right = nodes.last().fetchSemanticsNode().boundsInRoot
-            assertTrue("Quick controls retain two distinct columns", left.right <= right.left)
-            ui.capture("tonight-quick-row-${row + 1}")
-        }
-        if (fullyVisible(primary)) {
-            ui.capture("tonight-$name-and-quick")
-        } else {
-            primary.performScrollTo()
-            compose.waitForIdle()
-            ui.capture("tonight-$name")
-        }
+        primary.assertIsDisplayed()
+        ui.capture("tonight-$name")
+        compose.onNodeWithTag("quick-nap-options").performScrollTo().assertIsDisplayed()
+        ui.capture("tonight-quick-nap")
+        primary.performScrollTo()
     }
 
     private fun button(id: Int) = compose.onNode(hasText(ui.s(id)) and hasClickAction())

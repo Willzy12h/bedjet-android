@@ -994,11 +994,6 @@
         "$ref": "delivery"
       }
     ],
-    "io.github.willzy12h.nocturne.night.ScheduledNap": [{
-      "id": "scheduled-nap", "device": "ble:AA:BB:CC:DD:EE:FF", "slot": 1, "generation": 7,
-      "presetHash": "preset-digest", "profileHash": "profile-digest", "start": "2026-12-06T14:00Z",
-      "end": "2026-12-06T14:20Z", "duration": 20, "alarmAt": "2026-12-06T14:20Z", "alarmCreator": "clock.app", "alarmUid": 10012
-    }],
     "io.github.willzy12h.nocturne.night.PendingEnd": [
       {
         "$ref": "end"

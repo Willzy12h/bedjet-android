@@ -121,6 +121,7 @@ class IdleQuickCaptureTest {
 
     @Test fun anIdleBoostQueuedAfterItsTapKeepsTheDisplayedFifteenMinuteProgramme() {
         idleState()
+        compose.openSavedPresets()
         val history = graph.repository.history.value
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -156,6 +157,7 @@ class IdleQuickCaptureTest {
 
     @Test fun anUnsupportedImportedIdleWarmPresetIsRefusedBeforeAnyBedJetWrite() {
         idleState()
+        compose.openSavedPresets()
         val physical = demo.status.value
         val history = graph.repository.history.value
         val generation = graph.repository.runtime.value.generation

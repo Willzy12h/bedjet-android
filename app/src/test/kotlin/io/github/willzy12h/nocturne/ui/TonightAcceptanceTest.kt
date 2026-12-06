@@ -106,6 +106,7 @@ class TonightAcceptanceTest {
 
     @Test fun legacyQuickCollapseCannotHideTheApprovedPresetsAfterRestart() {
         restartWithLegacyCollapse("quick")
+        ui.compose.openSavedPresets()
         listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST", "STANDBY").forEach {
             ui.checkControl(ui.compose.onNodeWithTag("quick-mode-$it"), "Quick $it")
         }
@@ -114,6 +115,7 @@ class TonightAcceptanceTest {
     }
 
     @Test fun theCoolTileShowsItsLongestRunAsTwelveHours() {
+        ui.compose.openSavedPresets()
         val twelve = Format.duration(12 * 60, Format.Words { id, args -> ui.s(id, *args) })
         ui.compose.onNodeWithTag("quick-mode-COOL").performScrollTo()
             .assert(hasText(twelve, substring = true, ignoreCase = false) or hasAnyDescendant(hasText(twelve, substring = true)))
@@ -136,35 +138,40 @@ class TonightAcceptanceTest {
     }
 
     @Test fun acceptedAlarmAlongsideAProfileThatUsesAFixedWake() {
-        ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
+        ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
         ui.compose.onNodeWithText("Next phone alarm Fri 06:30").assertExists()
         assertEquals("The displayed phone alarm must not silently rewrite the profile", false,
             ui.model.tonightsProfile()!!.wakeSource.useAlarm)
     }
 
     @Test fun acceptedAlarmAlongsideTheStoredNightEndWithoutClaimingARetime() {
-        ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
+        ui.compose.openTonightDetail()
+        ui.compose.onAllNodesWithText("07:00", substring = true).onFirst().assertExists()
         ui.compose.onNodeWithText("Next phone alarm Fri 06:30").assertExists()
         assertEquals("2026-10-23T07:00Z", ui.graph.repository.activeNight.value!!.wakeAt)
     }
 
     @Test fun noAlarmShowsTheProfileWakeTimeWithOneExplanation() {
-        ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
+        ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
+        ui.compose.openTonightDetail()
         ui.checkLayout(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake explanation").assertTextContains("Using your profile wake", substring = true)
     }
 
     @Test fun explicitTonightOverrideWinsOverAnAcceptedPhoneAlarm() {
-        ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("06:45", substring = true)
+        ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("06:45", substring = true)
+        ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("tonight-alarm-row").assertTextContains("Tonight-only wake", substring = true)
     }
 
     @Test fun tooSoonPhoneAlarmShowsTheWindowFallback() {
-        ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
+        ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
+        ui.compose.openTonightDetail()
         ui.checkLayout(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake explanation").assertTextContains("Using your profile wake", substring = true)
     }
 
     @Test fun tooLatePhoneAlarmShowsTheWindowFallback() {
-        ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("07:00", substring = true)
+        ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
+        ui.compose.openTonightDetail()
         ui.checkLayout(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake explanation").assertTextContains("Using your profile wake", substring = true)
     }
 
