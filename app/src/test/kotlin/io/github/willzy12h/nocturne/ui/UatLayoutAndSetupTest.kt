@@ -202,14 +202,14 @@ class UatLayoutAndSetupTest {
         assertTrue(left.right < right.left)
     }
 
-    @Test fun U3_busyOverlayDoesNotMoveAnyQuickTargetAndLeavesNoIdleSlot() {
+    @Test fun U3_busyOverlayDoesNotMoveTonightControlsAndLeavesNoIdleSlot() {
         val model = model(true)
         compose.setContent {
             val settings by model.settings.collectAsState()
             NocturneTheme(settings, model.now()) { TonightScreen(model, Modifier, onEdit = {}) }
         }
-        compose.onNodeWithTag("quick-controls").performScrollTo()
-        val tags = listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST", "STANDBY").map { "quick-mode-$it" }
+        compose.onNodeWithTag("quick-nap-options").performScrollTo()
+        val tags = listOf("tonight-detail-toggle", "quick-nap-options", "quick-nap-start")
         val before = tags.associateWith { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
         compose.onNodeWithTag("busy-overlay").assertDoesNotExist()
         val busy = ReflectionHelpers.getField<MutableStateFlow<Boolean>>(model, "_busy")

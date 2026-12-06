@@ -27,38 +27,35 @@ class TonightLayoutTest {
     private val ui = U06Fixture(U06Look.MIDNIGHT, widthDp = 411, fontScale = 1f)
     @get:Rule val rules = ui.rules
     private fun tab(id: Int) {
-        ui.compose.onNode(hasText(ui.s(id)) and hasClickAction()).performClick()
+        ui.compose.navTab(ui.s(id))
         ui.compose.waitForIdle()
     }
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
     private fun saved() = json.encodeToString(Settings.serializer(), ui.graph.repository.settings.value)
 
-    @Test fun quickControlsFollowThePlanAndRemainAvailableAfterNavigation() {
-        val warm = ui.compose.onNodeWithTag("quick-mode-HEAT")
-        warm.performScrollTo().assertIsDisplayed()
+    @Test fun quickNapFollowsTheProgrammeAndPresetControlsBelongToRemote() {
+        ui.compose.onNodeWithTag("quick-controls").assertDoesNotExist()
+        val nap = ui.compose.onNodeWithTag("quick-nap-start").performScrollTo().assertIsDisplayed()
         val card = ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot()
-        assertTrue(card.bottom < warm.getUnclippedBoundsInRoot().top)
-        tab(R.string.tab_settings); tab(R.string.tab_tonight)
-        warm.performScrollTo().assertIsDisplayed().performClick()
-        ui.waitUntil { ui.graph.link.status.value?.mode == io.github.willzy12h.nocturne.core.protocol.Mode.HEAT }
+        assertTrue(card.bottom < nap.getUnclippedBoundsInRoot().top)
+        tab(R.string.tab_remote)
+        ui.compose.onNodeWithTag("remote-saved-presets").performScrollTo().assertIsDisplayed()
+        tab(R.string.tab_tonight)
+        nap.performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun holdingHeatOpensItsEditorAndLeavesTheBedJetIdle() {
-        val heat = ui.compose.onNodeWithTag("quick-mode-HEAT")
+    @Test fun openingDeviceReportFromTonightLeavesTheBedJetIdle() {
         val initialMode = ui.graph.link.status.value?.mode
-        heat.performScrollTo().performTouchInput { longClick() }
-        ui.compose.onNodeWithTag("quick-hours").assertExists()
-        ui.compose.onNodeWithText(ui.s(R.string.uat_quick_cancel)).performClick()
-        ui.compose.waitForIdle()
+        ui.compose.onNodeWithTag("status-header").performScrollTo().performClick()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_device_report)).assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
         assertEquals(initialMode, ui.graph.link.status.value?.mode)
         assertNull(ui.graph.actions.busy.value.runningLabel)
-        assertEquals(0, ui.graph.actions.busy.value.queuedCount)
     }
 
-    @Test fun wakeScrollsWithItsCardAndRemainsReachableOnTheRight() {
+    @Test fun wakeScrollsWithTheHeroAndRemainsReachable() {
         val wake = ui.compose.onNodeWithTag("tonight-fixed-wake").performScrollTo()
         val before = wake.getUnclippedBoundsInRoot()
-        assertTrue("Wake occupies the right side", (before.left.value + before.right.value) / 2 > 205f)
         ui.compose.onNodeWithTag("tonight-content").performTouchInput { swipeUp() }
         assertNotEquals("The compact card belongs to the scroll content", before, wake.getUnclippedBoundsInRoot())
         ui.checkControl(wake, "Wake picker").performClick()
@@ -84,7 +81,7 @@ class TonightLayoutTest {
         ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("night-timeline").assertDoesNotExist()
         assertToggle(R.string.weekly_collapsed, R.string.parity_show_detail)
-        ui.compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().assertIsDisplayed()
+        ui.compose.onNodeWithTag("quick-nap-start").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun draggingCompactContentDoesNotRewriteLegacySectionOrder() {
@@ -94,7 +91,7 @@ class TonightLayoutTest {
         assertEquals(before, ui.graph.repository.settings.value.tonightSectionOrder)
         tab(R.string.tab_settings); tab(R.string.tab_tonight)
         assertTrue(ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot().bottom <
-            ui.compose.onNodeWithTag("quick-controls").getUnclippedBoundsInRoot().top)
+            ui.compose.onNodeWithTag("quick-nap-start").getUnclippedBoundsInRoot().top)
     }
 
     @Test fun malformedLegacyOrderCannotDuplicateOrHideCurrentControls() {
@@ -105,9 +102,9 @@ class TonightLayoutTest {
         ui.compose.onAllNodesWithTag("status-header").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("tonight-card").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("tonight-fixed-wake").assertCountEquals(1)
-        ui.compose.onAllNodesWithTag("quick-controls").assertCountEquals(1)
+        ui.compose.onAllNodesWithTag("quick-nap-start").assertCountEquals(1)
         assertTrue(ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot().bottom <
-            ui.compose.onNodeWithTag("quick-controls").getUnclippedBoundsInRoot().top)
+            ui.compose.onNodeWithTag("quick-nap-start").getUnclippedBoundsInRoot().top)
     }
 
     @Test fun queuedWorkDoesNotMoveTheQuickControls() {
@@ -115,7 +112,7 @@ class TonightLayoutTest {
         val release = CompletableDeferred<Unit>()
         val holder = ui.graph.scope.launch { ui.graph.actions.exclusive { entered.complete(Unit); release.await() } }
         ui.waitUntil { entered.isCompleted }
-        val quick = ui.compose.onNodeWithTag("quick-controls")
+        val quick = ui.compose.onNodeWithTag("quick-nap-start")
         quick.performScrollTo()
         val before = quick.getUnclippedBoundsInRoot()
         try {
@@ -142,8 +139,8 @@ class TonightLayoutTest {
         val selected = requireNotNull(ui.model.tonightsProfile())
         val renamed = selected.copy(name = "Renamed current profile")
         ui.compose.runOnUiThread { runBlocking { ui.graph.repository.saveProfile(renamed) } }
-        ui.compose.onNodeWithTag("tonight-profile-scope").assertTextContains(renamed.name, substring = true)
         ui.compose.openTonightDetail()
+        ui.compose.onNodeWithTag("tonight-profile-name").assertTextContains(renamed.name, substring = true)
         ui.compose.onNodeWithTag("night-timeline").performScrollTo().performTouchInput {
             longClick(Offset(width / 2f, 24f))
         }

@@ -9,7 +9,7 @@ import java.time.ZonedDateTime
 
 @Serializable enum class WakeOrigin { ALARM, PROFILE_DEFAULT, OVERRIDE, AUTO_START }
 @Serializable enum class Confidence { CONFIRMED, PENDING, FAILED, UNKNOWN }
-@Serializable enum class ChangeKind { START, RETIME, REAPPLY, RESUME, STOP, MANUAL, TEMPORARY }
+@Serializable enum class ChangeKind { START, RETIME, REAPPLY, RESUME, STOP, MANUAL, TEMPORARY, STAGE_FAN }
 @Serializable data class NightIdentity(val nightId: String, val revision: Int)
 @Serializable data class PendingChange(
     val requestId: String, val kind: ChangeKind, val requestedWake: String?,
@@ -23,18 +23,21 @@ import java.time.ZonedDateTime
     val steps: List<RecordedStep> = emptyList(),
     val start: String = "", val wake: String = "", val revision: Int = 0,
     val programSteps: List<ProgramStep> = emptyList(),
+    val fanSources: Map<Int, ProgramStep> = emptyMap(),
+    val firstStageNumber: Int = 1,
 ) {
     fun plan(): Plan? {
         if (start.isEmpty() || wake.isEmpty()) return null
         return Plan(ZonedDateTime.parse(start), ZonedDateTime.parse(wake), steps.mapIndexed { i, s ->
             PlannedStep(s.block, programSteps.getOrNull(i) ?: ProgramStep(s.mode, s.fanPercent / 5 - 1,
-                s.temperature, s.minutes / 60, s.minutes % 60), ZonedDateTime.parse(s.startsAt), s.minutes)
-        })
+                s.temperature, s.minutes / 60, s.minutes % 60), ZonedDateTime.parse(s.startsAt), s.minutes, fanSources[i])
+        }, firstStageNumber)
     }
     companion object {
         fun from(plan: Plan, revision: Int = 0) = AppliedProgram(plan.steps.map {
             RecordedStep(it.block, it.step.mode, it.step.temperature, (it.step.fanStep + 1) * 5, it.startsAt.toString(), it.minutes)
-        }, plan.start.toString(), plan.wake.toString(), revision, plan.programSteps)
+        }, plan.start.toString(), plan.wake.toString(), revision, plan.programSteps,
+            plan.steps.mapIndexedNotNull { i, s -> s.fanSource?.let { i to it } }.toMap(), plan.firstStageNumber)
     }
 }
 
@@ -66,6 +69,7 @@ import java.time.ZonedDateTime
      * its window (see AlarmPolicy.earliest). Null for every other night. */
     val shortAlarmNightMinutes: Int? = null,
     val isNap: Boolean = false,
+    val isQuickPreset: Boolean = false,
 ) {
     val identity: NightIdentity get() = NightIdentity(recordId, revision)
     /** Resume rebuilds remaining steps as durations. A nap that depends on a fixed clock must retain its wake. */

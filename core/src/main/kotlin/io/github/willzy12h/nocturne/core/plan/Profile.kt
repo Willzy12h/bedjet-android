@@ -99,11 +99,13 @@ data class Profile(
 @Serializable
 enum class Block { START, MIDDLE, WAKE, AFTER_WAKE, TEMPORARY }
 
-data class PlannedStep(val block: Block, val step: ProgramStep, val startsAt: ZonedDateTime, val minutes: Int) {
+data class PlannedStep(val block: Block, val step: ProgramStep, val startsAt: ZonedDateTime, val minutes: Int,
+    /** Original controls let a zero-airflow edit be raised again. */
+    val fanSource: ProgramStep? = null) {
     val endsAt: ZonedDateTime get() = startsAt.plusMinutes(minutes.toLong())
 }
 
-data class Plan(val start: ZonedDateTime, val wake: ZonedDateTime, val steps: List<PlannedStep>) {
+data class Plan(val start: ZonedDateTime, val wake: ZonedDateTime, val steps: List<PlannedStep>, val firstStageNumber: Int = 1) {
     val end: ZonedDateTime get() = steps.lastOrNull()?.endsAt ?: start
     val programSteps: List<ProgramStep> get() = steps.map { it.step }
 

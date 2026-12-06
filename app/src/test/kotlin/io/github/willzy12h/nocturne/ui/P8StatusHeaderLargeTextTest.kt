@@ -21,20 +21,12 @@ class P8StatusHeaderLargeTextTest {
     }
     @get:Rule val rules = ui.rules
 
-    @Test fun unavailableTemperatureWrapsAtWordBoundaries() {
-        ui.compose.onNodeWithTag("restore-offer-dismiss").performScrollTo().performClick()
-        val node = ui.compose.onNodeWithTag("home-reading-context").performScrollTo().assertIsDisplayed()
-        val layouts = mutableListOf<TextLayoutResult>()
-        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        val layout = layouts.single()
-        val text = layout.layoutInput.text.text
+    @Test fun unavailableTemperaturesRemainReadableAndTheReportIsReachable() {
         assertNull(ui.model.status.value)
-        assertEquals(ui.s(io.github.willzy12h.nocturne.R.string.home_reading_unavailable), text)
-        assertFalse(layout.hasVisualOverflow)
-        for (line in 0 until layout.lineCount - 1) {
-            val end = layout.getLineEnd(line, visibleEnd = true)
-            assertTrue("Line ends inside a word: $text at $end", end == text.length ||
-                !text[end - 1].isLetterOrDigit() || !text[end].isLetterOrDigit())
-        }
+        val readings = ui.compose.onNodeWithTag("header-readings")
+        ui.checkControl(readings, "Temperature report", scroll = false)
+        readings.assertContentDescriptionEquals(ui.s(io.github.willzy12h.nocturne.R.string.bedside_readings_unavailable))
+            .performClick()
+        ui.compose.onNodeWithText(ui.s(io.github.willzy12h.nocturne.R.string.remote_device_report)).assertIsDisplayed()
     }
 }

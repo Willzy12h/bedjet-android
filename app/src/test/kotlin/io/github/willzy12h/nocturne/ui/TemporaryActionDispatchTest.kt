@@ -63,6 +63,7 @@ class TemporaryActionDispatchTest {
 
     @Test fun temporaryUsesTheReviewedPresetAndOneActionDurationAndShowsOnlyAPlannedReturn() {
         val original = graph.repository.activeNight.value!!
+        ui.openSavedPresets()
         ui.checkControl(ui.compose.onNodeWithTag("quick-mode-DRY"), "Dry quick").performClick()
         dialogText("Dry · 30°C · fan 25% · 15 min").assertExists()
         runBlocking { graph.repository.updateSettings { it.copy(extendWarm = ActionPreset(Mode.COOL, 44, 40, 30)) } }
@@ -80,6 +81,7 @@ class TemporaryActionDispatchTest {
         assertEquals(5, temporary.steps.sumOf { it.minutes })
         assertTrue(temporary.steps.all { it.temperature == 60 && it.fanPercent == 25 })
         assertEquals(30, graph.repository.settings.value.extendWarm.minutes)
+        ui.tab("Tonight")
         val planned = ui.s(R.string.temporary_planned, Format.dayClock(temporary.until))
         ui.compose.onNodeWithText(planned).performScrollTo().assertIsDisplayed()
         val history = graph.repository.history.value
@@ -93,6 +95,7 @@ class TemporaryActionDispatchTest {
 
     @Test fun endingUsesTheOriginalPresetAfterSettingsChangeWhileTheChoiceIsOpen() {
         val original = graph.repository.activeNight.value!!
+        ui.openSavedPresets()
         ui.checkControl(ui.compose.onNodeWithTag("quick-mode-DRY"), "Dry quick").performClick()
         runBlocking { graph.repository.updateSettings { it.copy(extendWarm = ActionPreset(Mode.COOL, 44, 40, 30)) } }
         duration(5)
@@ -111,6 +114,7 @@ class TemporaryActionDispatchTest {
     @Test fun anUnknownNightExplainsWhyTemporaryIsUnavailableAndRetainsEndingAndCancellation() {
         val unknown = graph.repository.activeNight.value!!.copy(confidence = Confidence.UNKNOWN)
         runBlocking { graph.repository.setActiveNight(unknown) }
+        ui.openSavedPresets()
         ui.checkControl(ui.compose.onNodeWithTag("quick-mode-DRY"), "Dry quick").performClick()
         dialogButton(R.string.temporary_end_choice).assertIsSelected()
         val preview = graph.actions.previewTemporary(ui.model.quickAction(Command.WARM).temporary.request)
@@ -124,6 +128,7 @@ class TemporaryActionDispatchTest {
     }
 
     @Test fun aChangedRevisionCannotBeConfirmedFromTheOpenDialogue() {
+        ui.openSavedPresets()
         ui.checkControl(ui.compose.onNodeWithTag("quick-mode-DRY"), "Dry quick").performClick()
         // Observe the eligible open dialogue before changing the revision. A first render after
         // the change correctly starts on End instead, which is a different scenario.
@@ -176,11 +181,13 @@ class TemporaryActionDispatchTest {
         val details = temporaryDetails(graph.context, legacy, preview, false)
         assertTrue(details.contains("Turbo · fan 100% · 10 min"))
         assertTrue(details.contains("Heat · 40°C · fan 100% · 5 min"))
+        ui.openSavedPresets()
         ui.checkControl(ui.compose.onNodeWithTag("quick-mode-TURBO"), "Turbo quick").performClick()
         dialogText("Turbo · fan 100% · 10 min").assertExists()
         dialogText("Heat · 40°C · fan 100% · 5 min").assertDoesNotExist()
         dialogButton(R.string.guard_keep).performClick()
-        ui.control(ui.s(R.string.feature_off)).performClick()
+        ui.openSavedPresets()
+        ui.checkControl(ui.compose.onNodeWithTag("quick-mode-STANDBY"), "Quick Off").performClick()
         dialogButton(R.string.guard_title).assertExists()
         dialogButton(R.string.temporary_choice).assertDoesNotExist()
         dialogButton(R.string.guard_keep).performClick()

@@ -113,8 +113,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, bedJetName())
     /** Keep the selected sleep session while moving between tabs and Settings pages. */
     internal val selectedSleepSession = MutableStateFlow<String?>(null)
-    val history = repo.history.map { records -> records.filterNot { it.isTestRun } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.history.value.filterNot { it.isTestRun })
+    val history = repo.history.map { records -> records.filterNot { it.isTestRun || it.isQuickPreset } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repo.history.value.filterNot { it.isTestRun || it.isQuickPreset })
     fun morningCheckIn(nightId: String): MorningCheckIn? = repo.morningCheckIn(nightId)
 
     fun recordMorningCheckIn(nightId: String, comfort: MorningComfort, bedding: Bedding?, expectedFeedback: HistoryEvent?,
@@ -280,11 +280,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         shownOutcomes.addLast(outcome)
         while (shownOutcomes.size > 32) shownOutcomes.removeFirst()
         if (outcome.kind == OutcomeKind.LOCAL && outcome.origin == CommandOrigin.SETTINGS) return
-        if (!outcome.announceInApp && outcome.kind == OutcomeKind.CONFIRMED) return
+        if (!outcome.announceInApp && (outcome.kind == OutcomeKind.CONFIRMED || outcome.origin == CommandOrigin.ALARM)) return
         _messages.tryEmit(outcome.message)
     }
     /** Set when a widget's setup asks to edit the quick presets; Tonight opens its editor and clears it. */
-    val presetEditingRequested = MutableStateFlow(false)
+    internal val presetSheetRequest = MutableStateFlow<PresetSheetRequest?>(null)
     private val _alarmCheck = MutableStateFlow<String?>(null)
     val alarmCheck: StateFlow<String?> = _alarmCheck.asStateFlow()
 
@@ -411,14 +411,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal var savedNapChoice: Pair<String?, NapChoice>? = null
+
     internal fun captureNap(profile: Profile?, wake: ZonedDateTime? = null, alarm: AlarmSource.NextAlarm? = null,
         durationOverride: Int? = null) = graph.actions.captureNap(profile, wake, alarm, durationOverride)
 
-    internal fun runNap(nap: NightActions.NapStart) {
+    internal fun runNap(nap: NightActions.NapStart, onSuccess: () -> Unit = {}) {
         val request = nap.request.copy(replacementConfirmed = confirmedNight != null && confirmedNight == nap.request.expected)
-        act(tap = connectingCommand(request, text(R.string.nap_title), nap = nap)) {
+        act(tap = connectingCommand(request, text(R.string.nap_title), nap = nap), onSuccess = onSuccess) {
             graph.actions.startNap(nap.copy(request = request))
         }
+    }
+
+    internal fun runQuickPreset(start: NightActions.QuickStart, replace: Boolean) {
+        val request = start.request.copy(replacementConfirmed = replace)
+        val tap = ConnectingCommand(start.preset.name, false, request.deviceId, start.seen, startsNight = false) {
+            graph.actions.quickStillCurrent(start) && activeNight.value?.identity == request.expected &&
+                repo.runtime.value.generation == start.generation
+        }
+        act(tap = tap) { graph.actions.startQuickPreset(start.copy(request = request)) }
     }
 
     fun shortTestPreview(): ShortTestPreview? = graph.actions.shortTestPreview()
@@ -460,7 +471,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun startPreview(profile: Profile, now: ZonedDateTime = graph.now()): Preview {
         val saved = repo.settings.value
         val alarm = nextAlarm.value
-        val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator)
+        val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator, tonightFans = true)
         return preview.copy(refusalReason = preview.refusalText(getApplication()))
     }
 
@@ -718,6 +729,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val outcome = graph.actions.updateSettings(change)
         withContext(Dispatchers.Main) { refreshAlarm(); report(outcome) }
     }
+
+    /** Save tasks enter lastSave immediately, so a following Start waits for the most recent drag. */
+    internal val stageFans = StageFanEdits(viewModelScope, { action -> save(action) },
+        savePlanned = { profile, target, signature, values ->
+            val outcome = graph.actions.savePlannedStageFans(profile, target, signature, values)
+            if (!outcome.succeeded) withContext(Dispatchers.Main) { report(outcome) }
+        }, send = { change, finished ->
+            var updated: io.github.willzy12h.nocturne.core.night.ActiveNight? = null
+            act(onFinished = { finished(updated) }) {
+                graph.actions.applyStageFans(change).also { outcome ->
+                    if (outcome.kind == OutcomeKind.CONFIRMED) updated = activeNight.value
+                }
+            }
+        })
 
     /** A native picker retains the displayed night, even if another night starts before its approval. */
     fun setTonightWake(wake: ZonedDateTime?,

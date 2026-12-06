@@ -47,7 +47,12 @@ class NightGuardTruthTest {
     private fun assertTruthfulGuard(action: Int, becomeUnknownWhileOpen: Boolean = false) {
         val expected = ui.graph.repository.activeNight.value!!.identity
         val physical = ui.graph.link.status.value
-        ui.compose.onNode(hasText(ui.s(action)) and hasClickAction()).performScrollTo().performClick()
+        if (action == R.string.feature_off) {
+            ui.openSavedPresets()
+            ui.compose.onNodeWithTag("quick-mode-STANDBY").performScrollTo().performClick()
+        } else {
+            ui.compose.onNode(hasText(ui.s(action)) and hasClickAction()).performScrollTo().performClick()
+        }
         if (becomeUnknownWhileOpen) uncertainty(Confidence.UNKNOWN)
         ui.compose.waitForIdle()
         val dialog = hasAnyAncestor(isDialog())

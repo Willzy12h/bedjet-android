@@ -302,8 +302,7 @@ class ScreenshotCapture {
         settle()
         compose.onNodeWithText(compose.activity.getString(R.string.tonight_start_now)).assertIsDisplayed()
         shot("$look-01b-tonight-lower")
-        // Remote is a main tab; the status line also opens it.
-        compose.onNodeWithTag("open-remote").performScrollTo().performClick()
+        compose.openRemote()
         settle()
         shot("$look-03-remote")
         seedHistory()
@@ -316,7 +315,7 @@ class ScreenshotCapture {
         }
         compose.navTab("Tonight")
         settle()
-        compose.onAllNodesWithText("Start night now")[0].performScrollTo().performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.tonight_start_now)).performScrollTo().performClick()
         compose.waitUntil(15_000) {
             settle(250)
             // Stop remains available while a request is pending; its label alone does not prove a running night.
@@ -351,15 +350,18 @@ class ScreenshotCapture {
                 settle(1_000)
                 compose.onAllNodesWithTag("feedback-bubble").fetchSemanticsNodes().isEmpty()
             }
+            compose.openSavedPresets()
+            compose.openSavedPresets()
             compose.onNodeWithTag("quick-mode-BOOST", useUnmergedTree = true).performScrollTo()
             settle()
-            shot("$look-01-tonight-presets")
+            shot("$look-01-remote-presets")
             compose.onNodeWithTag("quick-mode-BOOST", useUnmergedTree = true).performTouchInput { longClick() }
             settle()
             compose.onNodeWithTag("boost-editor").assertIsDisplayed()
             shot("$look-02-boost-editor")
             compose.onAllNodesWithText(compose.activity.getString(R.string.feature_cancel))[0].performClick()
             settle()
+            compose.closeSavedPresets()
             compose.navTab("Remote")
             // Demo mode was switched on after launch; connect the demo BedJet as the status chip would.
             if (graph.link.status.value == null) compose.runOnUiThread { graph.sessions.reconnect() }
@@ -369,7 +371,7 @@ class ScreenshotCapture {
                 compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo().performClick()
                 settle(1_500)
             }
-            compose.onNodeWithTag("remote-status").performScrollTo()
+            compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo()
             settle()
             shot("$look-03-remote-off")
             for (mode in listOf("COOL", "HEAT", "TURBO")) {
@@ -501,10 +503,14 @@ class ScreenshotCapture {
 
         compose.navTab("Tonight"); top()
         page("Tonight", "Tonight, before bed")
+        compose.openSavedPresets()
+        one("Remote", "Saved presets")
+        compose.openSavedPresets()
         compose.onNodeWithTag("quick-mode-BOOST", useUnmergedTree = true).performScrollTo().performTouchInput { longClick() }
         settle()
-        one("Tonight", "Editing a quick start (long-press a tile)")
+        one("Remote", "Editing a saved preset (long-press a tile)")
         compose.onAllNodesWithText(s(R.string.feature_cancel))[0].performClick(); settle()
+        compose.onNodeWithTag("saved-presets-close").performScrollTo().performClick()
 
         compose.navTab("Remote")
         compose.waitUntil(15_000) { settle(250); compose.onAllNodesWithTag("remote-mode-COOL").fetchSemanticsNodes().isNotEmpty() }

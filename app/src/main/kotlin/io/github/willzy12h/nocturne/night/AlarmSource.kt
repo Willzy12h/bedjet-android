@@ -62,3 +62,7 @@ object AlarmSource {
         }
     }
 }
+
+
+internal fun AlarmSource.NextAlarm.napWakeMinute(): ZonedDateTime =
+    time.withSecond(0).withNano(0)

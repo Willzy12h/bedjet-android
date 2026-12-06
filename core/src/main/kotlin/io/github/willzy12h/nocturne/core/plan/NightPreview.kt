@@ -39,7 +39,7 @@ data class Preview(val plan: Plan?, val wake: WakeChoice, val refusalReason: Str
     val durationProblem: NightDurationProblem? = null)
 object NightPreview {
     fun forStartNow(profile: Profile, now: ZonedDateTime, alarm: ZonedDateTime?, override: TonightOverride? = null,
-        settings: Settings = Settings(), alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null): Preview {
+        settings: Settings = Settings(), alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null, tonightFans: Boolean = false): Preview {
         // A due automatic occurrence was agreed at its scheduled start. Compile only the time actually left.
         val windowStart = scheduledStart?.takeIf { !it.isAfter(now) && now.isBefore(it.plusMinutes(15)) } ?: now
         val overrideTime = override?.let { ZonedDateTime.parse(it.wakeAt) }?.takeIf { it.isAfter(now) }
@@ -49,7 +49,11 @@ object NightPreview {
         if (!wake.time.isAfter(now) || length < WakeResolver.MIN_NIGHT || length > WakeResolver.MAX_NIGHT) {
             return Preview(null, wake, NightDurationProblem.OUTSIDE_WINDOW.name, NightDurationProblem.OUTSIDE_WINDOW)
         }
-        return try { Preview(PlanCompiler.compile(profile, now, wake.time), wake, null) }
+        return try {
+            val plan = PlanCompiler.compile(profile, now, wake.time)
+            val edits = settings.tonightStageFans.takeIf { tonightFans }
+            Preview(edits?.applyTo(plan, profile, settings) ?: plan, wake, null)
+        }
         catch (e: PlanException) { Preview(null, wake, e.message, (e as? NightDurationException)?.problem) }
     }
 }

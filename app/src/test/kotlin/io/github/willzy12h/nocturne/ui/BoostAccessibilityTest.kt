@@ -14,13 +14,15 @@ class BoostAccessibilityTest {
     @get:Rule val rules = ui.rules
 
     @Test fun quickBoostDescribesTheActualTurboThenHeatProgramme() {
+        ui.openSavedPresets()
         ui.compose.onNodeWithTag("quick-mode-BOOST", useUnmergedTree = true).performScrollTo()
         ui.compose.onNode(hasTestTag("quick-mode-BOOST") and hasContentDescription("Turbo heat for 10 minutes, then Heat for 5 minutes", substring = true))
             .assertHasClickAction().assertIsDisplayed()
     }
 
-    @Test fun remoteNoLongerCarriesItsOwnBoost() {
+    @Test fun remoteOffersBoostDetailsBeforeStartingIt() {
         ui.compose.openRemote()
+        ui.compose.onNodeWithTag("remote-boost-details").performScrollTo().assertHasClickAction()
         ui.compose.onAllNodesWithContentDescription("Turbo heat for 10 minutes, then Heat for 5 minutes", substring = true).assertCountEquals(0)
     }
 }

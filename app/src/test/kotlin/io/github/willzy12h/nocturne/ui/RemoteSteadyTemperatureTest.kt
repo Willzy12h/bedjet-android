@@ -105,6 +105,7 @@ class RemoteSteadyTemperatureTest {
         compose.openRemote()
         compose.onNodeWithTag("remote-run-max").performScrollTo()
             .assertTextEquals(s(R.string.remote_run_max, Format.duration(720, Format.Words { id, args -> s(id, *args) })))
-        compose.onNodeWithTag("remote-status").assertTextContains("until 22:40", substring = true)
+        compose.onNodeWithTag("header-readings").performClick()
+        compose.onNodeWithTag("remote-details-status").assertTextContains("until 22:40", substring = true)
     }
 }

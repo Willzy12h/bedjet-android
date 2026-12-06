@@ -1,0 +1,21 @@
+<resources>
+    <string name="bedside_air">Air</string>
+    <string name="bedside_room">Room</string>
+    <string name="bedside_missing">—</string>
+    <string name="bedside_readings_unavailable">Air and room temperatures unavailable</string>
+    <string name="bedside_stage_breakdown">Stage breakdown</string>
+    <string name="bedside_running_step">Running · Step %1$d of %2$d</string>
+    <string name="bedside_stage_off_until">Fan off until %1$s</string>
+    <string name="bedside_active_programme">Current programme</string>
+    <string name="bedside_running_now">Running now</string>
+    <string name="bedside_next_night">Next night</string>
+    <string name="bedside_use_next_night">Use next night</string>
+    <string name="bedside_preset_unknown">Preset status unknown</string>
+    <string name="bedside_preset_step">Preset · Step %1$d of %2$d</string>
+    <string name="bedside_end_preset">End preset</string>
+    <string name="bedside_replace_preset">start the selected night programme</string>
+    <string name="bedside_make_default">Make default profile</string>
+    <string name="bedside_nap_programme">Nap programme</string>
+    <string name="bedside_keep_preset">Keep preset</string>
+    <string name="bedside_replace_run">%1$s is tracked on this BedJet. This will %2$s.</string>
+</resources>

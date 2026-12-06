@@ -11,7 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -50,72 +54,85 @@ internal fun fanStages(segments: List<BarSegment>): List<FanStage> {
     return groups.map { FanStage(it.first().planned.block, it) }
 }
 
-/** Use the same quantitative scales for every compiled programme. Only Tonight can provide a verified step. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun NightBar(plan: Plan, activeStep: Int?, modifier: Modifier = Modifier, height: Dp = 40.dp,
-    fahrenheit: Boolean = LocalTemperatureFahrenheit.current, plotModifier: Modifier = Modifier) {
+internal fun NightBar(plan: Plan, activeStep: Int?, modifier: Modifier = Modifier, height: Dp = 52.dp,
+    fahrenheit: Boolean = LocalTemperatureFahrenheit.current, plotModifier: Modifier = Modifier,
+    byDuration: Boolean = false, mini: Boolean = false) {
     val tokens = paletteTokens
-    val stages = remember(plan, tokens) { fanStages(tonightBarSegments(plan, tokens)) }
-    if (stages.isEmpty()) return
-    val total = stages.sumOf { it.minutes }.toFloat()
-    val labels = stages.map { stage ->
-        val label = blockName(stage.block)
-        if (stage.contains(activeStep)) stringResource(R.string.midnight_active_phase, label) else label
+    val bars = remember(plan, tokens) { tonightBarSegments(plan, tokens) }
+    if (bars.isEmpty()) return
+    val weights = bars.map { if (byDuration) it.minutes.toFloat() else 1f }
+    val total = weights.sum()
+    val caption = androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size)
+    val labels = bars.map { bar ->
+        val step = bar.planned
+        val number = plan.firstStageNumber + bar.index
+        val label = stringResource(R.string.stage_chart_number, number, blockName(step.block))
+        stringResource(R.string.midnight_chart_step,
+            if (bar.index == activeStep) stringResource(R.string.midnight_active_phase, label) else label,
+            if (step.step.mode.usesFan) stepText(step.step, fahrenheit) else stringResource(R.string.stage_off),
+            bar.fanPercent, Format.clock(step.startsAt), Format.clock(step.endsAt))
     }
-    val descriptions = stages.flatMapIndexed { index, stage ->
-        stage.segments.map { segment ->
-            val step = segment.planned
-            stringResource(R.string.midnight_chart_step, labels[index], stepText(step.step, fahrenheit),
-                segment.fanPercent, Format.clock(step.startsAt), Format.clock(step.endsAt))
-        }
-    }
-    val caption = stringResource(R.string.midnight_fan_speed)
-    val chartDescription = "$caption. " + descriptions.joinToString(". ")
-    Column(modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(caption, color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.heightIn(min = height), verticalArrangement = Arrangement.SpaceBetween,
+    val description = labels.joinToString(". ")
+    Column(modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (!mini) Text(caption, color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val density = LocalDensity.current
+            val axisLabelHeight = with(density) { 14.sp.toDp() }
+            val plotHeight = maxOf(if (mini) 38.dp else height, axisLabelHeight * 2 + 8.dp)
+            Column(Modifier.height(plotHeight), verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End) {
                 for (percent in listOf(100, 0)) Text(stringResource(R.string.midnight_fan_percent, percent),
-                    color = tokens.ink2, fontSize = 11.sp, lineHeight = 12.sp)
+                    color = tokens.ink2, fontSize = 10.sp, lineHeight = 11.sp)
             }
-            Canvas(Modifier.weight(1f).height(height).then(plotModifier).semantics { contentDescription = chartDescription }) {
-                val line = 1.dp.toPx()
-                for (fraction in listOf(0f, .5f, 1f)) {
-                    val y = (size.height - line) * fraction + line / 2
-                    drawLine(tokens.outline, Offset(0f, y), Offset(size.width, y), line)
-                }
-                var minutes = 0L
-                stages.forEachIndexed { index, stage ->
-                    val left = size.width * minutes / total
-                    val active = stage.contains(activeStep)
-                    if (active) drawRect(tokens.accent.copy(alpha = .14f), Offset(left, 0f),
-                        Size(size.width * stage.minutes / total, size.height))
-                    stage.segments.forEach { segment ->
-                        val x = size.width * minutes / total
-                        minutes += segment.minutes
-                        val width = size.width * minutes / total - x
-                        val barHeight = size.height * segment.heightFraction
-                        if (barHeight > 0) drawRect(segment.colour, Offset(x, size.height - barHeight),
-                            Size(width - minOf(line, width / 5), barHeight))
+            Column(Modifier.weight(1f)) {
+                Canvas(Modifier.fillMaxWidth().height(plotHeight).then(plotModifier).semantics { contentDescription = description }) {
+                    val line = 1.dp.toPx()
+                    drawLine(tokens.outline, Offset(0f, size.height - line / 2), Offset(size.width, size.height - line / 2), line)
+                    var left = 0f
+                    bars.forEachIndexed { index, bar ->
+                        val slot = size.width * weights[index] / total
+                        val gap = minOf(1.5.dp.toPx(), slot * .12f)
+                        val w = slot - gap
+                        val h = maxOf(line, size.height * bar.heightFraction)
+                        val radius = minOf(5.dp.toPx(), w / 2, h / 2)
+                        val alpha = when { bar.index == activeStep -> 1f; activeStep != null -> .64f; else -> .83f }
+                        drawRoundRect(bar.colour.copy(alpha = alpha), Offset(left + gap / 2, size.height - h),
+                            Size(w, h), CornerRadius(radius))
+                        left += slot
                     }
-                    if (index != 0) drawLine(tokens.ink3, Offset(left, 0f), Offset(left, size.height), line)
-                    if (active) {
-                        val width = size.width * minutes / total - left
-                        val stroke = minOf(2.dp.toPx(), width / 2)
-                        drawRect(tokens.accent, Offset(left + stroke / 2, stroke / 2),
-                            Size(width - stroke, size.height - stroke), style = Stroke(stroke))
+                }
+                val marker = bars.indexOfFirst { it.index == activeStep }
+                if (marker >= 0) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val centre = (weights.take(marker).sum() + weights[marker] / 2) / total
+                    val diameter = maxOf(22.dp, with(density) { 18.sp.toDp() })
+                    Box(Modifier.offset(x = (maxWidth * centre - diameter / 2).coerceIn(0.dp, (maxWidth - diameter).coerceAtLeast(0.dp)))
+                        .size(diameter).background(tokens.ink, CircleShape), contentAlignment = Alignment.Center) {
+                        Text((plan.firstStageNumber + bars[marker].index).toString(), color = tokens.surface,
+                            fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            stages.forEachIndexed { index, stage ->
+        if (!mini) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // The legend keys each colour to at most three adjacent step numbers.
+            val groups = mutableListOf<MutableList<BarSegment>>()
+            for (bar in bars) {
+                val group = groups.lastOrNull()
+                if (group == null || group.size == 3 || group.last().colour != bar.colour ||
+                    group.last().planned.step.mode != bar.planned.step.mode) groups.add(mutableListOf(bar))
+                else group.add(bar)
+            }
+            groups.forEach { group ->
+                val numbers = group.joinToString("·") { (plan.firstStageNumber + it.index).toString() }
+                val step = group.first().planned.step
+                val name = if (step.mode.usesFan) modeName(step.mode) else stringResource(R.string.stage_off)
+                val label = "$numbers $name"
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Dot(stage.segments.first().colour, sizeDp = 6)
-                    Text(labels[index], color = if (stage.contains(activeStep)) tokens.accent else tokens.ink2,
-                        style = MaterialTheme.typography.labelSmall)
+                    Dot(group.first().colour, sizeDp = 6)
+                    Text(if (group.any { it.index == activeStep }) stringResource(R.string.midnight_active_phase, label) else label,
+                        color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

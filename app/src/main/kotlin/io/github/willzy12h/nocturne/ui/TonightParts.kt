@@ -97,9 +97,9 @@ internal fun AccentLink(text: String, onClick: () -> Unit, modifier: Modifier = 
     }
 }
 
-/** The design's status line: a dot and one short sentence, with Remote on the right. */
+/** Tonight opens the device report here. The report also exposes the demo exit action. */
 @Composable
-internal fun StatusLine(model: AppViewModel, onRemote: (() -> Unit)? = null) {
+internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val state by model.linkState.collectAsStateWithLifecycle()
     val status by model.status.collectAsStateWithLifecycle()
@@ -137,7 +137,6 @@ internal fun StatusLine(model: AppViewModel, onRemote: (() -> Unit)? = null) {
     val stackActions = LocalConfiguration.current.fontScale >= 1.5f
     val actions: @Composable () -> Unit = {
         if (settings.demoMode) AccentLink(stringResource(R.string.gpt12_exit_demo), model::exitDemo)
-        onRemote?.let { AccentLink(stringResource(R.string.parity_remote_link), it, Modifier.testTag("open-remote")) }
     }
     Column(Modifier.fillMaxWidth().testTag("status-header")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
@@ -147,12 +146,15 @@ internal fun StatusLine(model: AppViewModel, onRemote: (() -> Unit)? = null) {
                 // Keep targets below this line still when Sending replaces a wrapped device name.
                 if (sending) Text(connectionText, Modifier.alpha(0f).clearAndSetSemantics { },
                     color = tokens.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(text, Modifier.testTag("status-connection").semantics { contentDescription = "$description. $text" },
+                Text(text, Modifier.then(if (onReport == null) Modifier else Modifier
+                    .nocturneFocusRing().clickable(role = androidx.compose.ui.semantics.Role.Button,
+                        onClickLabel = stringResource(R.string.remote_device_report), onClick = onReport))
+                    .testTag("status-connection").semantics { contentDescription = "$description. $text" },
                     color = tokens.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
             if (!stackActions) actions()
         }
-        if (stackActions && (settings.demoMode || onRemote != null)) {
+        if (stackActions && settings.demoMode) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically) { actions() }
         }
@@ -272,7 +274,7 @@ private fun PresetTile(stripe: Color, icon: Int, title: String, detail: String?,
 /** The design's QUICK PRESETS: three columns of Turbo, Heat, Cool, Dry, Boost and Off. */
 @Composable
 internal fun QuickPresets(model: AppViewModel, guard: NightGuard, sending: MutableState<PresetSending?>, onEdit: () -> Unit,
-    onEditPreset: (Mode) -> Unit = {}, onEditBoost: () -> Unit = {}) {
+    onEditPreset: (Mode) -> Unit = {}, onEditBoost: () -> Unit = {}, title: String = stringResource(R.string.parity_quick_presets)) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val config = LocalConfiguration.current
     val columns = if (config.fontScale >= 1.5f || config.screenWidthDp < 360) 2 else 3
@@ -283,8 +285,8 @@ internal fun QuickPresets(model: AppViewModel, guard: NightGuard, sending: Mutab
     Column(Modifier.fillMaxWidth().clip(shape).background(tokens.surface).border(1.dp, tokens.outline, shape)
         .padding(12.dp).testTag("quick-controls"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.parity_quick_presets), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
-            AccentLink(stringResource(R.string.action_edit), onEdit, icon = R.drawable.ic_nc_edit)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
+            AccentLink(stringResource(R.string.action_edit), onEdit, Modifier.testTag("quick-edit-all"), icon = R.drawable.ic_nc_edit)
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(Mode.TURBO, Mode.HEAT, Mode.COOL, Mode.DRY, null, Mode.STANDBY, Mode.EXTENDED_HEAT).chunked(columns).forEach { row ->

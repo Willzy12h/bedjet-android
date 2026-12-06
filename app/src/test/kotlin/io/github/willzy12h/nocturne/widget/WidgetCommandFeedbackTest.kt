@@ -98,6 +98,74 @@ class WidgetCommandFeedbackTest : io.github.willzy12h.nocturne.platform.Platform
         WidgetActionCallback().onAction(app, id, widgetParameters(request, WidgetActionCallback.QUICK))
     }
 
+    @Test fun offDuringReconnectDropsOnlyTheOlderPresetEvenWhenStandbyIsUnconfirmed() = runBlocking {
+        fun waitingCool() = WidgetReconnect.Deferred(id, WidgetActionCallback.QUICK,
+            widgetRequest(app, WidgetAction("Cool", Command.COOL)))
+        suspend fun finishReconnect(preset: WidgetReconnect.Deferred) {
+            WidgetReconnect.apply(app, io.github.willzy12h.nocturne.night.WidgetRead.READ, graph.clock.millis())
+            WidgetReconnect.send(app, preset)
+            withTimeout(5_000) { while (state() == "PENDING") delay(5) }
+        }
+        demo.connect()
+        frozen = requireNotNull(demo.latestSourcedStatus())
+        demo.disconnect()
+        val older = waitingCool()
+        tap(Command.OFF)
+        awaitState("UNKNOWN")
+        val afterOff = writes
+        assertTrue("Off reached the device", afterOff > 0)
+        assertNull(graph.repository.activeNight.value)
+
+        frozen = null
+        demo.disconnect()
+        demo.connect()
+        assertEquals(Mode.STANDBY, demo.latestSourcedStatus()?.status?.mode)
+        finishReconnect(older)
+        assertEquals("The deferred Cool must not write after Off", afterOff, writes)
+        assertEquals(Mode.STANDBY, demo.status.value?.mode)
+
+        demo.disconnect()
+        val newer = waitingCool()
+        demo.connect()
+        finishReconnect(newer)
+        awaitState("CONFIRMED")
+        assertTrue(writes > afterOff)
+        assertEquals(Mode.COOL, demo.status.value?.mode)
+    }
+
+    @Test fun offInvalidatesAReconnectedPresetAlreadyWaitingForTheCommandOwner() = runBlocking {
+        val waiting = WidgetReconnect.Deferred(id, WidgetActionCallback.QUICK,
+            widgetRequest(app, WidgetAction("Cool", Command.COOL)))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val held = async(Dispatchers.Default) { graph.actions.exclusive { entered.complete(Unit); release.await() } }
+        try {
+            withTimeout(5_000) { entered.await() }
+            WidgetReconnect.send(app, waiting)
+            withTimeout(5_000) { while (graph.actions.busy.value.queuedCount == 0) delay(5) }
+            val off = WidgetDelivery.submit(app, id, WidgetActionCallback.QUICK,
+                widgetRequest(app, WidgetAction("Off", Command.OFF)))
+            release.complete(Unit)
+            withTimeout(5_000) { off.join() }
+            assertEquals("Only the stop can write", 1, writes)
+            assertEquals(Mode.STANDBY, demo.status.value?.mode)
+        } finally { release.complete(Unit); held.cancelAndJoin() }
+    }
+
+    @Test fun aFanTapPublishesItsOwnReceiptAndKeepsTheRunningMode() = runBlocking {
+        tap(Command.COOL)
+        awaitState("CONFIRMED")
+        val before = requireNotNull(demo.status.value)
+        val delta = if (before.fanStep == 19) -1 else 1
+        val count = writes
+        WidgetDelivery.submitFan(app, id, requireNotNull(graph.actions.capture(Command.COOL).deviceId),
+            graph.repository.runtime.value.generation, before.mode, before.fanStep, delta).join()
+        assertEquals("CONFIRMED", state())
+        assertEquals(before.fanStep + delta, demo.status.value?.fanStep)
+        assertEquals(before.mode, demo.status.value?.mode)
+        assertEquals(count + 1, writes)
+    }
+
     @Test fun pendingIsPublishedBeforeTheFirstBedJetWrite() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         beforeSend = { entered.complete(Unit); awaitCancellation() }

@@ -27,6 +27,7 @@ class BoostSequenceLayoutTest(look: U06Look) {
     }
 
     private fun everyDuration() {
+        ui.openSavedPresets()
         for (minutes in listOf(10, 15, 20, 25, 30)) {
             ui.compose.runOnUiThread { runBlocking {
                 ui.graph.repository.updateSettings { it.copy(boostMinutes = minutes) }
@@ -38,11 +39,12 @@ class BoostSequenceLayoutTest(look: U06Look) {
             val node = ui.compose.onNode(hasTestTag("quick-mode-BOOST") and hasText(label, substring = true) and hasClickAction())
             node.assertContentDescriptionContains(description, substring = true)
             // U06 checks the actual rendered characters/line bounds, viewport clipping and >=48dp touch bounds.
-            ui.checkControl(node, "Tonight Boost $label")
+            ui.checkControl(node, "Saved Boost $label")
         }
     }
 
-    @Test fun tonightTurboRemainsTenMinutesWhenTheLegacyBoostDurationChanges() {
+    @Test fun savedTurboRemainsTenMinutesWhenTheLegacyBoostDurationChanges() {
+        ui.openSavedPresets()
         for (minutes in listOf(10, 15, 20, 25, 30)) {
             ui.compose.runOnUiThread { runBlocking { ui.graph.repository.updateSettings { it.copy(boostMinutes = minutes) } } }
             val node = ui.compose.onNodeWithTag("quick-mode-TURBO")
@@ -53,7 +55,7 @@ class BoostSequenceLayoutTest(look: U06Look) {
         }
     }
 
-    @Test fun tonightBoostShowsBothActualSegmentsForEveryDurationAtTwoHundredPercent() {
+    @Test fun savedBoostShowsBothActualSegmentsForEveryDurationAtTwoHundredPercent() {
         everyDuration()
     }
 }

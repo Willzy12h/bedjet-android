@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -100,7 +101,7 @@ import java.util.UUID
 private data class PinRequest(val profile: Profile, val target: String?, val workingSlot: Int,
     val previewedAt: ZonedDateTime, val preview: Preview)
 
-private enum class ProfilesListItem { REORDER_HINT, WEEKLY_SCHEDULE, RESTORE_BUILT_IN }
+private enum class ProfilesListItem { REORDER_HINT, RESTORE_BUILT_IN }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,7 +120,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     // UX-02: long-press a card and drag it. The order shown while dragging is local; it is saved once, on release.
     val listState = rememberLazyListState()
     val reorder = remember { ProfileReorder() }
-    val spacingPx = with(LocalDensity.current) { 12.dp.toPx() }
+    val spacingPx = with(LocalDensity.current) { 16.dp.toPx() }
     val shown = reorder.order?.let { ids ->
         ids.mapNotNull { id -> profiles.firstOrNull { it.id == id } } + profiles.filterNot { it.id in ids }
     } ?: profiles
@@ -138,13 +139,22 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
         if (uri != null && request != null) model.shareProfile(uri, BackupCodec.json.decodeFromString<ProfileShareRequest>(request))
     }
 
+    val now = model.now()
+    val active = activeNight?.takeUnless { it.isNap || it.isTestRun || it.isQuickPreset }
+    val nextWindow = active?.let { now.toLocalDate().atTime(12, 0).atZone(now.zone).let { noon ->
+        if (now.isBefore(noon)) noon else noon.plusDays(1)
+    } } ?: now
+    val upcoming = settings.resolveProfile(profiles, nextWindow)?.id
+    val nightStatus by model.nightStatus.collectAsStateWithLifecycle()
+    val activeStep = rememberTonightRunningEvidence(model, active, nightStatus, settings, now).stepIndex
     val schedule = settings.effectiveWeeklySchedule(profiles)
     Column(modifier.fillMaxSize()) {
-        // The design's title row: "Profiles", then Import and the primary "+ New" pill.
-        FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.profiles_title), (if (largeText) Modifier.fillMaxWidth() else Modifier.weight(1f)).align(Alignment.CenterVertically),
-                style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
+        Text(stringResource(R.string.profiles_title), Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp)
+            .semantics { heading() }, style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Pill(stringResource(R.string.weekly_schedule), tokens.surface2, tokens.ink, R.drawable.ic_nc_alarm,
+                tag = "profiles-weekly-schedule", onClick = onOpenSchedule)
             Pill(stringResource(R.string.parity_import), tokens.surface2, tokens.ink, R.drawable.ic_nc_import,
                 enabled = !settings.demoMode && !importApplying, tag = "profiles-import") {
                 importer.launch(arrayOf("application/json", "*/*"))
@@ -154,26 +164,9 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = FeedbackClearance),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item(key = ProfilesListItem.WEEKLY_SCHEDULE) {
-                val today = model.now()
-                val selected = settings.resolveScheduledProfile(profiles, today)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tokens.surface)
-                    .clickable(role = Role.Button, onClick = onOpenSchedule).testTag("profiles-weekly-schedule")
-                    .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(R.drawable.ic_nc_alarm), null, Modifier.size(20.dp), tint = tokens.ink2)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(stringResource(R.string.weekly_schedule), color = tokens.ink, fontWeight = FontWeight.SemiBold)
-                        Text("${weekdayName(today.dayOfWeek)} · ${selected?.name ?: stringResource(R.string.weekly_no_default)}",
-                            color = tokens.ink2, fontSize = 13.sp)
-                    }
-                    Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
-                        Modifier.size(16.dp).rotate(-90f), tint = tokens.ink2)
-                }
-            }
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = ProfilesListItem.REORDER_HINT) {
-                Text(stringResource(R.string.midnight_profiles_saved), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
+                StageWidthOptions(model, settings)
                 if (profiles.size > 1) Text(stringResource(R.string.profiles_reorder_hint),
                     style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
             }
@@ -181,7 +174,8 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                 var more by remember(profile.id) { mutableStateOf(false) }
                 val copyName = stringResource(R.string.profiles_copy_name, profile.name)
                 // The profile Tonight shows: the running night's, else tonight's choice or the default for the day.
-                val selected = (activeNight?.profileId ?: settings.resolveProfile(profiles, model.now())?.id) == profile.id
+                val current = active?.profileId == profile.id
+                val selected = current || upcoming == profile.id
                 val stripe = tokens.stepColor(profile.middle.mode, profile.middle.tempStart)
                 val shape = RoundedCornerShape(18.dp)
                 val dragged = reorder.dragging == profile.id
@@ -234,13 +228,13 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val actions: @Composable () -> Unit = {
-                        if (selected) Pill(stringResource(R.string.profiles_tonight), tokens.ink, tokens.ground,
+                        if (selected) Pill(stringResource(when {
+                            current && activeStep != null -> R.string.bedside_running_now
+                            current -> R.string.bedside_active_programme
+                            active != null -> R.string.bedside_next_night
+                            else -> R.string.profiles_tonight
+                        }), tokens.ink, tokens.ground,
                             tag = "profile-tonight-${profile.id}", compact = true, onClick = null)
-                        else Pill(stringResource(R.string.profiles_use_tonight), tokens.surface2, tokens.ink2,
-                            tag = "profile-use-${profile.id}", compact = true,
-                            description = stringResource(R.string.profiles_use_tonight)) {
-                            if (reorder.dragging == null) model.updateSettings { it.chooseTonight(profile.id, model.now()) }
-                        }
                         Box {
                             val moreLabel = stringResource(R.string.recovery_more)
                             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { if (reorder.dragging == null) more = true }
@@ -262,6 +256,8 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                                     more = false
                                     model.saveProfile(profile.copy(id = UUID.randomUUID().toString(), name = copyName))
                                 }
+                                if (schedule.fallbackProfileId != profile.id) MenuRow(stringResource(R.string.bedside_make_default),
+                                    R.drawable.ic_nc_fav, tokens.ink) { more = false; model.setWeeklyFallback(profile.id) }
                                 if (!settings.demoMode) MenuRow(stringResource(R.string.parity_share_profile), R.drawable.ic_nc_share, tokens.ink) {
                                     more = false; sharing = BackupCodec.json.encodeToString(model.profileShareRequest(profile))
                                     sharer.launch(profile.name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifEmpty { "profile" } + ".json")
@@ -289,15 +285,17 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             Text(profile.name, Modifier.weight(1f), color = tokens.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             if (!largeText) actions()
                         }
-                        if (largeText) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically) { actions() }
+                        if (largeText) FlowRow(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
                     }
                     val wake = model.wakePreview(profile)
                     val description = profileSummary(profile)
                     val wakeDescription = stringResource(R.string.wake_time) + " " + Format.dayClock(wake.time)
                     model.previewPlan(profile).getOrNull()?.let {
                         NightBar(it, null, Modifier.testTag("profile-timeline-${profile.id}")
-                            .semantics { contentDescription = "$description. $wakeDescription" }, fahrenheit = settings.fahrenheit)
+                            .semantics { contentDescription = "$description. $wakeDescription" }, fahrenheit = settings.fahrenheit,
+                            byDuration = settings.stageBarsByDuration, mini = true)
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,8 +304,12 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             else stringResource(R.string.profiles_wake_default, Format.clock(wake.time), Format.clockOfDay(profile.wakeSource.defaultWakeMinute))
                         Text(times, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp).semantics { contentDescription = "$times. $wakeText" },
                             color = tokens.ink2, fontSize = 15.sp)
-                        Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, fontSize = 13.sp)
+                        if (upcoming != profile.id) AccentLink(stringResource(if (active == null)
+                            R.string.profiles_use_tonight else R.string.bedside_use_next_night), {
+                            if (reorder.dragging == null) model.updateSettings { it.chooseTonight(profile.id, nextWindow) }
+                        }, Modifier.testTag("profile-use-${profile.id}"))
                     }
+                    Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, fontSize = 13.sp)
                 }
                 }
             }

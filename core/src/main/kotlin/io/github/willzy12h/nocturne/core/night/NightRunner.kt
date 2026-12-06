@@ -112,6 +112,24 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         } catch (e: PlanException) { Preparation.Refused(e.message.orEmpty()) }
     }
 
+    fun prepareQuickPreset(preset: io.github.willzy12h.nocturne.core.plan.QuickPreset, slot: Int,
+        deviceId: String, expected: NightIdentity?, current: ActiveNight?): Preparation {
+        if (current?.identity != expected) return Preparation.Stale(expected, current?.identity)
+        if (slot !in 0 until Limits.SLOTS) return Preparation.Refused("Choose BedJet slot 1 to 3.")
+        preset.problem()?.let { return Preparation.Refused(it) }
+        val start = now()
+        val plan = preset.plan(start)
+        val profile = Profile("nocturne-quick-preset", preset.name, start = emptyList(),
+            middle = io.github.willzy12h.nocturne.core.plan.Middle(Mode.COOL, 30, 30, 44, 44), wake = emptyList(),
+            wakeSource = io.github.willzy12h.nocturne.core.plan.WakeSource(useAlarm = false))
+        val night = ActiveNight("preset-" + UUID.randomUUID(), profile.id, start.toString(), plan.end.toString(),
+            false, slot, plan.end.toString(), plan.end.toString(), deviceId, profile, WakeOrigin.OVERRIDE,
+            applied = AppliedProgram.from(plan), confidence = Confidence.CONFIRMED, isQuickPreset = true)
+        val request = PendingChange(UUID.randomUUID().toString(), ChangeKind.START, night.wakeAt, start.toString(),
+            start.plusMinutes(1).toString(), expected)
+        return Preparation.Ready(PreparedChange(plan, night, current, request, relativeNap = true))
+    }
+
     fun prepareShortTest(name: String, slot: Int, deviceId: String, current: ActiveNight?): Preparation {
         if (current != null) return Preparation.Refused("A night is already active.")
         if (slot !in 0..2) return Preparation.Refused("Choose BedJet slot 1 to 3.")
@@ -132,7 +150,7 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null): Preparation {
         if (current?.identity != expected) return Preparation.Stale(expected, current?.identity)
         val time = now()
-        val preview = NightPreview.forStartNow(profile, time, alarm, override, settings, alarmOrigin, scheduledStart)
+        val preview = NightPreview.forStartNow(profile, time, alarm, override, settings, alarmOrigin, scheduledStart, tonightFans = true)
         val plan = preview.plan ?: return Preparation.Refused(preview.refusalReason.orEmpty(), durationProblem = preview.durationProblem)
         if (slot !in 0..2) return Preparation.Refused("Choose BedJet slot 1 to 3.")
         val wake = preview.wake
@@ -150,6 +168,7 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         settings: Settings = Settings(),
         alarmOrigin: String? = null): Preparation {
         if (night.identity != expected) return Preparation.Stale(expected, night.identity)
+        if (night.isQuickPreset) return Preparation.Refused("This preset has fixed steps.")
         if (night.isNap) return Preparation.Refused("The agreed nap wake time is fixed.", unchanged = true)
         val profile = night.profile ?: liveProfile ?: return Preparation.Refused("The saved profile is unavailable.")
         if (night.wakeOrigin == WakeOrigin.OVERRIDE) return Preparation.Refused("Tonight's wake override is unchanged.", unchanged = true)
@@ -176,6 +195,7 @@ class NightRunner(private val controller: BedJetController, private val now: () 
     private fun prepareRewrite(night: ActiveNight, expected: NightIdentity, profile: Profile, wake: ZonedDateTime,
         origin: WakeOrigin, kind: ChangeKind, deadline: ZonedDateTime,
         reapplyProfile: Boolean = kind == ChangeKind.REAPPLY): Preparation {
+        if (night.isQuickPreset) return Preparation.Refused("This preset has fixed steps.")
         if (night.isNap) return Preparation.Refused("The agreed nap wake time is fixed.")
         val time = now()
         val request = PendingChange(UUID.randomUUID().toString(), kind, wake.toString(), time.toString(), deadline.toString(), expected)
@@ -359,7 +379,13 @@ class NightRunner(private val controller: BedJetController, private val now: () 
             throw RetryablePlanException("This request has expired.")
         // Clock-time BedJet steps wrap to tomorrow once their programmed end has passed.
         // Recheck the new plan after uploads and clock sync, including a safe write margin.
-        if (change.plan.steps.any { it.step.endsAtClockTime && !time.isBefore(it.endsAt.minusMinutes(PlanCompiler.MIN_CLOCK_TIME_STEP.toLong())) }) {
+        // A fixed nap may be a single five-minute step. It has one clock anchor and a
+        // bounded upload; reserve the entire duration of its preceding relative steps
+        // so a late START cannot reach that anchor after the clock wraps.
+        val clockMargin = if (change.startsNap) change.plan.steps.takeWhile { !it.step.endsAtClockTime }.sumOf { it.minutes }
+            else if (change.request.kind == ChangeKind.STAGE_FAN) 1
+            else PlanCompiler.MIN_CLOCK_TIME_STEP
+        if (change.plan.steps.any { it.step.endsAtClockTime && !time.isBefore(it.endsAt.minusMinutes(clockMargin.toLong())) }) {
             throw RetryablePlanException("The new programme's clock-time step is too close to ending.")
         }
         if (change.plan.steps.any { it.step.endsAtClockTime } && time.offset != change.plan.start.offset) {

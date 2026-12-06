@@ -67,7 +67,9 @@ class SingleActionConfigActivity : ComponentActivity() {
             val glanceId = GlanceAppWidgetManager(this@SingleActionConfigActivity).getGlanceIdBy(widgetId)
             updateAppWidgetState(this@SingleActionConfigActivity, glanceId) { prefs ->
                 prefs[SingleActionWidget.KEY_PRESET] = action.key
-                prefs[SingleActionWidget.KEY_COMMAND] = action.command.name
+                val command = action.command
+                if (command == null) prefs.remove(SingleActionWidget.KEY_COMMAND)
+                else prefs[SingleActionWidget.KEY_COMMAND] = command.name
                 prefs[SingleActionWidget.KEY_LABEL] = action.label
                 if (action.profileId != null) prefs[SingleActionWidget.KEY_PROFILE] = action.profileId else prefs.remove(SingleActionWidget.KEY_PROFILE)
             }

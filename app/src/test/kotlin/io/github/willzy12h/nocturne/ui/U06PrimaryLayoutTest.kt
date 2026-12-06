@@ -80,7 +80,7 @@ class U06PrimaryLayoutTest(look: U06Look) {
             ui.control(ui.s(R.string.tonight_start_now))
             ui.checkControl(ui.compose.onNodeWithTag("quick-nap-start"), "Quick nap").assertHasClickAction()
             ui.checkControl(ui.compose.onNodeWithTag("quick-nap-options"), "Nap options").assertHasClickAction()
-            quickButtons()
+            ui.checkControl(ui.compose.onNodeWithTag("tonight-detail-toggle"), "Stage breakdown").assertHasClickAction()
         }
     }
 
@@ -91,7 +91,7 @@ class U06PrimaryLayoutTest(look: U06Look) {
         withAndWithoutFeedback {
             ui.control(ui.s(R.string.parity_end_night))
             ui.control(ui.s(R.string.runtime_command_stop_tracking))
-            quickButtons()
+            ui.checkControl(ui.compose.onNodeWithTag("tonight-detail-toggle"), "Stage breakdown").assertHasClickAction()
         }
     }
 
@@ -103,7 +103,7 @@ class U06PrimaryLayoutTest(look: U06Look) {
             ui.control(ui.s(R.string.runtime_command_keep_tracking))
             ui.control(ui.s(R.string.runtime_command_stop_tracking))
             ui.control(ui.s(R.string.recovery_resume_programme))
-            quickButtons()
+            ui.checkControl(ui.compose.onNodeWithTag("tonight-detail-toggle"), "Stage breakdown").assertHasClickAction()
         }
     }
 
@@ -149,17 +149,20 @@ class U06PrimaryLayoutTest(look: U06Look) {
         withAndWithoutFeedback {
             listOf(R.string.mode_cool, R.string.mode_heat, R.string.mode_long_heat,
                 R.string.mode_turbo, R.string.mode_dry, R.string.mode_off).forEach { ui.control(ui.s(it)) }
-            listOf(15, 30, 45).forEach { ui.control(ui.s(R.string.minutes_short, it)) }
+            ui.control(ui.s(R.string.minutes_short, 30))
+            listOf(15, 45).forEach {
+                ui.compose.onAllNodes(hasText(ui.s(R.string.minutes_short, it)) and hasClickAction()).assertCountEquals(0)
+            }
             listOf(1, 2).forEach { ui.control(ui.s(R.string.duration_hours, it)) }
             listOf(4, 8).forEach {
                 ui.compose.onAllNodes(hasText(ui.s(R.string.duration_hours, it)) and hasClickAction()).assertCountEquals(0)
             }
             ui.checkControl(ui.compose.onNodeWithTag("remote-boost-details"), "Boost details").assertHasClickAction()
         }
-        ui.control(ui.s(R.string.minutes_short, 45)).performClick()
+        ui.control(ui.s(R.string.minutes_short, 30)).performClick()
         ui.waitUntil {
             val report = graph.link.latestSourcedStatus()?.status
-            !ui.model.busy.value && report?.mode == Mode.HEAT && report.remainingSeconds in 45 * 60 - 5..45 * 60
+            !ui.model.busy.value && report?.mode == Mode.HEAT && report.remainingSeconds in 30 * 60 - 5..30 * 60
         }
         ui.control(ui.s(R.string.mode_off)).performClick()
         ui.waitUntil { !ui.model.busy.value && graph.link.latestSourcedStatus()?.status?.mode == Mode.STANDBY }
@@ -169,7 +172,7 @@ class U06PrimaryLayoutTest(look: U06Look) {
     @Test fun longOwnerAndQueueDescriptionStaysWholeAtTwoHundredPercent() {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val label = ui.s(R.string.runtime_override_label)
-        val quick = ui.compose.onNodeWithTag("quick-controls").performScrollTo()
+        val quick = ui.compose.onNodeWithTag("quick-nap-options").performScrollTo()
         val before = quick.getUnclippedBoundsInRoot()
         ui.compose.runOnUiThread {
             ui.graph.scope.launch { ui.graph.actions.remote(label) { gate.await() } }
@@ -178,7 +181,7 @@ class U06PrimaryLayoutTest(look: U06Look) {
         }
         try {
             ui.waitUntil { ui.graph.actions.busy.value.runningLabel == label && ui.graph.actions.busy.value.queuedCount == 2 }
-            assertEquals("Owner progress must not move Quick controls at 200%", before, quick.getUnclippedBoundsInRoot())
+            assertEquals("Owner progress must not move the nap editor control at 200%", before, quick.getUnclippedBoundsInRoot())
             val full = ui.s(R.string.busy_running, label) + " · " +
                 ui.compose.activity.resources.getQuantityString(R.plurals.busy_queued, 2, 2)
             // Actual owner label and queued count, complete text semantics and no visually ellipsised line.
@@ -228,15 +231,6 @@ class U06PrimaryLayoutTest(look: U06Look) {
             ui.compose.onNodeWithTag("settings-back").performScrollTo().performClick()
             ui.compose.openSettingsPage("bedjet")
         }
-    }
-
-    private fun quickButtons() {
-        ui.checkControl(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake source details")
-        val modes = listOf(Mode.TURBO, Mode.HEAT, Mode.COOL, Mode.DRY, Mode.STANDBY)
-        modes.forEach { mode ->
-            ui.checkControl(ui.compose.onNodeWithTag("quick-mode-${mode.name}"), "Quick $mode").assertHasClickAction()
-        }
-        ui.checkControl(ui.compose.onNodeWithTag("quick-mode-BOOST"), "Quick Boost").assertHasClickAction()
     }
 
     private fun withAndWithoutFeedback(check: () -> Unit) {

@@ -451,7 +451,7 @@ class RedesignTextContrastTest {
     @Test fun reportedModeCopyUsesReadableInkInEveryPalette() {
         ui.compose.runOnUiThread { ui.compose.activity.setContent {
             NocturneTheme(ui.graph.repository.settings.collectAsState().value, ui.graph.now(), paletteOverride = palette.value) {
-                TonightScreen(ui.model, Modifier, onEdit = {})
+                BedJetReportDialog(ui.model, true, onDismiss = {})
             }
         } }
         for (mode in listOf(Mode.HEAT, Mode.TURBO)) {
@@ -461,11 +461,11 @@ class RedesignTextContrastTest {
             }
             ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value?.mode == mode && !ui.model.busy.value }
             val label = if (mode == Mode.HEAT) ui.s(R.string.run_status_heat) else Format.modeName(mode)
-            val status = ui.compose.onNodeWithTag("home-run-status", useUnmergedTree = true)
+            val status = ui.compose.onNodeWithTag("remote-details-status", useUnmergedTree = true)
             Palette.entries.forEach { choice ->
                 ui.compose.runOnIdle { palette.value = choice }
                 status.assertTextContains(label, substring = true)
-                checkText("$choice reported $mode", layout(status), choice.tokens.ground)
+                checkText("$choice reported $mode", layout(status), choice.tokens.sheet)
             }
         }
     }
@@ -473,7 +473,7 @@ class RedesignTextContrastTest {
     @Test fun pendingModeCopyRemainsReadableInOvercast() {
         ui.compose.runOnUiThread { palette.value = Palette.OVERCAST; ui.compose.activity.setContent {
             NocturneTheme(ui.graph.repository.settings.collectAsState().value, ui.graph.now(), paletteOverride = palette.value) {
-                TonightScreen(ui.model, Modifier, onEdit = {})
+                RemoteScreen(ui.model, Modifier)
             }
         } }
         val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -481,9 +481,17 @@ class RedesignTextContrastTest {
         val holder = ui.graph.scope.launch { ui.graph.actions.exclusive { entered.complete(Unit); release.await() } }
         try {
             ui.waitUntil { entered.isCompleted }
+            ui.compose.onNodeWithTag("remote-saved-presets").performScrollTo().performClick()
             ui.compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().performClick()
             ui.waitUntil { ui.graph.actions.busy.value.queuedCount > 0 }
-            checkText("Overcast pending Heat", layout("Heat…"), Palette.OVERCAST.tokens.ground)
+            ui.compose.onNodeWithTag("remote-saved-presets").performScrollTo().performClick()
+            val tokens = Palette.OVERCAST.tokens
+            val ink = tokens.modeTileInk(Mode.HEAT)
+            // The tile fades diagonally. Check both ends against the same pending label.
+            for (alpha in listOf(.20f, .08f)) {
+                val fill = ink.copy(alpha = alpha).compositeOver(tokens.surface).compositeOver(tokens.sheet)
+                checkText("Overcast pending Heat", layout("Heat…"), fill)
+            }
         } finally { release.complete(Unit); holder.cancel() }
     }
 

@@ -46,29 +46,31 @@ class FinalRemoteLayoutTest {
 
     @Test fun tonightOwnsTheCompactStatusAndRemoteReturnsToIt() {
         ui.compose.onAllNodesWithTag("status-header").assertCountEquals(1)
-        ui.compose.onNodeWithTag("status-connection").assertTextEquals("Demo · no BedJet connected")
+        ui.compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertTextEquals("Demo · no BedJet connected")
         ui.tab("Remote")
         ui.tab("Tonight")
         ui.compose.onAllNodesWithTag("status-header").assertCountEquals(1)
-        ui.compose.onNodeWithTag("status-connection").assertTextEquals("Demo · no BedJet connected")
-        ui.compose.onNodeWithTag("home-temperature").performScrollTo().assertIsDisplayed()
+        ui.compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertTextEquals("Demo · no BedJet connected")
+        ui.compose.onNodeWithTag("header-readings").assertIsDisplayed()
     }
 
-    @Test fun demoExitIsReachableThroughTonightFromEveryMainDestination() {
+    @Test fun demoExitIsReachableThroughTheHeaderFromEveryMainDestination() {
+        val dialogExit = ui.compose.onNode(hasText(ui.s(R.string.gpt12_exit_demo)) and hasAnyAncestor(isDialog()))
         listOf("Remote", "Settings", "Profiles", "History", "Tonight").forEach { tab ->
             ui.tab(tab)
-            ui.tab("Tonight")
-            ui.compose.onNodeWithText("Demo · no BedJet connected").assertIsDisplayed()
-            ui.checkControl(ui.compose.onNodeWithText("Exit demo"), "Exit demo", scroll = false)
+            ui.compose.onNodeWithTag("header-readings").performClick()
+            ui.checkControl(dialogExit, "Exit demo")
+            ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
         }
-        ui.compose.onNodeWithText("Exit demo").performClick()
+        ui.compose.onNodeWithTag("header-readings").performClick()
+        dialogExit.performClick()
         ui.waitUntil { !ui.graph.repository.settings.value.demoMode }
         ui.compose.onNodeWithText("Demo · no BedJet connected").assertDoesNotExist()
     }
 
     @Test fun withNoTargetTheHeaderCannotReuseAPreviouslyConnectedName() {
         assertNull("A legacy display name cannot stand for an unselected target", ui.model.bedJetName())
-        ui.compose.onNodeWithTag("status-connection")
+        ui.compose.onNodeWithTag("status-connection", useUnmergedTree = true)
             .assertTextEquals("No BedJet selected · offline")
             .assertContentDescriptionContains("No BedJet selected", substring = true)
         ui.compose.onNodeWithText("Previous BedJet", substring = true).assertDoesNotExist()
@@ -77,7 +79,8 @@ class FinalRemoteLayoutTest {
     @Test fun remoteDisplaysBothMeasuredTemperaturesAtLargeText() {
         ui.tab("Remote")
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
-        val value = ui.compose.onNodeWithTag("remote-temperature", useUnmergedTree = true).performScrollTo()
+        ui.compose.onNodeWithTag("header-readings").assertIsDisplayed().performClick()
+        val value = ui.compose.onNodeWithTag("remote-details-temperature", useUnmergedTree = true).performScrollTo()
         ui.checkLayout(value, "Measured air")
         // The simulated air warms while the test scrolls. Compare the rendered text and its TalkBack label
         // with the same current report, allowing a frame for the screen to collect the ViewModel update.
@@ -89,7 +92,7 @@ class FinalRemoteLayoutTest {
             semantics[SemanticsProperties.Text].map { it.text } == listOf(air) &&
                 semantics[SemanticsProperties.ContentDescription] == listOf(ui.s(R.string.remote_air_room, air, room))
         }
-        val ambient = ui.compose.onNodeWithTag("remote-room", useUnmergedTree = true).performScrollTo()
+        val ambient = ui.compose.onNodeWithTag("remote-details-room", useUnmergedTree = true).performScrollTo()
         ui.checkLayout(ambient, "Measured room")
         val room = Format.temp(ui.model.status.value!!.ambientTemperature, false)
         ambient.assertTextEquals(ui.s(R.string.reading_room, room))

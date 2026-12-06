@@ -1,19 +1,21 @@
 # Interactive demo
 
-`index.html`, `demo.css` and `demo.js` and the shared Midnight Ink styles are a hand-written HTML version of Nocturne's main screens. They run in any
-browser with no build step, using a pretend BedJet and a demo clock that can play through a night. The Simulator and Help and about explain that it is
-not the app itself, and it is not generated from the app's code, so it drifts as the app changes.
+The demo opens on Tonight at 18:46 on Saturday. It runs locally in the browser with a simulated BedJet and sample alarms.
+Use **Settings → Simulator** to advance a running programme, try a lost connection, preview the morning recap or open the widgets.
 
-It is published by GitHub Pages from `main` (Settings → Pages → Deploy from a branch → `main`, `/docs`) at
-<https://willzy12h.github.io/bedjet-android/demo/>. `docs/.nojekyll` makes Pages serve the files as they are.
+| Try it | What to check |
+| --- | --- |
+| [An alarm in five minutes](https://willzy12h.github.io/bedjet-android/demo/?nap=5&view=card#tonight) | Start a short nap. The overnight wake stays at 10:00. |
+| [Live fan controls](https://willzy12h.github.io/bedjet-android/demo/?case=heat&detail=open#tonight) | Turn down the active step, then edit a future step. The numbered marker follows the simulated device report. |
+| [Saved presets](https://willzy12h.github.io/bedjet-android/demo/?presets=example#remote) | Edit the Turbo then cool example, save it and run it from Remote. |
+
+GitHub Pages serves the files directly from `main`, folder `/docs`. The public entry point is
+<https://willzy12h.github.io/bedjet-android/demo/>. Run `python3 -m http.server --directory docs` from the project root
+and open <http://localhost:8000/demo/> to try changes locally.
 
 ## Updating it
 
-- The stamp is in `index.html` on the `<html>` element: `data-build` (the app's `versionName`), `data-commit` (the
-  commit on `main` the demo was checked against) and `data-generated` (date and time, UTC). Update all three whenever
-  the demo is changed.
-- Screens are functions in `demo.js` (`PAGES.*` for pages, `OVERLAYS.*` for sheets and dialogs). Colours come from
-  `PALETTES` in `demo.js`, which mirror `Palettes.kt`. Presets mirror `core/.../plan/Presets.kt`.
-- The fonts in `fonts/` are copies of the app's Figtree and Bricolage Grotesque (SIL Open Font Licence, see
-  `docs/licences`).
-- To try it locally: `python3 -m http.server --directory docs/demo` and open <http://localhost:8000>.
+- The demo is hand-written. Check changes against the corresponding Android screens and update the build, main commit and UTC date in `index.html`. Help and about displays these values. For an unreleased candidate, the commit identifies its main baseline.
+- Pages, overlays, simulated commands and scenarios live in `demo.js`. `nap-plan.js` resolves nap times. `stage-bars.js` draws numbered programme bars. `bedside.css` styles the bedside controls alongside the Midnight Ink styles.
+- Keep assets local and use relative URLs so the same files work at the repository's Pages path and on a local server.
+- The Figtree and Bricolage Grotesque fonts in `fonts/` use the [SIL Open Font Licence](../licences/). See the project's [licence](../../LICENSE) and [third-party notices](../../NOTICE).

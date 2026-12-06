@@ -533,7 +533,7 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
     val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
     val released by model.graph.sessions.released.collectAsStateWithLifecycle()
     val notices by model.notices.collectAsStateWithLifecycle()
-    val nights = model.history.collectAsStateWithLifecycle().value.size
+    val nights = model.history.collectAsStateWithLifecycle().value.count { !it.isTestRun && !it.isNap && !it.isQuickPreset }
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { refresh++; onPauseOrDispose { } }
     val checks = remember(refresh) { checks(context) { } }
@@ -598,7 +598,7 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.hairline)
                     Row(Modifier.fillMaxWidth().testTag("settings-page-${destination.id}").nocturneFocusRing(inside = true)
                         .clickable(role = Role.Button) { open(destination.id) }
-                        .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                        .heightIn(min = 61.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (!compactRows) Box(Modifier.size(40.dp).testTag("settings-icon-${destination.id}")
                             .background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),

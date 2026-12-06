@@ -23,7 +23,7 @@ enum class TemporaryRefusal {
 /** No hardware work has happened. Persist [pendingNight] before executing this change. */
 data class PreparedChange(val plan: Plan, val intended: ActiveNight, val previous: ActiveNight?, val request: PendingChange,
     val expectedCommand: Long? = null, val relativeNap: Boolean = false) {
-    val startsNap: Boolean get() = intended.isNap && request.kind == ChangeKind.START
+    val startsNap: Boolean get() = (intended.isNap || intended.isQuickPreset) && request.kind == ChangeKind.START
 
     /** Record the transport START separately from the device-clock schedule, which stays fixed for an explicit wake. */
     fun confirmedAt(at: ZonedDateTime): ActiveNight {
@@ -47,8 +47,8 @@ sealed interface NightMutation {
         /** Idempotent append; the original steps remain the first revision for old readers. */
         fun recordRevision(record: NightRecord): NightRecord {
             // A fresh nap can start several seconds after its pre-write history row was persisted.
-            val initial = if (night.isNap && night.applied.revision == 0) record.copy(
-                startedAt = night.startedAt, steps = night.applied.steps, isNap = true) else record
+            val initial = if ((night.isNap || night.isQuickPreset) && night.applied.revision == 0) record.copy(
+                startedAt = night.startedAt, steps = night.applied.steps, isNap = night.isNap, isQuickPreset = night.isQuickPreset) else record
             return initial.copy(
                 revisions = initial.revisions.ifEmpty {
                     if (initial.steps.isEmpty()) emptyList() else listOf(AppliedProgram(initial.steps, initial.startedAt, initial.wakeAt))
@@ -71,6 +71,9 @@ object Eligibility {
     fun check(night: ActiveNight?, now: ZonedDateTime, request: PendingChange): Result {
         if (night?.identity != request.expected) return Stale(request.expected, night?.identity)
         if (!now.isBefore(ZonedDateTime.parse(request.deadline))) return Refused("This request has expired.")
+        if (request.kind == ChangeKind.STAGE_FAN && (night == null || night.actualEnd != null ||
+                night.confidence != Confidence.CONFIRMED || night.pending != null || night.trackingManual || night.temporary != null))
+            return Refused("Waiting for a matching BedJet programme report.")
         if (request.kind == ChangeKind.RETIME || request.kind == ChangeKind.REAPPLY || request.kind == ChangeKind.TEMPORARY) {
             if (night == null || night.actualEnd != null) return Refused("This night has ended.")
             if (!now.isBefore(ZonedDateTime.parse(night.wakeUpStart))) return Refused("Tonight's wake-up has already started.")
@@ -87,7 +90,7 @@ object Eligibility {
 @Serializable data class ResumeOffer(val night: ActiveNight, val remaining: List<RecordedStep>, val stoppedAt: String,
     val expiresAt: String, val commandVersion: Long)
 data class LocalTransition(val night: ActiveNight, val event: HistoryEvent, val resumeOffer: ResumeOffer?) {
-    fun settingsAfter(settings: Settings): Settings = if (night.isTestRun || night.isNap) settings else settings.clearWakeOverride()
+    fun settingsAfter(settings: Settings): Settings = if (night.isTestRun || night.isNap || night.isQuickPreset) settings else settings.clearWakeOverride()
 }
 /** Local only: callers persist this transition and the offer under the same command lock. */
 fun stopTracking(night: ActiveNight, reason: String, at: ZonedDateTime, commandVersion: Long = 0): LocalTransition {
@@ -103,7 +106,7 @@ fun stopTracking(night: ActiveNight, reason: String, at: ZonedDateTime, commandV
             else -> s
         }
     }.filter { it.minutes > 0 }
-    val offer = if (!night.isTestRun && !underlying.hasClockTimedNap && night.profile != null && at.isBefore(ZonedDateTime.parse(night.wakeAt))) {
+    val offer = if (!night.isTestRun && !night.isQuickPreset && !underlying.hasClockTimedNap && night.profile != null && at.isBefore(ZonedDateTime.parse(night.wakeAt))) {
         ResumeOffer(underlying, remaining, at.toString(), at.plusMinutes(15).toString(), commandVersion)
     } else null
     return LocalTransition(night.copy(actualEnd = at.toString(), pending = null), HistoryEvent(at.toString(), EventKind.STOPPED, reason), offer)

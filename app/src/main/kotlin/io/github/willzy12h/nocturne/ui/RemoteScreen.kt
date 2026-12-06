@@ -61,15 +61,19 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
         RemoteLayout(modifier, header = {
             Text(stringResource(R.string.remote_title), modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
-            RemoteReport(model, settings, confirmed, canRequest, off)
         }) {
             BluetoothBanner(model)
+            val running = night?.takeUnless { it.trackingManual }
             if (device == null) {
+                SavedPresets(model, settings, null, guard, false)
                 SetupFlow(model, compact = true)
                 return@RemoteLayout
             }
+            if (running != null) RemoteProgrammeStatus(model, settings, running)
             val s = status
-            RemoteCard(stringResource(R.string.remote_operating_mode)) {
+            RemoteCard(stringResource(R.string.remote_operating_mode), action = {
+                SavedPresets(model, settings, s.takeIf { confirmed }, guard, canRequest && !busy)
+            }) {
                 BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
                     val scaled = maxWidth / LocalDensity.current.fontScale
                     val columns = when {
@@ -100,14 +104,10 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
                 HorizontalDivider(color = tokens.outline)
                 RemoteBoost(model, settings, guard, canRequest && !busy)
             }
-            if (s == null) return@RemoteLayout
+            if (s == null || running != null) return@RemoteLayout
             RemoteCard(stringResource(R.string.remote_fine_adjustments)) {
                 if (!confirmed) Text(stringResource(R.string.remote_stale_controls), color = tokens.ink2,
                     style = MaterialTheme.typography.bodyMedium)
-                if (night?.trackingManual == false) {
-                    Text(stringResource(R.string.remote_night_running), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
-                    TemporaryChangeAction(model)
-                }
                 RemoteAdjustments(model, s, device, night?.identity, settings.fahrenheit, canControl && (night?.trackingManual != false))
             }
             RemoteRunDuration(model, s, device, canControl, guard)
@@ -123,53 +123,44 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
 internal fun remoteReportIsCurrent(state: LinkState, live: Boolean, demo: Boolean, recent: Boolean): Boolean =
     state == LinkState.READY && live && (demo || recent)
 
-/** Keep the report visible where the controls still have enough space. Large text and short windows scroll together. */
 @Composable
 private fun RemoteLayout(modifier: Modifier, header: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
-    BoxWithConstraints(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        val pin = maxHeight >= 580.dp && LocalDensity.current.fontScale <= 1.3f
-        val maxHeaderHeight = maxHeight * .4f
-        if (pin) {
-            Column {
-                Column(Modifier.fillMaxWidth().heightIn(max = maxHeaderHeight).verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { header() }
-                Column(Modifier.weight(1f).verticalScroll(scroll).padding(top = 12.dp, bottom = FeedbackClearance),
-                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-            }
-        } else {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = FeedbackClearance),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                header()
-                content()
-            }
-        }
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+        .padding(top = 18.dp, bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        header()
+        content()
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RemoteCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape)
         .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, Modifier.semantics { heading() }, color = tokens.ink, style = MaterialTheme.typography.titleLarge)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, Modifier.align(Alignment.CenterVertically).semantics { heading() },
+                color = tokens.ink, style = MaterialTheme.typography.titleLarge)
+            action?.invoke()
+        }
         content()
     }
 }
 
 @Composable
-private fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fahrenheit: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fahrenheit: Boolean, modifier: Modifier, editor: Boolean = false, onClick: () -> Unit) {
     val tokens = paletteTokens
     val colour = tokens.modeTileInk(mode)
     val alpha = if (enabled) 1f else .6f
     Column(modifier.heightIn(min = 84.dp).nocturneFocusRing(corner = 14.dp).modeTileSurface(tokens, colour, selected, RoundedCornerShape(14.dp))
         .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-        .testTag("remote-mode-${mode.name}").padding(12.dp),
+        .testTag(if (editor) "custom-mode-${mode.name}" else "remote-mode-${mode.name}").padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         Icon(painterResource(modeIcon(mode)), null, Modifier.size(24.dp), tint = tokens.visible(colour).copy(alpha = alpha))
-        Text(modeName(mode), color = tokens.ink.copy(alpha = alpha), style = MaterialTheme.typography.labelLarge,
+        Text(if (editor) quickStepName(mode) else modeName(mode), color = tokens.ink.copy(alpha = alpha), style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-        if (mode.usesFan) Text(stringResource(R.string.ux_mode_max, tempText(mode.temperatureRange.last, fahrenheit)),
+        if (!editor && mode.usesFan) Text(stringResource(R.string.ux_mode_max, tempText(mode.temperatureRange.last, fahrenheit)),
             style = MaterialTheme.typography.labelSmall, color = tokens.ink2.copy(alpha = alpha), textAlign = TextAlign.Center)
     }
 }

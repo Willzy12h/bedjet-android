@@ -91,6 +91,7 @@ class P8CaptureTest {
                     Surface(Modifier.fillMaxSize(), color = palette.tokens.ground) { HistoryScreen(ui.model, Modifier) }
                 }
             } }
+            ui.compose.onNodeWithTag("sleep-list").performScrollToKey("history")
             ui.waitUntil { ui.compose.onAllNodesWithText("Captured night", substring = true).fetchSemanticsNodes().isNotEmpty() }
             ui.compose.onNodeWithText("Captured night", substring = true).assertExists()
             ui.compose.onNodeWithText("1 issue").assertExists()
@@ -137,10 +138,10 @@ class P8CaptureTest {
             ui.tab("Tonight")
             ui.compose.onNodeWithTag("status-header").performScrollTo()
             capture("p8-${palette.name.lowercase()}-tonight")
-            ui.compose.onNodeWithTag("quick-controls").performScrollTo()
-            capture("p8-${palette.name.lowercase()}-quick-controls")
+            ui.compose.onNodeWithTag("quick-nap-options").performScrollTo()
+            capture("p8-${palette.name.lowercase()}-quick-nap")
             captureTonightSurfaces(ui) { capture("p8-${palette.name.lowercase()}-$it") }
-            ui.compose.onNodeWithTag("open-remote").performScrollTo().performClick()
+            ui.compose.openRemote()
             capture("p8-${palette.name.lowercase()}-remote")
             ui.tab("Profiles")
             capture("p8-${palette.name.lowercase()}-profiles")

@@ -56,6 +56,7 @@ data class NightRecord(
     val standbyObservedAt: String? = null,
     /** Most recent saved report matching the running programme, possibly earlier than the actual stop. */
     val lastRunningObservedAt: String? = null,
+    val isQuickPreset: Boolean = false,
 )
 
 object History {

@@ -75,6 +75,7 @@ class RemediationStateSafetyTest {
         shadowOf(app.getSystemService(BluetoothManager::class.java).adapter).setState(BluetoothAdapter.STATE_ON)
         ui.compose.runOnIdle { ui.model.refreshBluetooth() }
         assertFalse(ui.model.hasLiveStatus.value)
+        ui.openSavedPresets()
         listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST", "STANDBY").forEach { mode ->
             ui.compose.onNodeWithTag("quick-mode-$mode").performScrollTo().assertIsEnabled()
         }

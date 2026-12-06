@@ -11,16 +11,18 @@ Clock alarm goes off, writes it to the BedJet, and lets the BedJet run it on its
 Bluetooth only. No account, no cloud, no internet permission. Not affiliated with or endorsed by BedJet LLC.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/tonight.png" width="23%" alt="Tonight screen with tonight's plan and quick presets">
+  <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/tonight.png" width="23%" alt="Tonight screen with the wake target, numbered programme stages and quick nap">
   <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/remote.png" width="23%" alt="Remote screen with mode, temperature and fan controls">
   <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/night-history.png" width="23%" alt="Night history joining Health Connect sleep stages with BedJet steps">
   <img src="https://raw.githubusercontent.com/Willzy12h/bedjet-android/gallery/screens/widget-dark-quick-2x2.png" width="23%" alt="Home-screen controls widget">
 </p>
 <p align="center"><sub>Rendered against the simulated BedJet used by the tests.</sub></p>
 
-**[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** An HTML version of the app you can
-tap through in a browser, with a pretend BedJet and a clock you can run through the night. It isn't the app itself and
-starts at 02:00 with a 10:00 morning alarm. In the Simulator you can also preview a running night or the morning recap.
+**[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** It opens at 18:46 on Saturday with a simulated BedJet.
+Try a [five-minute nap](https://willzy12h.github.io/bedjet-android/demo/?nap=5&view=card#tonight),
+[adjust a running step’s fan](https://willzy12h.github.io/bedjet-android/demo/?case=heat&detail=open#tonight) or
+[build a Turbo then cool preset](https://willzy12h.github.io/bedjet-android/demo/?presets=example#remote).
+Settings → Simulator lets you preview a running night, the morning recap and Android widgets.
 
 **[See every screen →](https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md)** Every tab, page, sheet,
 menu and widget in the Midnight Ink palette. It is re-rendered automatically after each change to `main`.
@@ -51,8 +53,10 @@ first, so you can compare and download it; the app never checks or downloads any
   time a slot is overwritten, what was in it is saved so you can put it back.
 - **Waits for the BedJet.** Commands connect first and only count as done when the BedJet reports back. If it
   can't be reached, nothing is sent and the app tells you so.
+- **Stage breakdown.** The numbered bars show fan speed by height. Expand the programme to adjust an eligible stage. Setting it to 0% pauses airflow during that stage and keeps later stages in the programme.
+- **Quick nap.** Choose a duration, an end time or the next phone alarm, including an alarm only five minutes away. The card shows the selected end. Nap settings are independent of the overnight wake target.
 - **Remote** for mode, temperature, fan and run time, with a **Max** option for the longest run the mode allows,
-  plus **Boost** (Turbo, then Heat).
+  plus **Boost** (Turbo, then Heat). **Saved presets** also lets you name a timed sequence, for example Turbo, a ten-minute fan pause and Cool.
 - **Morning check-in.** Tell it the night was too hot, just right or too cold, and it offers to adjust that
   profile's *Middle* for future nights: 1 °C cooler or warmer, or for a Cool or Dry *Middle*, 10% more or less fan.
   You can also record whether you used a Cloud Sheet or ran the BedJet under the duvet. A profile changes only when you accept its suggestion.

@@ -341,12 +341,15 @@ class GattLinkTest {
             port.notify(Status.head())
             eventually { Attr.STATUS in port.reads }
             val head = measured.latestSourcedStatus()!!
+            assertTrue("a fresh head cannot refresh retained programme progress",
+                (head.progressReceiptOrder ?: 0L) < head.receiptOrder)
             assertEquals(2_000L, head.measuredAtElapsedMs)
             elapsed = 5_000
             port.answerStatusRead(Status.remainder(programStep = 2))
             eventually { measured.latestSourcedStatus()?.status?.extra?.programStep == 2 }
             val completed = measured.latestSourcedStatus()!!
             assertEquals(2, completed.status.extra?.programStep)
+            assertEquals(head.receiptOrder, completed.progressReceiptOrder)
             assertEquals(head.measuredAtElapsedMs, completed.measuredAtElapsedMs)
             port.notify(Status.full(programStep = 2))
             fake.drain()

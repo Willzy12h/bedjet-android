@@ -75,6 +75,7 @@
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity-alias>
+        <service android:name=".night.NapJobService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".platform.ChargerJobService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".widget.WidgetRefreshService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".widget.WidgetPresenceService" android:exported="true"

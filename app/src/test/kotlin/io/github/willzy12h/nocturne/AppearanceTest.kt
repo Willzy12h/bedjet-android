@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne
 
+import io.github.willzy12h.nocturne.ui.openSavedPresets
 import io.github.willzy12h.nocturne.ui.openSettingsPage
 
 import android.os.Looper
@@ -74,6 +75,7 @@ class AppearanceTest {
         waitFor(hasTestTag("tonight-fixed-wake"))
         compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("Wake", substring = true)
         compose.onNodeWithText("Start night now").performScrollTo().assertIsDisplayed()
+        compose.openSavedPresets()
         compose.onNodeWithTag("quick-mode-TURBO")
             .performScrollTo().assertIsDisplayed()
             .assertTextContains("Turbo").assertTextContains("10 min")

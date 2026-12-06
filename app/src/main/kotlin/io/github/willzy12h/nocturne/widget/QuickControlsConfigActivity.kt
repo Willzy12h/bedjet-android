@@ -70,8 +70,16 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Opens Nocturne's quick preset editor, where the temperatures, times and fan of the presets are set. */
-internal fun editPresetsIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
-    .putExtra(MainActivity.EXTRA_EDIT_PRESETS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+internal fun editPresetsIntent(context: Context, presetId: String? = null): Intent =
+    Intent(context, MainActivity::class.java)
+        .putExtra(MainActivity.EXTRA_EDIT_PRESETS, true)
+        .apply {
+            if (presetId != null) {
+                // Distinct widget PendingIntents must stay tied to the right preset.
+                data = android.net.Uri.Builder().scheme("nocturne").authority("saved-preset").appendPath(presetId).build()
+                putExtra(MainActivity.EXTRA_REVIEW_PRESET, presetId)
+            }
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
 /** The "Edit presets in Nocturne" button and the line saying the presets themselves are set in the app. */
 @Composable

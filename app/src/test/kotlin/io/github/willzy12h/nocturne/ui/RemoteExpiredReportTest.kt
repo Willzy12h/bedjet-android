@@ -82,18 +82,15 @@ class RemoteExpiredReportTest {
         assertEquals("Review and expiry must not send any device command", before, writes.get())
     }
 
-    @Test fun tonightClearsTheOffHighlightWhenOnlyTheReceiptExpires() {
+    @Test fun remoteClearsTheOffHighlightWhenOnlyTheReceiptExpires() {
         val off = data.copy(mode = Mode.STANDBY, remainingSeconds = 0)
         compose.runOnUiThread { raw.value = SourcedStatus(target, off, measuredAtElapsedMs = SystemClock.elapsedRealtime()) }
-        val marker = compose.onNodeWithTag("quick-active-STANDBY", useUnmergedTree = true)
-        compose.onNodeWithTag("quick-mode-STANDBY").performScrollTo()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("quick-active-STANDBY", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-        }
+        compose.navTab("Remote")
+        val offTile = compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo()
+        offTile.assertIsSelected()
         // The link stays READY and emits nothing while the ten-second freshness window expires.
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11))
         compose.waitForIdle()
-        marker.assertDoesNotExist()
-        compose.onNodeWithTag("quick-mode-STANDBY").assertIsEnabled()
+        offTile.assertIsNotSelected().assertIsEnabled()
     }
 }

@@ -87,13 +87,14 @@ class UiFinalisationTest {
     }
 
     @Test fun feedbackFloatsOverTheScreenWithoutMovingIt() {
-        compose.onNodeWithText("Off").performScrollTo()
-        val before = compose.onNodeWithText("Off").fetchSemanticsNode().boundsInRoot
-        compose.onNodeWithText("Off").performClick()
+        compose.navTab("Remote")
+        val off = compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo()
+        val before = off.fetchSemanticsNode().boundsInRoot
+        off.performClick()
         waitFor("BedJet off.")
         // Do not wait for the bubble to disappear: the content must not shift while it shows.
         compose.onNodeWithTag("feedback-bubble").assertIsDisplayed()
-        val during = compose.onNodeWithText("Off").fetchSemanticsNode().boundsInRoot
+        val during = off.fetchSemanticsNode().boundsInRoot
         assertEquals("Feedback must overlay, not push the content: before=$before during=$during", before, during)
     }
 

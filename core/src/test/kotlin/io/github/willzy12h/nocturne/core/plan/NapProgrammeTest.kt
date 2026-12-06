@@ -37,8 +37,8 @@ class NapProgrammeTest {
         val opening = preset.copy(useProfileOpening = true)
         val minute = start.withSecond(0)
         assertThrows<PlanException> { NapProgramme.plan(opening, minute, minute.plusMinutes(90), regular) }
-        assertThrows<PlanException> { NapProgramme.plan(preset, minute, minute.plusMinutes(8)) }
-        assertThrows<PlanException> { NapProgramme.plan(preset, minute, minute.plusMinutes(45)) }
+        assertTrue(NapProgramme.plan(preset, minute, minute.plusMinutes(5)).programSteps.first().endsAtClockTime)
+        assertTrue(NapProgramme.plan(preset, minute, minute.plusMinutes(45)).steps.last { it.block != Block.AFTER_WAKE }.step.endsAtClockTime)
         assertThrows<PlanException> { NapProgramme.plan(preset, minute, minute.plusMinutes(60).plusSeconds(7)) }
         val ending = NapProgramme.plan(opening, minute, minute.plusMinutes(12), regular)
         assertTrue(ending.programSteps.last().endsAtClockTime)
@@ -51,7 +51,10 @@ class NapProgrammeTest {
 
     @Test fun shortAndLongNapsAreAdmittedOnlyWithRepresentableSteps() {
         assertEquals(listOf(5), NapProgramme.plan(preset.copy(durationMinutes = 5, afterWake = emptyList()), start).steps.map { it.minutes })
-        assertEquals(start.plusHours(19), NapProgramme.plan(preset.copy(durationMinutes = 19 * 60), start).wake)
+        assertEquals(start.plusHours(10), NapProgramme.plan(preset.copy(durationMinutes = 600), start).wake)
+        assertThrows<PlanException> { NapProgramme.plan(preset.copy(durationMinutes = 601), start) }
+        assertThrows<PlanException> { NapProgramme.plan(preset, start, start.plusHours(11).withSecond(0)) }
+        assertNull(NapProgramme.validate(preset.copy(durationMinutes = 19 * 60)), "Previously valid portable backups remain readable")
         assertThrows<PlanException> { NapProgramme.plan(preset.copy(durationMinutes = Int.MAX_VALUE), start) }
         val overCapacity = preset.copy(opening = List(32) { Phase(Mode.COOL, 44, 40, 1) })
         assertNotNull(NapProgramme.validate(overCapacity))
@@ -103,6 +106,21 @@ class NapProgrammeTest {
         assertEquals(sent.toString(), settled.startedAt)
         assertEquals(change.intended.applied.steps, settled.steps)
         assertEquals(wake.toString(), settled.wakeAt)
+    }
+
+    @Test fun theLastSecondsOfAClockTimedStepNeverRollIntoTomorrow() = kotlinx.coroutines.test.runTest {
+        var now = start.withSecond(0)
+        val unit = DemoBedJet { now }
+        unit.connect()
+        val controller = BedJetController(unit) { now }
+        val wake = now.plusMinutes(1)
+        val plan = NapProgramme.plan(preset.copy(afterWake = emptyList()), now, wake)
+        controller.store(io.github.willzy12h.nocturne.core.protocol.StoredProgram("Nap", plan.programSteps), 0)
+        controller.startProgram(0, beforePrepare = { now = now.plusSeconds(15) })
+        assertEquals(Mode.TURBO, unit.status.value?.mode)
+        now = wake
+        unit.tick()
+        assertEquals(Mode.STANDBY, unit.status.value?.mode)
     }
 
     @Test fun fixedWakeCannotBeResumedAsAnUnanchoredDurationPlan() {

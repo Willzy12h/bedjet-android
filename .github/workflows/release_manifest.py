@@ -25,6 +25,7 @@ POLICY_ROWS = [
     ("activity", ".ui.ShortcutActivity", True, None, "Launcher/Samsung routines entry; enum validation and visible confirmation precede commands, with device/night checks downstream."),
     ("activity", ".widget.SingleActionConfigActivity", True, None, "Widget host opens visible configuration; invalid sentinel ID exits and a user choice is needed before preferences change."),
     ("activity", ".widget.WidgetConfirmationActivity", False, None, "Private direct widget PendingIntent opens only the translucent confirmation; captured target/night are checked again by the command owner."),
+    ("service", ".night.NapJobService", True, "android.permission.BIND_JOB_SERVICE", "Android JobScheduler starts a reviewed one-off nap; only the system may bind."),
     ("service", ".platform.ChargerJobService", True, "android.permission.BIND_JOB_SERVICE", "System JobScheduler must bind; platform bind permission excludes ordinary callers."),
     ("service", ".platform.NightTileService", True, "android.permission.BIND_QUICK_SETTINGS_TILE", "System Quick Settings must bind; platform tile bind permission excludes ordinary callers."),
     ("activity", ".widget.QuickControlsConfigActivity", True, None, "Widget host opens visible configuration; an ID that is not one of this app's controls widgets exits before any preference changes."),

@@ -178,6 +178,10 @@ object BackupValidator {
                 if (revision.wake.isNotEmpty() && runCatching { ZonedDateTime.parse(revision.wake) }.isFailure) invalid("history.revision.wake")
                 count(revision.steps.size, MAX_RECORDED_STEPS, "history.revision.steps")
                 count(revision.programSteps.size, Limits.STEPS_PER_PROGRAM, "history.revision.programSteps")
+                if (revision.firstStageNumber !in 1..Limits.STEPS_PER_PROGRAM ||
+                    revision.fanSources.any { (index, source) -> index !in revision.steps.indices ||
+                        !source.mode.usesFan || !source.fitsUnitLimits })
+                    invalid("history.revision.fanSources")
                 if (revision.steps.size <= MAX_RECORDED_STEPS) revision.steps.forEach {
                     recorded(it)
                     if (runCatching { ZonedDateTime.parse(it.startsAt) }.isFailure) invalid("history.revision.step.time")
@@ -199,6 +203,11 @@ object BackupValidator {
         val settings = bundle.settings
         if (!QuickDefaults.validOverrides(settings.quickDefaults)) invalid("settings.quickDefaults")
         if (settings.setupDismissedOptional.any { it !in setOf("health", "widget") }) invalid("settings.setupDismissedOptional")
+        settings.tonightStageFans?.let { edits ->
+            if (!edits.signature.matches(Regex("[0-9a-f]{64}")) || edits.values.any { (index, fan) ->
+                    index !in 0 until Limits.STEPS_PER_PROGRAM || fan !in 0..100 || fan % 5 != 0
+                }) invalid("settings.tonightStageFans")
+        }
         settings.selectedProfileId?.let { bounded(it, "settings.selectedProfileId", MAX_ID) }
         settings.tonightChoice?.let { bounded(it.profileId, "settings.tonightChoice.profileId", MAX_ID) }
         settings.weeklySchedule?.let { schedule ->
@@ -212,6 +221,8 @@ object BackupValidator {
         }
         settings.targetDevice?.let { bounded(it, "settings.targetDevice", MAX_ID); if (!SAVED_DEVICE.matches(it)) invalid("settings.targetDevice") }
         settings.setupFanCheckedDevice?.let { bounded(it, "settings.setupFanCheckedDevice", MAX_ID); if (!SAVED_DEVICE.matches(it)) invalid("settings.setupFanCheckedDevice") }
+        if (settings.customPresets.any { it.problem() != null } ||
+            settings.customPresets.distinctBy { it.id }.size != settings.customPresets.size) invalid("settings.customPresets")
         if (NapProgramme.validate(settings.napPreset) != null) invalid("settings.napPreset")
         if (settings.manualControls.size > ManualControls.MAX_ENTRIES ||
             settings.manualControls.any { !it.valid() } ||

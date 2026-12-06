@@ -66,25 +66,14 @@ class RedesignHomeTest {
 
     @Test fun freshReadingUsesTheReportedAirTemperature() {
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
-        showHome()
-        // The ViewModel deliberately throttles sensor updates; the UI must use its displayed report.
-        val expected = ui.model.status.value!!.actualTemperature
-        val results = mutableListOf<TextLayoutResult>()
-        ui.compose.onNodeWithTag("home-temperature", useUnmergedTree = true).assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-        assertEquals(Format.temp(expected, false), results.single().layoutInput.text.text)
-        assertEquals("Air is a compact reading in the wake panel", 14f, results.single().layoutInput.style.fontSize.value, .01f)
-        ui.compose.onNodeWithTag("home-reading-context", useUnmergedTree = true)
-            .assertTextEquals("Air from the BedJet")
+        val report = requireNotNull(ui.model.status.value)
+        ui.compose.onNodeWithTag("header-readings").assertIsDisplayed().assertContentDescriptionEquals(
+            ui.s(R.string.remote_air_room, Format.temp(report.actualTemperature, false), Format.temp(report.ambientTemperature, false)))
     }
     @Test fun staleReadingIsNotPresentedAsCurrent() {
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
-        showHome()
         ui.compose.runOnUiThread { ui.model.onScreenHidden() }
         ui.waitUntil { !ui.model.hasLiveStatus.value }
-        ui.compose.onNodeWithTag("home-temperature", useUnmergedTree = true).assertDoesNotExist()
-        ui.compose.onNodeWithTag("home-reading-context", useUnmergedTree = true)
-            .assertTextEquals("No reading while the BedJet is out of reach")
+        ui.compose.onNodeWithTag("header-readings").assertContentDescriptionEquals(ui.s(R.string.bedside_readings_unavailable))
     }
-
 }

@@ -70,8 +70,8 @@ class UatRound2RegressionTest {
 
     @Test fun U1_readyWithoutACurrentSelectedReportMustNotSayConnected() {
         val model = model(target = "ble:AA:BB:CC:DD:EE:01")
-        compose.setContent { MaterialTheme { StatusLine(model, onRemote = {}) } }
-        compose.onNodeWithTag("status-connection").assertTextContains("connecting", substring = true)
+        compose.setContent { MaterialTheme { StatusLine(model, onReport = {}) } }
+        compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertTextContains("connecting", substring = true)
     }
 
     @Test fun U2_anUnidentifiedPhoneAlarmHasAnActionableNeutralLabel() {
@@ -100,7 +100,8 @@ class UatRound2RegressionTest {
 
     @Test fun U5_quickControlsExposeAllSevenApprovedPresetsInsteadOfWarm() {
         val model = model(demo = true)
-        compose.setContent { MaterialTheme { TonightScreen(model, Modifier, onEdit = {}) } }
+        compose.setContent { MaterialTheme { RemoteScreen(model, Modifier) } }
+        compose.openSavedPresets()
         listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST", "STANDBY", "EXTENDED_HEAT").forEach {
             compose.onNodeWithTag("quick-mode-$it").assertExists()
         }
