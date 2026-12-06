@@ -416,7 +416,33 @@
                 "SUNDAY": "preset-summer"
             },
             "fallbackProfileId": "preset-summer"
-        }
+        },
+        "customPresets": [
+            {
+                "id": "rest-and-cool",
+                "name": "Turbo, rest and cool",
+                "steps": [
+                    {
+                        "mode": "TURBO",
+                        "temperature": 86,
+                        "fanPercent": 100,
+                        "minutes": 10
+                    },
+                    {
+                        "mode": "WAIT",
+                        "temperature": 80,
+                        "fanPercent": 0,
+                        "minutes": 10
+                    },
+                    {
+                        "mode": "COOL",
+                        "temperature": 44,
+                        "fanPercent": 30,
+                        "minutes": 30
+                    }
+                ]
+            }
+        ]
     },
     "slotBackups": [],
     "history": [

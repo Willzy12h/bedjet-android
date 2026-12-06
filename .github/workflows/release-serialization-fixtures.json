@@ -144,7 +144,20 @@
       },
       "fallbackProfileId": "release-profile"
     },
+    "stageFans": { "signature": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "values": { "1": 0, "2": 30 } },
+    "customPreset": {
+      "id": "rest-and-cool",
+      "name": "Turbo, rest and cool",
+      "steps": [
+        { "mode": "TURBO", "temperature": 86, "fanPercent": 100, "minutes": 10 },
+        { "mode": "WAIT", "temperature": 80, "fanPercent": 0, "minutes": 10 },
+        { "mode": "COOL", "temperature": 44, "fanPercent": 30, "minutes": 30 }
+      ]
+    },
     "settings": {
+      "stageBarsByDuration": true,
+      "tonightStageFans": { "$ref": "stageFans" },
+      "customPresets": [{ "$ref": "customPreset" }],
       "workingSlot": 1,
       "selectedProfileId": "legacy-profile",
       "tonightChoice": {
@@ -276,6 +289,8 @@
       "revision": 7
     },
     "applied": {
+      "firstStageNumber": 2,
+      "fanSources": { "0": { "$ref": "programStep" } },
       "steps": [
         {
           "$ref": "recordedStep"
@@ -319,6 +334,7 @@
         }
       ],
       "isTestRun": true,
+      "isQuickPreset": true,
       "isNap": false,
       "standbyObservedAt": "2026-10-24T07:12:05Z",
       "lastRunningObservedAt": "2026-10-24T07:10Z",
@@ -350,6 +366,7 @@
       "actualEnd": null,
       "trackingManual": true,
       "isTestRun": true,
+      "isQuickPreset": true,
       "isNap": false
     },
     "pending": {
@@ -454,6 +471,7 @@
       },
       "isTestRun": true,
       "confirmedCompletionAt": "2026-10-24T07:12Z",
+      "isQuickPreset": true,
       "isNap": false,
       "standbyObservedAt": "2026-10-24T07:12:05Z"
     },
@@ -632,7 +650,8 @@
       "RESUME",
       "STOP",
       "MANUAL",
-      "TEMPORARY"
+      "TEMPORARY",
+      "STAGE_FAN"
     ],
     "io.github.willzy12h.nocturne.core.night.Confidence": [
       "CONFIRMED",
@@ -686,6 +705,8 @@
       { "untilWake": null, "useProfileOpening": true },
       {}
     ],
+    "io.github.willzy12h.nocturne.core.plan.TonightStageFans": [{ "$ref": "stageFans" }],
+    "io.github.willzy12h.nocturne.core.plan.QuickPreset": [{ "$ref": "customPreset" }],
     "io.github.willzy12h.nocturne.core.plan.Phase": [
       {
         "$ref": "phase"
@@ -973,6 +994,11 @@
         "$ref": "delivery"
       }
     ],
+    "io.github.willzy12h.nocturne.night.ScheduledNap": [{
+      "id": "scheduled-nap", "device": "ble:AA:BB:CC:DD:EE:FF", "slot": 1, "generation": 7,
+      "presetHash": "preset-digest", "profileHash": "profile-digest", "start": "2026-12-06T14:00Z",
+      "end": "2026-12-06T14:20Z", "duration": 20, "alarmAt": "2026-12-06T14:20Z", "alarmCreator": "clock.app", "alarmUid": 10012
+    }],
     "io.github.willzy12h.nocturne.night.PendingEnd": [
       {
         "$ref": "end"

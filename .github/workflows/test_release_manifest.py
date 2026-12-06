@@ -44,7 +44,7 @@ class ReleaseManifestTest(unittest.TestCase):
     def test_reviewed_automatic_start_and_health_inventory_passes(self):
         report = self.audit()
         self.assertTrue(report["pass"], report["issues"])
-        self.assertEqual(44, len(report["components"]))
+        self.assertEqual(45, len(report["components"]))
         self.assertEqual(2, sum(row["widget"] for row in report["components"]))
         clock = next(row for row in report["components"] if row["name"].endswith(".PlatformClockReceiver"))
         self.assertIn("android.app.action.NEXT_ALARM_CLOCK_CHANGED", clock["actions"])
@@ -83,7 +83,7 @@ class ReleaseManifestTest(unittest.TestCase):
         self.assertRejected("Unreviewed component: receiver " + PACKAGE + ".UnreviewedReceiver")
 
     def test_system_bind_permissions_remain_required(self):
-        for name in (".platform.ChargerJobService", "androidx.glance.appwidget.GlanceRemoteViewsService",
+        for name in (".night.NapJobService", ".platform.ChargerJobService", "androidx.glance.appwidget.GlanceRemoteViewsService",
                      "androidx.work.impl.background.systemjob.SystemJobService"):
             with self.subTest(name=name):
                 node = self.component(name)
@@ -118,7 +118,7 @@ class ReleaseManifestTest(unittest.TestCase):
                 self.assertEqual(expected_code, result.returncode, result.stdout + result.stderr)
                 report = json.loads((output / "report.json").read_text())
                 self.assertEqual(expected_code == 0, report["pass"])
-                self.assertIn("44 components", (output / "report.md").read_text())
+                self.assertIn("45 components", (output / "report.md").read_text())
 
 
 if __name__ == "__main__":

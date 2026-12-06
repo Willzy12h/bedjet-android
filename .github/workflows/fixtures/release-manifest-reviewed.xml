@@ -36,6 +36,7 @@
         <activity android:name=".widget.QuickControlsConfigActivity" android:exported="true" />
         <service android:name=".widget.WidgetRefreshService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".widget.WidgetPresenceService" android:exported="true" android:permission="android.permission.BIND_COMPANION_DEVICE_SERVICE" />
+        <service android:name=".night.NapJobService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".platform.ChargerJobService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".platform.NightTileService" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" />
         <service android:name=".service.BedJetService" android:exported="false" />
