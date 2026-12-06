@@ -2344,7 +2344,7 @@ class NightActions(private val graph: Graph) {
             try { seen = sentAndConfirmed({ it.fanStep == changed }) { graph.controller().setFan(changed) } }
             finally { withContext(NonCancellable) { withTimeout(5_000) { graph.controller().setFan(initial.fanStep) } } }
             // The restore is read back too: the check says the fan is as it was only when the BedJet reports it so.
-            if (!freshlyShows { it.fanStep == initial.fanStep }) return@connected CommandOutcome(OutcomeKind.UNKNOWN, text(R.string.runtime_fan_restore_unconfirmed))
+            if (!freshlyShows(requireProgress = true) { it.status.fanStep == initial.fanStep }) return@connected CommandOutcome(OutcomeKind.UNKNOWN, text(R.string.runtime_fan_restore_unconfirmed))
             if (!seen) return@connected CommandOutcome(OutcomeKind.FAILED, text(R.string.runtime_fan_change_unseen))
             repo.settings.value.takeIf { !it.demoMode }?.targetDevice?.let { target ->
                 repo.updateSettings { it.copy(setupFanCheckedDevice = target) }
