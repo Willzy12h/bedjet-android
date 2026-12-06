@@ -79,8 +79,10 @@ class NightActions(private val graph: Graph) {
 
     internal data class NapStart(val request: CommandRequest, val preset: NapPreset, val slot: Int,
         val profile: Profile?, val wake: ZonedDateTime?, val alarm: AlarmSource.NextAlarm?, val durationOverride: Int?) {
+        // The BedJet accepts whole minutes; never select a minute later than the reported alarm.
+        val programmeWake get() = if (alarm != null) alarm.napWakeMinute() else wake
         val programmePreset: NapPreset
-            get() = durationOverride?.let { preset.copy(durationMinutes = it) } ?: preset
+            get() = preset.copy(durationMinutes = durationOverride ?: preset.durationMinutes, afterWake = emptyList())
     }
 
     internal fun captureNap(selectedProfile: Profile?, wake: ZonedDateTime? = null, alarm: AlarmSource.NextAlarm? = null,
@@ -97,29 +99,53 @@ class NightActions(private val graph: Graph) {
         if (nap.preset.useProfileOpening && (nap.profile == null || repo.tonightsProfile() != nap.profile)) return false
         return nap.alarm?.let { chosen ->
             val current = AlarmSource.describe(context, settings)
-            chosen.counts && chosen.time == nap.wake && current?.counts == true && current.time.isEqual(chosen.time) &&
-                current.creator == chosen.creator
+            chosen.time == nap.wake && chosen.time.isAfter(graph.now()) && current != null &&
+                current.time.isEqual(chosen.time) && current.creator == chosen.creator && current.creatorUid == chosen.creatorUid
         } ?: true
     }
 
-    internal suspend fun startNap(nap: NapStart): CommandOutcome =
-        owned(text(R.string.nap_title), nap.request.deviceId, MIN_BUDGET_MS, origin = CommandOrigin.APP) {
+    internal suspend fun startNap(nap: NapStart, scheduled: ScheduledNap? = null): CommandOutcome {
+        var applying = false
+        return owned(text(R.string.nap_title), nap.request.deviceId, MIN_BUDGET_MS, origin = if (scheduled == null) CommandOrigin.APP else CommandOrigin.ALARM,
+            declineIfBusy = scheduled != null, quietMiss = { scheduled != null && !applying }) {
             val request = nap.request
             val target = request.deviceId ?: return@owned refused(R.string.runtime_choose_target)
             if (request.expected != repo.activeNight.value?.identity || !napStillCurrent(nap)) return@owned stale()
             if (ReplacementPolicy.decide(Command.START_NIGHT, repo.activeNight.value).needsConfirmation && !request.replacementConfirmed)
                 return@owned CommandOutcome(OutcomeKind.CONFIRMATION_REQUIRED, text(R.string.runtime_replace_confirmation))
+            if (scheduled != null && (request.expected != null || !scheduled.due(graph.now()) ||
+                scheduled.generation != repo.runtime.value.generation || graph.sessions.released.value)) return@owned stale()
             slotBackupsRefusal(nap.slot)?.let { return@owned it }
             connected {
                 if (!napStillCurrent(nap)) return@connected stale()
-                val prepared = graph.runner().prepareNap(text(R.string.nap_title), nap.programmePreset, nap.wake, nap.alarm != null,
+                var idleReceipt: Long? = null
+                fun idle(report: SourcedStatus?): Boolean {
+                    if (report == null || !report.isFrom(target) || report.status.mode != Mode.STANDBY) return false
+                    return (report.status.extra?.programStep == 0 && report.progressReceiptOrder == report.receiptOrder) ||
+                        (report.status.extra == null && report.receiptOrder == idleReceipt)
+                }
+                if (scheduled != null && (!scheduled.due(graph.now()) || !idle(freshReport()))) return@connected stale()
+                val prepared = graph.runner().prepareNap(text(R.string.nap_title), nap.programmePreset, nap.programmeWake, nap.alarm != null,
                     nap.profile, nap.slot, target, request.expected, repo.activeNight.value)
-                if (prepared is Preparation.Ready) advanceGeneration()
+                if (prepared is Preparation.Ready) {
+                    if (scheduled != null && !scheduled.due(graph.now())) return@connected stale()
+                    applying = true
+                    advanceGeneration()
+                }
                 apply(prepared, R.string.nap_started, validate = {
-                    if (!napStillCurrent(nap)) throw PlanException(text(R.string.runtime_stale))
+                    if (!napStillCurrent(nap) || (scheduled != null && (ScheduledNap.pending(graph)?.id != scheduled.id || !scheduled.due(graph.now()) ||
+                        !idle(graph.link.latestSourcedStatus())))) throw PlanException(text(R.string.runtime_stale))
+                }, afterWrite = {
+                    if (scheduled != null) {
+                        // prepareForStart removes progress but preserves this exact receipt on both GATT and demo.
+                        val verified = freshReport()
+                        if (!idle(verified)) throw PlanException(text(R.string.runtime_stale))
+                        idleReceipt = verified.receiptOrder
+                    }
                 })
             }
         }
+    }
 
     fun shortTestPreview(): ShortTestPreview? = repo.settings.value.deviceId()?.let {
         ShortTestPreview(it, repo.settings.value.workingSlot, graph.now())
@@ -293,11 +319,13 @@ class NightActions(private val graph: Graph) {
     fun endPairingPause() = graph.sessions.resumeAutoConnect()
 
     private suspend fun owned(label: String, target: String?, minimumRemainingMs: Long = 0, retimeWork: Boolean = false,
-        origin: CommandOrigin? = null, declineIfBusy: Boolean = false,
+        origin: CommandOrigin? = null, declineIfBusy: Boolean = false, quietMiss: () -> Boolean = { false },
         work: suspend () -> CommandOutcome): CommandOutcome {
         val source = origin ?: currentCoroutineContext()[CommandOriginContext]?.origin ?: CommandOrigin.APP
-        fun tagged(outcome: CommandOutcome): CommandOutcome =
-            if (outcome.origin == CommandOrigin.UNSPECIFIED) outcome.copy(origin = source) else outcome
+        fun tagged(outcome: CommandOutcome): CommandOutcome {
+            val tagged = if (outcome.origin == CommandOrigin.UNSPECIFIED) outcome.copy(origin = source) else outcome
+            return if (quietMiss() && !tagged.succeeded) tagged.copy(announceInApp = false) else tagged
+        }
         val admission = repo.operationAdmission.tryCommand()
             ?: return tagged(refused(R.string.import_command_blocked)).also { _outcomes.emit(it) }
         _busy.update { it.copy(queuedCount = it.queuedCount + 1) }
@@ -336,6 +364,7 @@ class NightActions(private val graph: Graph) {
             // Thrown before any slot write; the night's confidence is left as it was (IR-03).
             return tagged(refused(R.string.runtime_slot_backups_unreadable)).also { _outcomes.emit(it) }
         } catch (e: Exception) {
+            if (quietMiss()) return tagged(stale())
             val reason = e.planMessage(context)
             recordError("$label: ${reason.orEmpty()}")
             val bluetoothOff = e is BluetoothCommandException

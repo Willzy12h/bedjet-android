@@ -59,7 +59,7 @@ class DemoBedJet(
 
     /** StateFlow conflates equal values: forget progress so even an identical first step confirms freshly. */
     override suspend fun prepareForStart() {
-        val prepared = _sourcedStatus.value?.let { it.copy(status = it.status.copy(extra = null)) }
+        val prepared = _sourcedStatus.value?.let { it.copy(status = it.status.copy(extra = null), progressReceiptOrder = null) }
         _sourcedStatus.value = prepared
         _status.value = prepared?.status
     }
@@ -185,9 +185,9 @@ class DemoBedJet(
     private fun endOnUnitClock(from: ZonedDateTime, step: ProgramStep): ZonedDateTime {
         val (hour, minute) = clock ?: return from.plusMinutes(step.durationMinutes.toLong())
         val unitNow = LocalTime.of(hour, minute).plusSeconds(Duration.between(clockSetAt, from).seconds)
-        var minutes = Duration.between(unitNow, LocalTime.of(step.hours, step.minutes)).toMinutes()
-        if (minutes <= 0) minutes += 24 * 60
-        return from.plusMinutes(minutes)
+        var seconds = Duration.between(unitNow, LocalTime.of(step.hours, step.minutes)).seconds
+        if (seconds <= 0) seconds += 24 * 60 * 60
+        return from.plusSeconds(seconds)
     }
 
     private fun enter(mode: Mode, minutes: Int) {
@@ -233,7 +233,7 @@ class DemoBedJet(
         lastReceived = when {
             shown == null -> null
             before == null || shown != before.status -> SourcedStatus(null, shown)
-            newReceipt -> before.copy(receiptOrder = StatusReceiptOrder.next())
+            newReceipt -> SourcedStatus(before.source, shown)
             else -> before
         }
         _sourcedStatus.value = lastReceived

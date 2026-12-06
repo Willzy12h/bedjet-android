@@ -123,9 +123,10 @@ class PickerInitialTimeTest {
     }
 
     @Test fun oneTapNapUsesTheDisplayedDurationAndOffersASeparateClockChoice() {
-        compose.onNodeWithTag("quick-nap-start").performScrollTo().assertTextContains("Quick nap · 90 min")
+        compose.onNodeWithTag("quick-nap-start").performScrollTo().assertTextContains(s(R.string.nap_start))
         compose.onNodeWithTag("quick-nap-options").performScrollTo().performClick()
-        compose.onNodeWithText(s(R.string.nap_choose_time)).assertExists()
+        compose.onNodeWithTag("nap-end-TIME").assertExists()
+        compose.onNodeWithTag("nap-end-ALARM").assertIsNotEnabled()
         compose.onNodeWithText(s(R.string.nap_alarm_unavailable)).assertExists()
         compose.onNodeWithText(s(R.string.feature_cancel)).performClick()
         compose.onNodeWithTag("quick-nap-start").performScrollTo().performClick()
@@ -134,8 +135,31 @@ class PickerInitialTimeTest {
         compose.onNodeWithTag("tonight-fixed-wake").assertHasNoClickAction()
         val viewModel = androidx.lifecycle.ViewModelProvider(compose.activity)[AppViewModel::class.java]
         waitUntil { !viewModel.busy.value }
-        compose.onNodeWithTag("quick-nap-start").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText(s(R.string.guard_keep)).assertExists()
+        compose.onNodeWithTag("nap-switch-tonight").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText(s(R.string.nap_switch_keep)).performClick()
+        assertTrue(graph.repository.activeNight.value!!.isNap)
+        compose.onNodeWithTag("nap-switch-tonight").performScrollTo().performClick()
+        compose.onNodeWithText(s(R.string.nap_switch_confirm)).performClick()
+        waitUntil { graph.repository.activeNight.value?.let { !it.isNap && it.confidence == Confidence.CONFIRMED } == true }
+    }
+
+    @Test fun explicitlySelectedFiveMinuteAlarmIsVisibleOnTheCardBeforeStarting() {
+        val app = compose.activity
+        val alarmManager = app.getSystemService(android.app.AlarmManager::class.java)
+        val sender = android.app.PendingIntent.getBroadcast(app, 753, android.content.Intent("picker.nap.alarm"),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        val show = io.github.willzy12h.nocturne.clockAlarmShow(app)
+        shadowOf(show).setCreatorPackage("example.sleep")
+        val end = graph.now().plusMinutes(5)
+        alarmManager.setAlarmClock(android.app.AlarmManager.AlarmClockInfo(end.toInstant().toEpochMilli(), show), sender)
+        compose.onNodeWithTag("quick-nap-options").performScrollTo().performClick()
+        compose.onNodeWithTag("nap-end-ALARM").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("nap-save-plan").performClick()
+        compose.onNodeWithText(s(R.string.nap_chosen_alarm, Format.dayClock(end))).performScrollTo().assertExists()
+        assertNull(graph.repository.activeNight.value)
+        compose.onNodeWithTag("quick-nap-start").performScrollTo().performClick()
+        waitUntil { graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED }
+        assertEquals(end.toInstant(), ZonedDateTime.parse(graph.repository.activeNight.value!!.endsAt).toInstant())
     }
 
     @Test fun outOfRangeWakeCanStartTheRelativeNapWithoutChangingTheNightOverride() {
@@ -154,23 +178,25 @@ class PickerInitialTimeTest {
     @Test fun napOptionsApplyACustomDurationToThisRunOnly() {
         val before = graph.repository.settings.value.napPreset
         compose.onNodeWithTag("quick-nap-options").performScrollTo().performClick()
-        val start = compose.onNodeWithTag("nap-start-duration")
+        val savePlan = compose.onNodeWithTag("nap-save-plan")
         compose.onNodeWithTag("nap-for-30").performScrollTo().performClick()
-        start.assertTextContains("Start 30-minute nap")
+        savePlan.assertIsEnabled()
         val custom = compose.onNodeWithTag("nap-custom-duration")
         custom.performScrollTo().performTextReplacement("0")
-        start.assertIsNotEnabled()
+        savePlan.assertIsNotEnabled()
         custom.performTextReplacement("1.5")
-        start.assertIsNotEnabled()
+        savePlan.assertIsNotEnabled()
         custom.performTextReplacement("105")
-        start.assertIsEnabled().assertTextContains("Start 105-minute nap").performClick()
+        savePlan.assertIsEnabled().performClick()
+        assertNull(graph.repository.activeNight.value)
+        compose.onNodeWithTag("quick-nap-start").performScrollTo().performClick()
 
         waitUntil { graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED }
         val active = graph.repository.activeNight.value!!
         assertTrue(active.isNap)
         assertFalse(active.wakeFromAlarm)
         assertEquals(graph.now().plusMinutes(105).toString(), active.wakeAt)
-        assertEquals(graph.now().plusMinutes(115).toString(), active.endsAt)
+        assertEquals(active.wakeAt, active.endsAt)
         assertEquals(before, graph.repository.settings.value.napPreset)
     }
 

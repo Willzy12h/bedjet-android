@@ -43,8 +43,8 @@ class NapPresetEditorTest {
         minutes.performTextReplacement("0")
         ui.compose.onNodeWithTag("save-nap-preset").assertIsNotEnabled()
         hours.performTextReplacement("2")
-        val clocks = ui.compose.activity.getString(R.string.nap_editor_clock_preview,
-            Format.clock(now.plusHours(2)), Format.clock(now.plusHours(2).plusMinutes(10)))
+        val clocks = ui.compose.activity.getString(R.string.nap_editor_finishes,
+            Format.clock(now.plusHours(2)))
         ui.compose.onNodeWithText(clocks).performScrollTo().assertExists()
         ui.compose.onNodeWithTag("save-nap-preset").performClick()
         assertEquals(NapPreset().copy(durationMinutes = 120), saved)

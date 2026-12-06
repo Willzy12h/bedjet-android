@@ -57,7 +57,7 @@ class QuickNapRuntimeTest {
         graph.actions.submitAlarmChange()
         assertNull(graph.repository.runtime.value.alarmInbox)
         assertNull(graph.repository.runtime.value.retime)
-        assertEquals(listOf(10, 30, 50, 10), night.applied.steps.map { it.minutes })
+        assertEquals(listOf(10, 30, 50), night.applied.steps.map { it.minutes })
         assertTrue(graph.repository.slotBackups.value.any { it.deviceId == captured.request.deviceId })
         graph = graphs.fresh { Graph(app) }
         assertTrue(graph.repository.activeNight.value!!.isNap)
@@ -93,8 +93,8 @@ class QuickNapRuntimeTest {
         val night = graph.repository.activeNight.value!!
         assertEquals(actualStart.toString(), night.startedAt)
         assertEquals(actualStart.plusMinutes(30).toString(), night.wakeAt)
-        assertEquals(actualStart.plusMinutes(40).toString(), night.endsAt)
-        assertEquals(listOf(10, 20, 10), night.applied.steps.map { it.minutes })
+        assertEquals(night.wakeAt, night.endsAt)
+        assertEquals(listOf(10, 20), night.applied.steps.map { it.minutes })
         assertEquals(night.wakeAt, graph.repository.history.value.single().wakeAt)
         assertEquals(saved, graph.repository.settings.value.napPreset)
     }
@@ -165,9 +165,61 @@ class QuickNapRuntimeTest {
         assertEquals(run, graph.repository.activeNight.value)
     }
 
-    @Test fun unacceptedOrChangedAlarmCannotAuthoriseAnExplicitAlarmStart() = runBlocking {
-        val unaccepted = AlarmSource.NextAlarm(graph.now().plusMinutes(20), "unaccepted", false)
-        assertFalse(graph.actions.startNap(graph.actions.captureNap(null, unaccepted.time, unaccepted)).succeeded)
+    @Test fun explicitlyChosenFiveMinuteAlarmCanComeFromAnExcludedApp() = runBlocking {
+        val manager = app.getSystemService(android.app.AlarmManager::class.java)
+        val sender = android.app.PendingIntent.getBroadcast(app, 195, android.content.Intent("test.nap.excluded"),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
+        val show = clockAlarmShow(app)
+        org.robolectric.Shadows.shadowOf(show).setCreatorPackage("com.example.whitenoise")
+        val end = graph.now().plusMinutes(5)
+        manager.setAlarmClock(android.app.AlarmManager.AlarmClockInfo(end.toInstant().toEpochMilli(), show), sender)
+        val reported = AlarmSource.describe(app, graph.repository.settings.value)!!
+        assertFalse(reported.counts)
+        assertNull(AlarmSource.next(app, graph.repository.settings.value))
+        val approved = graph.actions.captureNap(null, reported.time, reported)
+        val result = graph.actions.startNap(approved)
+        assertEquals(result.message, OutcomeKind.CONFIRMED, result.kind)
+        val running = graph.repository.activeNight.value!!
+        assertEquals(end.toInstant(), java.time.ZonedDateTime.parse(running.endsAt).toInstant())
+        assertEquals(running.wakeAt, running.endsAt)
+        assertEquals(listOf(5), running.applied.steps.map { it.minutes })
+        assertTrue(running.wakeFromAlarm)
+        manager.cancel(sender)
+        graph.actions.submitAlarmChange()
+        assertEquals(running, graph.repository.activeNight.value)
+    }
+
+    @Test fun scheduleUsesOneSelectedMinuteAndKeepsItsAbsoluteEndThroughUpload() = runBlocking {
+        val start = graph.now().plusMinutes(15)
+        val end = start.plusMinutes(30)
+        val scheduled = ScheduledNap.schedule(graph, graph.actions.captureNap(null, durationOverride = 30), start, end)!!
+        assertEquals(scheduled, ScheduledNap.pending(graph))
+        assertFalse(scheduled.due(start.minusSeconds(1)))
+        assertFalse(scheduled.due(start.plusMinutes(1)))
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(15))
+        assertTrue(scheduled.due(graph.now()))
+        val request = scheduled.request(graph)!!
+        delayStartSeconds = 20
+        val result = graph.actions.startNap(request, scheduled)
+        assertEquals(result.message, OutcomeKind.CONFIRMED, result.kind)
+        assertEquals(end.toString(), graph.repository.activeNight.value!!.endsAt)
+        assertNull(scheduled.request(graph))
+    }
+
+    @Test fun supersededTicketCannotCancelNewScheduleAndMissedMinuteSendsNothing() = runBlocking {
+        val start = graph.now().plusMinutes(15)
+        fun schedule(at: java.time.ZonedDateTime) = ScheduledNap.schedule(graph,
+            graph.actions.captureNap(null, durationOverride = 30), at, at.plusMinutes(30))!!
+        val first = schedule(start)
+        val second = schedule(start.plusMinutes(5))
+        assertNull(first.request(graph))
+        ScheduledNap.cancel(graph, first.id)
+        assertEquals(second, ScheduledNap.pending(graph))
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(21))
+        assertEquals(OutcomeKind.STALE, graph.actions.startNap(second.request(graph)!!, second).kind)
         assertEquals(0, writes)
+        assertTrue(graph.repository.history.value.isEmpty())
+        ScheduledNap.cancel(graph, second.id)
+        assertNull(ScheduledNap.pending(graph))
     }
 }

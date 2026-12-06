@@ -63,7 +63,7 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
     val duration = (h * 60 + m).takeIf { m < 60 && it in 1..NapProgramme.MAX_MINUTES }
     val candidate = remember(draft, duration) { duration?.let { draft.copy(durationMinutes = it) } }
     val preview = remember(candidate, now.toEpochSecond() / 60, selectedProfile) {
-        candidate?.let { runCatching { NapProgramme.plan(it, now, selectedProfile = selectedProfile) } }
+        candidate?.let { runCatching { NapProgramme.plan(it.copy(afterWake = emptyList()), now, selectedProfile = selectedProfile) } }
     }
     val context = LocalContext.current
     val plan = preview?.getOrNull()
@@ -104,10 +104,7 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
                         draft = draft.copy(opening = it)
                     }
                     NapUntilWake(draft.untilWake, fahrenheit) { draft = draft.copy(untilWake = it) }
-                    PhaseList(Block.AFTER_WAKE, stringResource(R.string.parity_group_after), draft.afterWake, fahrenheit,
-                        plan, focused, focusRequest, ProfileLimits(), onAdd = { adding = Block.AFTER_WAKE }) {
-                        draft = draft.copy(afterWake = it)
-                    }
+
                 }
             }
         },
@@ -120,9 +117,9 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
         ModalBottomSheet(onDismissRequest = { adding = null }, containerColor = paletteTokens.sheet,
             scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-            AddStepContent(block, fahrenheit, onCancel = { adding = null }, groups = listOf(Block.START, Block.AFTER_WAKE)) { group, phase ->
-                val phases = if (group == Block.START) draft.opening else draft.afterWake
-                draft = if (group == Block.START) draft.copy(opening = phases + phase) else draft.copy(afterWake = phases + phase)
+            AddStepContent(block, fahrenheit, onCancel = { adding = null }, groups = listOf(Block.START)) { group, phase ->
+                val phases = draft.opening
+                draft = draft.copy(opening = phases + phase)
                 focused = EditorPhaseSelection(group, phases.size)
                 focusRequest++
                 adding = null

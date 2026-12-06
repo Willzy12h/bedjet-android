@@ -280,7 +280,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         shownOutcomes.addLast(outcome)
         while (shownOutcomes.size > 32) shownOutcomes.removeFirst()
         if (outcome.kind == OutcomeKind.LOCAL && outcome.origin == CommandOrigin.SETTINGS) return
-        if (!outcome.announceInApp && outcome.kind == OutcomeKind.CONFIRMED) return
+        if (!outcome.announceInApp && (outcome.kind == OutcomeKind.CONFIRMED || outcome.origin == CommandOrigin.ALARM)) return
         _messages.tryEmit(outcome.message)
     }
     /** Set when a widget's setup asks to edit the quick presets; Tonight opens its editor and clears it. */
@@ -411,12 +411,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    internal var savedNapChoice: Pair<String?, NapChoice>? = null
+
     internal fun captureNap(profile: Profile?, wake: ZonedDateTime? = null, alarm: AlarmSource.NextAlarm? = null,
         durationOverride: Int? = null) = graph.actions.captureNap(profile, wake, alarm, durationOverride)
 
-    internal fun runNap(nap: NightActions.NapStart) {
+    internal fun runNap(nap: NightActions.NapStart, onSuccess: () -> Unit = {}) {
         val request = nap.request.copy(replacementConfirmed = confirmedNight != null && confirmedNight == nap.request.expected)
-        act(tap = connectingCommand(request, text(R.string.nap_title), nap = nap)) {
+        act(tap = connectingCommand(request, text(R.string.nap_title), nap = nap), onSuccess = onSuccess) {
             graph.actions.startNap(nap.copy(request = request))
         }
     }

@@ -18,7 +18,8 @@ data class NapPreset(
 )
 
 object NapProgramme {
-    const val MAX_MINUTES = Limits.STEPS_PER_PROGRAM * Limits.MAX_STEP_MINUTES
+    const val MAX_MINUTES = 10 * 60
+    private const val PROGRAMME_LIMIT = Limits.STEPS_PER_PROGRAM * Limits.MAX_STEP_MINUTES
     private val previewStart = ZonedDateTime.of(2026, 1, 1, 12, 0, 0, 0, ZoneOffset.UTC)
 
     /** Shared by backup import and the editor. Profile openings depend on the profile chosen at start. */
@@ -30,11 +31,13 @@ object NapProgramme {
 
     fun plan(preset: NapPreset, start: ZonedDateTime, wake: ZonedDateTime? = null, selectedProfile: Profile? = null): Plan {
         checkFields(preset)
+        val end = wake ?: start.plusMinutes(preset.durationMinutes.toLong())
+        if (end.isAfter(start.plusMinutes(MAX_MINUTES.toLong()))) throw PlanException("Naps can run for up to 10 hours.")
         return compile(preset, start, wake, selectedProfile)
     }
 
     private fun checkFields(preset: NapPreset) {
-        if (preset.durationMinutes !in 1..MAX_MINUTES) throw PlanException("Choose a nap duration within the BedJet’s programme limits.")
+        if (preset.durationMinutes !in 1..PROGRAMME_LIMIT) throw PlanException("Choose a nap duration within the BedJet’s programme limits.")
         if (preset.opening.size > Limits.STEPS_PER_PROGRAM || preset.afterWake.size > Limits.STEPS_PER_PROGRAM)
             throw PlanException("A BedJet programme holds up to 32 steps.")
         if (preset.untilWake?.mode in setOf(Mode.TURBO, Mode.STANDBY, Mode.WAIT))
@@ -42,7 +45,7 @@ object NapProgramme {
         for (phase in preset.opening + listOfNotNull(preset.untilWake) + preset.afterWake) {
             if (phase.mode == Mode.TURBO && (phase.temperature != 86 || phase.fanPercent != 100 || phase.minutes > Limits.TURBO_MINUTES))
                 throw PlanException("Turbo runs at 43 °C and 100% fan for up to ten minutes.")
-            if (phase.minutes !in 1..MAX_MINUTES || phase.fanPercent !in 5..100 || phase.fanPercent % 5 != 0 ||
+            if (phase.minutes !in 1..PROGRAMME_LIMIT || phase.fanPercent !in 5..100 || phase.fanPercent % 5 != 0 ||
                 phase.mode == Mode.STANDBY || (phase.mode.usesFan && phase.temperature !in phase.mode.temperatureRange) ||
                 (!phase.mode.usesFan && phase.temperature !in 38..86))
                 throw PlanException("A nap stage has settings outside the BedJet’s limits.")
@@ -54,10 +57,10 @@ object NapProgramme {
         if (wake != null && (wake.second != 0 || wake.nano != 0))
             throw PlanException("The BedJet clock uses whole minutes. Choose a nap wake time, or start for the saved duration.")
         val planStart = if (wake == null) start else start.withSecond(0).withNano(0)
-        if (wake != null && Duration.between(start, wake) < Duration.ofMinutes(1))
-            throw PlanException("Choose a nap wake time at least a minute ahead.")
+        if (wake != null && !wake.isAfter(start))
+            throw PlanException("Choose a nap wake time in the future.")
         val available = Duration.between(planStart, requestedWake).toMinutes()
-        if (available !in 1..MAX_MINUTES.toLong()) throw PlanException("Choose a future nap wake time within the BedJet’s programme limits.")
+        if (available !in 1..PROGRAMME_LIMIT.toLong()) throw PlanException("Choose a future nap wake time within the BedJet’s programme limits.")
         val profile = if (preset.useProfileOpening) selectedProfile ?: throw PlanException("Choose a regular profile with an opening stage.")
             else null
         val limits = profile?.limits ?: ProfileLimits()
@@ -75,7 +78,7 @@ object NapProgramme {
                     throw PlanException("Shorten the Heat stage or choose cooler air within the BedJet’s Heat time limit.")
                 previousHeat = phase
             } else previousHeat = null
-            if (phase.minutes !in 1..MAX_MINUTES) throw PlanException("A nap stage exceeds the BedJet’s programme limits.")
+            if (phase.minutes !in 1..PROGRAMME_LIMIT) throw PlanException("A nap stage exceeds the BedJet’s programme limits.")
             for (step in PlanCompiler.phaseSteps(phase, limits, chain)) {
                 if (steps.size == Limits.STEPS_PER_PROGRAM) throw PlanException("A BedJet programme holds up to 32 steps.")
                 steps += PlannedStep(block, step, cursor, step.durationMinutes)
@@ -99,8 +102,6 @@ object NapProgramme {
         if (wake != null) {
             if (!actualWake.isEqual(wake))
                 throw PlanException("The opening ends before that wake time. Choose an earlier time or start for the opening’s duration.")
-            if (last.minutes < PlanCompiler.MIN_CLOCK_TIME_STEP || !start.isBefore(wake.minusMinutes(PlanCompiler.MIN_CLOCK_TIME_STEP.toLong())))
-                throw PlanException("The final stage is too short for a timed wake. Choose another time or start for the saved duration.")
             val clock = planStart.toLocalTime().plusMinutes(available)
             steps[steps.lastIndex] = last.copy(step = last.step.copy(hours = clock.hour, minutes = clock.minute, endsAtClockTime = true))
         }

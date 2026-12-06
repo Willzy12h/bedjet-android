@@ -359,7 +359,13 @@ class NightRunner(private val controller: BedJetController, private val now: () 
             throw RetryablePlanException("This request has expired.")
         // Clock-time BedJet steps wrap to tomorrow once their programmed end has passed.
         // Recheck the new plan after uploads and clock sync, including a safe write margin.
-        if (change.plan.steps.any { it.step.endsAtClockTime && !time.isBefore(it.endsAt.minusMinutes(PlanCompiler.MIN_CLOCK_TIME_STEP.toLong())) }) {
+        // A fixed nap may be a single five-minute step. It has one clock anchor and a
+        // bounded upload; reserve the entire duration of its preceding relative steps
+        // so a late START cannot reach that anchor after the clock wraps.
+        val clockMargin = if (change.startsNap) change.plan.steps.takeWhile { !it.step.endsAtClockTime }.sumOf { it.minutes }
+            else if (change.request.kind == ChangeKind.STAGE_FAN) 1
+            else PlanCompiler.MIN_CLOCK_TIME_STEP
+        if (change.plan.steps.any { it.step.endsAtClockTime && !time.isBefore(it.endsAt.minusMinutes(clockMargin.toLong())) }) {
             throw RetryablePlanException("The new programme's clock-time step is too close to ending.")
         }
         if (change.plan.steps.any { it.step.endsAtClockTime } && time.offset != change.plan.start.offset) {
