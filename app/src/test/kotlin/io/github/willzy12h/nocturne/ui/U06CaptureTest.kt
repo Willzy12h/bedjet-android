@@ -123,12 +123,12 @@ private class CaptureViews(private val ui: U06Fixture) {
         if (allTabs) captureTop("tonight")
         tonight(R.string.tonight_start_now, "start")
         if (allTabs) {
-            listOf(R.string.tab_profiles to "profiles", R.string.settings_nav_sleep to "history",
-                R.string.tab_settings to "settings").forEach { (id, name) ->
-                val label = ui.s(id)
-                compose.navTab(label)
-                captureTop(name)
-            }
+            ui.tab("Profiles")
+            captureTop("profiles")
+            ui.tab("Sleep")
+            captureTop("history")
+            compose.backSettingsPage()
+            captureTop("settings")
             if (compose.density.fontScale >= 1.5f && ui.look in listOf(U06Look.MIDNIGHT, U06Look.DAYLIGHT)) {
                 // Keep the additional detail captures inside the existing opt-in case count.
                 ui.tab("Tonight")

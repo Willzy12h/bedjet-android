@@ -212,7 +212,9 @@ object WidgetReconnect {
     private val running = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** A tapped action waiting for the connection; see [WidgetReconnectCallback]. */
-    class Deferred(val id: GlanceId, val kind: String, val request: CommandRequest)
+    class Deferred(val id: GlanceId, val kind: String, val request: CommandRequest) {
+        val tapOrder = io.github.willzy12h.nocturne.core.link.StatusReceiptOrder.next()
+    }
     /** The latest grey tap's action. A newer tap replaces it; it is sent at most once. */
     private val deferred = java.util.concurrent.atomic.AtomicReference<Deferred?>(null)
 
@@ -269,8 +271,9 @@ object WidgetReconnect {
      * not sent from here: the widget is awake, and the next tap opens the confirmation.
      */
     internal suspend fun send(context: Context, waiting: Deferred) {
-        if (widgetNeedsConfirmation(waiting.request, context.graph.repository.activeNight.value)) return
-        try { WidgetDelivery.submit(context, waiting.id, waiting.kind, waiting.request) }
+        if (context.graph.actions.reconnectSuperseded(waiting.tapOrder) ||
+            widgetNeedsConfirmation(waiting.request, context.graph.repository.activeNight.value)) return
+        try { WidgetDelivery.submit(context, waiting.id, waiting.kind, waiting.request, waiting.tapOrder) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { }
     }

@@ -13,7 +13,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.util.ReflectionHelpers
+import androidx.test.platform.app.InstrumentationRegistry
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -55,27 +55,32 @@ class CustomPresetEditorTest {
         ui.compose.runOnUiThread {
             runBlocking { graph.repository.updateSettings { it.copy(customPresets = listOf(preset.copy(name = "Gentle cool-down"))) } }
         }
+        val activity = ui.compose.activity
+        val launchIntent = activity.intent
         fun openWidget() {
-            val activity = ui.compose.activity
-            val intent = editPresetsIntent(activity, preset.id)
+            val widgetIntent = editPresetsIntent(activity, preset.id)
             ui.compose.runOnUiThread {
-                ReflectionHelpers.callInstanceMethod<Unit>(activity, "onNewIntent",
-                    ReflectionHelpers.ClassParameter.from(android.content.Intent::class.java, intent))
+                InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(activity, widgetIntent)
             }
         }
-        openWidget()
-        ui.compose.onNodeWithText(ui.s(R.string.widget_review_title)).assertIsDisplayed()
-        ui.compose.onNodeWithText("Gentle cool-down").assertIsDisplayed()
-        ui.compose.onNodeWithText("Quiet cool-down").assertDoesNotExist()
-        assertNull(graph.repository.activeNight.value)
-        ui.compose.closeSavedPresets()
+        try {
+            openWidget()
+            ui.compose.onNodeWithText(ui.s(R.string.widget_review_title)).assertIsDisplayed()
+            ui.compose.onNodeWithText("Gentle cool-down").assertIsDisplayed()
+            ui.compose.onNodeWithText("Quiet cool-down").assertDoesNotExist()
+            assertNull(graph.repository.activeNight.value)
+            ui.compose.closeSavedPresets()
 
-        ui.compose.runOnUiThread {
-            runBlocking { graph.repository.updateSettings { it.copy(customPresets = emptyList()) } }
+            ui.compose.runOnUiThread {
+                runBlocking { graph.repository.updateSettings { it.copy(customPresets = emptyList()) } }
+            }
+            openWidget()
+            ui.compose.onNodeWithText(ui.s(R.string.widget_preset_unavailable)).assertIsDisplayed()
+            ui.compose.onNodeWithText(ui.s(R.string.quick_sequence_run, "Gentle cool-down")).assertDoesNotExist()
+            assertNull(graph.repository.activeNight.value)
+        } finally {
+            // ActivityScenario identifies its activity by the original launch intent during teardown.
+            ui.compose.runOnUiThread { activity.intent = launchIntent }
         }
-        openWidget()
-        ui.compose.onNodeWithText(ui.s(R.string.widget_preset_unavailable)).assertIsDisplayed()
-        ui.compose.onNodeWithText(ui.s(R.string.quick_sequence_run, "Gentle cool-down")).assertDoesNotExist()
-        assertNull(graph.repository.activeNight.value)
     }
 }

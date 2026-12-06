@@ -91,6 +91,7 @@ class P8CaptureTest {
                     Surface(Modifier.fillMaxSize(), color = palette.tokens.ground) { HistoryScreen(ui.model, Modifier) }
                 }
             } }
+            ui.compose.onNodeWithTag("sleep-list").performScrollToKey("history")
             ui.waitUntil { ui.compose.onAllNodesWithText("Captured night", substring = true).fetchSemanticsNodes().isNotEmpty() }
             ui.compose.onNodeWithText("Captured night", substring = true).assertExists()
             ui.compose.onNodeWithText("1 issue").assertExists()

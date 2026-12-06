@@ -1,5 +1,15 @@
 package io.github.willzy12h.nocturne.widget
 
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.state.getAppWidgetState
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.state.PreferencesGlanceStateDefinition
+import io.github.willzy12h.nocturne.core.plan.QuickPreset
+import io.github.willzy12h.nocturne.core.protocol.Mode
+import org.robolectric.Shadows.shadowOf
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -36,7 +46,7 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
     /** Launcher cells are roughly 73 × 92 dp on a 411 dp phone. */
     private val controlsSizes = listOf("2x1" to DpSize(146.dp, 92.dp), "2x2" to DpSize(146.dp, 184.dp), "3x2" to DpSize(219.dp, 184.dp),
         "4x2" to DpSize(292.dp, 184.dp), "2x3" to DpSize(146.dp, 276.dp), "3x3" to DpSize(219.dp, 276.dp),
-        "4x3" to DpSize(292.dp, 276.dp), "4x4" to DpSize(292.dp, 368.dp), "4x5" to DpSize(292.dp, 460.dp))
+        "4x3" to DpSize(292.dp, 276.dp), "3x4" to DpSize(219.dp, 368.dp), "4x4" to DpSize(292.dp, 368.dp), "4x5" to DpSize(292.dp, 460.dp))
     private val tileSizes = listOf("1x1" to DpSize(73.dp, 92.dp), "small 1x1" to DpSize(64.dp, 64.dp))
 
     private fun rendered(size: DpSize, widget: GlanceAppWidget, state: Preferences): ViewGroup = runBlocking {
@@ -124,6 +134,30 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
         }
     }
 
+    @Test fun timestampedStatusUsesOneLineWhenItFitsAndKeepsItsReadTimeOnNarrowHosts() = runBlocking {
+        val graph = context.graph
+        graph.repository.updateSettings { it.copy(demoMode = true) }
+        graph.link.connect()
+        graph.statusReadAt.value = graph.now().minusMinutes(3)
+        val clock = requireNotNull(widgetReadAge(context, long = false))
+        for (scale in listOf(1f, 2f)) atFontScale(scale) {
+            for (width in listOf(292, 219, 146)) {
+                val size = DpSize(width.dp, if (width == 146) 92.dp else 368.dp)
+                val root = rendered(size, QuickControlsWidget(), preferencesOf())
+                val header = widgetControls(root).first { described(it).contains(clock) }
+                val lines = widgetDescendants(header).filterIsInstance<TextView>().filter { it.text.isNotBlank() }
+                assertTrue("Visible status at ${width}dp, ${scale}x", lines.isNotEmpty())
+                assertTrue("No clipped status text: ${lines.map { it.text }}", lines.all(::whole))
+                if (width >= 219 && scale == 1f) {
+                    assertTrue("Measured room and operating mode together: ${lines.map { it.text }}",
+                        lines.any { it.text.contains("°") && it.text.contains("Demo") })
+                    assertTrue("Visible report time", lines.any { it.text.contains(clock) })
+                }
+                if (width == 146) assertNotNull(widgetControl(root, "Off"))
+            }
+        }
+    }
+
     @Test fun controlsFitWhileANightRunsAtNormalAndTwoHundredPercentText() = runBlocking {
         val graph = context.graph
         graph.repository.updateSettings { it.copy(demoMode = true) }
@@ -136,6 +170,19 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
             confidence = io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED))
         try {
             for (scale in listOf(1f, 2f)) atFontScale(scale) { for ((name, size) in controlsSizes) checkControls("$name night", size, scale) }
+            val active = requireNotNull(graph.repository.activeNight.value)
+            val phase = widgetPhaseText(context, active)
+            for (width in listOf(219, 292)) for (scale in listOf(1f, 2f)) atFontScale(scale) {
+                val root = rendered(DpSize(width.dp, 368.dp), QuickControlsWidget(), preferencesOf())
+                val labels = widgetDescendants(root).filterIsInstance<TextView>()
+                val allowed = if (width == 292 && scale == 1f) listOf(phase.title) else
+                    listOfNotNull(phase.title, phase.numberedShort, phase.numberOnly)
+                val stage = labels.firstOrNull { it.text.toString() in allowed }
+                assertNotNull("Visible numbered stage at ${width}dp, ${scale}x: ${labels.map { it.text }}", stage)
+                assertTrue("Complete stage label", whole(requireNotNull(stage)))
+                assertTrue("Full phase and time available to TalkBack", widgetDescendants(root).any {
+                    it.contentDescription?.toString()?.contains(widgetPhase(context, active)) == true })
+            }
             val roomy = rendered(DpSize(292.dp, 276.dp), QuickControlsWidget(), preferencesOf())
             assertTrue("4 × 3 has room for tonight's plan", widgetDescendants(roomy).filterIsInstance<TextView>()
                 .any { it.text.toString() == profile.name })
@@ -186,11 +233,42 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
     }
 
     @Test fun savedPresetsAreReadInOrderWithoutOffOrUnknownKeys() {
-        assertEquals(defaultControls(context), controlKeys(context, null))
-        assertEquals("Profiles follow Turbo, Heat and Cool by default", PROFILE_PREFIX + context.graph.repository.profiles.value.first().id,
-            controlKeys(context, null)[3])
+        assertEquals(listOf("TURBO", "HEAT", "COOL", "DRY", "BOOST"), controlKeys(context, null))
+        val pinnedProfile = PROFILE_PREFIX + context.graph.repository.profiles.value.first().id
+        assertEquals(listOf(pinnedProfile, "COOL"), controlKeys(context, "$pinnedProfile,COOL"))
         assertEquals(listOf("COOL", "TURBO"), controlKeys(context, "COOL,OFF,NOPE,TURBO"))
         assertEquals(emptyList<String>(), controlKeys(context, ""))
+    }
+
+    @Test fun eachRemoteKeepsItsPinnedOrderThroughResize() = runBlocking {
+        val a = QuickPreset("a", "Dusk", listOf(QuickPreset.defaultStep(Mode.COOL)))
+        val b = a.copy(id = "b", name = "Dawn")
+        context.graph.repository.updateSettings { it.copy(customPresets = listOf(a, b), demoMode = true) }
+        val host = AppWidgetManager.getInstance(context)
+        val glance = GlanceAppWidgetManager(context)
+        val pairs = listOf(71 to listOf(a, b), 72 to listOf(b, a))
+        for ((id, pins) in pairs) {
+            shadowOf(host).addBoundWidget(id, AppWidgetProviderInfo().apply {
+                provider = ComponentName(context, QuickControlsReceiver::class.java)
+            })
+            updateAppWidgetState(context, glance.getGlanceIdBy(id)) { prefs ->
+                prefs[QuickControlsWidget.KEY_PRESETS] = pins.joinToString(",") { customPresetKey(it.id) }
+            }
+        }
+        for ((id, pins) in pairs) for (width in listOf(292, 219, 292)) {
+            val state = getAppWidgetState(context, PreferencesGlanceStateDefinition, glance.getGlanceIdBy(id))
+            atFontScale(2f) {
+                val root = rendered(DpSize(width.dp, 368.dp), QuickControlsWidget(), state)
+                val labels = widgetDescendants(root).filterIsInstance<TextView>().map { it.text.toString() }
+                assertEquals(pins.map { it.name }, labels.filter { it == a.name || it == b.name })
+                assertTrue(labels.containsAll(listOf("Fan −", "Fan +", "Off")))
+                val off = bounds(root, requireNotNull(widgetControl(root, "Off")))
+                val heat = bounds(root, requireNotNull(widgetControl(root, if ("Long heat" in labels) "Long heat" else "Long")))
+                assertEquals(off.top, heat.top)
+                assertEquals(off.height(), heat.height())
+                assertTrue(heat.right < off.left)
+            }
+        }
     }
 
     @Test fun everyTileFitsAndIsOneWholeButton() {

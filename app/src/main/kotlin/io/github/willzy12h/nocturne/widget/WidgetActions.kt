@@ -126,8 +126,10 @@ internal object WidgetFeedback {
         return WidgetResult(state, message, prefs[ACTION].orEmpty())
     }
 
-    fun stamp(context: Context, request: CommandRequest) = WidgetRequestStamp(UUID.randomUUID().toString(), request.deviceId,
-        context.graph.now().toInstant().toEpochMilli() + BedJetService.RUN_OWNED_MS, widgetActionLabel(context, request))
+    fun stamp(context: Context, request: CommandRequest) = stamp(context, request.deviceId, widgetActionLabel(context, request))
+
+    fun stamp(context: Context, target: String?, label: String) = WidgetRequestStamp(UUID.randomUUID().toString(), target,
+        context.graph.now().toInstant().toEpochMilli() + BedJetService.RUN_OWNED_MS, label)
 
     suspend fun pending(context: Context, id: GlanceId, kind: String, stamp: WidgetRequestStamp) {
         updateAppWidgetState(context, id) { prefs ->
@@ -185,11 +187,37 @@ internal fun widgetActionLabel(context: Context, request: CommandRequest): Strin
 
 /** The application job waits for feedback; real hardware work is handed to the existing bounded service. */
 internal object WidgetDelivery {
-    suspend fun submit(context: Context, id: GlanceId, kind: String, captured: CommandRequest): Job {
+    suspend fun submit(context: Context, id: GlanceId, kind: String, captured: CommandRequest, reconnectTapOrder: Long? = null): Job {
         // A dynamic Start selects tonight at the tap; a later change of selection cannot change an open approval.
         val request = if (captured.command == Command.START_NIGHT && captured.profileId == null)
             captured.copy(profileId = context.graph.repository.tonightsProfile()?.id) else captured
-        val stamp = WidgetFeedback.stamp(context, request)
+        val stopping = request.command == Command.OFF || request.command == Command.END_NIGHT
+        // Invalidate before the first suspension, even if a connection or a fresh Off receipt never arrives.
+        val stopOrder = if (stopping && request.deviceId == context.graph.repository.settings.value.deviceId() &&
+            request.expected == context.graph.repository.activeNight.value?.identity &&
+            (request.expected == null || request.replacementConfirmed)) context.graph.actions.recordStopIntent() else null
+        return submitOwned(context, id, kind, WidgetFeedback.stamp(context, request), request.command != Command.STOP_TRACKING) {
+            if (request.expected != null && !request.replacementConfirmed &&
+                request.command in setOf(Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING)) {
+                CommandOutcome(OutcomeKind.CONFIRMATION_REQUIRED, context.getString(R.string.widget_confirmation_needed), origin = CommandOrigin.WIDGET)
+            } else if (stopping) {
+                // Generic emergency Off tolerates old night identities. A widget tap must not end a
+                // different night without its confirmation; remote checks this under the same mutex.
+                context.graph.actions.remote(context.getString(R.string.runtime_off), endsNight = true,
+                    target = request.deviceId, expected = request.expected, stopOrder = stopOrder, confirms = { it.mode == Mode.STANDBY }) { it.stop() }
+            } else context.graph.actions.execute(request, reconnectTapOrder)
+        }
+    }
+
+    suspend fun submitFan(context: Context, id: GlanceId, device: String, generation: Long, mode: Mode, from: Int, delta: Int): Job {
+        val label = context.getString(if (delta < 0) R.string.widget_fan_less else R.string.widget_fan_more)
+        return submitOwned(context, id, WidgetActionCallback.QUICK, WidgetFeedback.stamp(context, device, label), hardware = true) {
+            context.graph.actions.adjustWidgetFan(device, generation, mode, from, delta)
+        }
+    }
+
+    private suspend fun submitOwned(context: Context, id: GlanceId, kind: String, stamp: WidgetRequestStamp,
+        hardware: Boolean, work: suspend () -> CommandOutcome): Job {
         // Saving Pending can wait on Glance's writer; admission covers that wait before service/owner handoff.
         val admission = context.graph.repository.operationAdmission.tryCommand()
         val refusal = if (admission == null) CommandOutcome(OutcomeKind.REFUSED,
@@ -199,7 +227,7 @@ internal object WidgetDelivery {
             WidgetFeedback.pending(context, id, kind, stamp)
             currentCoroutineContext().ensureActive()
             val delivery = context.graph.scope.launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-                deliver(context, id, kind, request, stamp, refusal)
+                deliver(context, id, kind, stamp, refusal, hardware, work)
             }
             // Also runs if the application job was already cancelled before the delivery body could start.
             delivery.invokeOnCompletion { admission?.close() }
@@ -213,8 +241,8 @@ internal object WidgetDelivery {
         }
     }
 
-    private suspend fun deliver(context: Context, id: GlanceId, kind: String, request: CommandRequest,
-        stamp: WidgetRequestStamp, refusal: CommandOutcome?) = coroutineScope {
+    private suspend fun deliver(context: Context, id: GlanceId, kind: String,
+        stamp: WidgetRequestStamp, refusal: CommandOutcome?, hardware: Boolean, work: suspend () -> CommandOutcome) = coroutineScope {
         var settled = false
         var result: CommandOutcome? = null
         // Only a live request has a deadline job. No timer remains after its result is durably published.
@@ -224,18 +252,8 @@ internal object WidgetDelivery {
         }
         try {
             result = refusal ?: try {
-                withContext(CommandOriginContext(CommandOrigin.WIDGET) + SubmissionTarget(request.deviceId)) {
-                    BedJetService.runOwned(context, notifyFailures = false, hardware = request.command != Command.STOP_TRACKING) {
-                        if (request.expected != null && !request.replacementConfirmed &&
-                            request.command in setOf(Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING)) {
-                            CommandOutcome(OutcomeKind.CONFIRMATION_REQUIRED, context.getString(R.string.widget_confirmation_needed), origin = CommandOrigin.WIDGET)
-                        } else if (request.command == Command.OFF || request.command == Command.END_NIGHT) {
-                            // Generic emergency Off tolerates old night identities. A widget tap must not end a
-                            // different night without its confirmation; remote checks this under the same mutex.
-                            context.graph.actions.remote(context.getString(R.string.runtime_off), endsNight = true,
-                                target = request.deviceId, expected = request.expected, confirms = { it.mode == Mode.STANDBY }) { it.stop() }
-                        } else context.graph.actions.execute(request)
-                    }
+                withContext(CommandOriginContext(CommandOrigin.WIDGET) + SubmissionTarget(stamp.target)) {
+                    BedJetService.runOwned(context, notifyFailures = false, hardware = hardware, work = work)
                 }
             } catch (timeout: TimeoutCancellationException) {
                 CommandOutcome(OutcomeKind.UNKNOWN, context.getString(R.string.widget_timed_out), origin = CommandOrigin.WIDGET)
@@ -258,4 +276,22 @@ internal object WidgetDelivery {
 
     private fun interrupted(context: Context) = CommandOutcome(OutcomeKind.UNKNOWN,
         context.getString(R.string.widget_interrupted), origin = CommandOrigin.WIDGET)
+}
+
+/** Changes one fan step through the same command owner as Remote. */
+class WidgetFanCallback : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val device = parameters[WidgetActionCallback.TARGET] ?: return
+        val generation = parameters[GENERATION] ?: return
+        val mode = Mode.entries.firstOrNull { it.name == parameters[MODE] } ?: return
+        val from = parameters[FROM] ?: return
+        val delta = parameters[DELTA] ?: return
+        WidgetDelivery.submitFan(context.applicationContext, glanceId, device, generation, mode, from, delta)
+    }
+    companion object {
+        val GENERATION = ActionParameters.Key<Long>("fan_generation")
+        val MODE = ActionParameters.Key<String>("fan_mode")
+        val FROM = ActionParameters.Key<Int>("fan_from")
+        val DELTA = ActionParameters.Key<Int>("fan_delta")
+    }
 }

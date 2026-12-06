@@ -97,7 +97,7 @@ private fun widgetConfidence(context: Context, night: io.github.willzy12h.noctur
         context.graph.actions.hasProgrammeUncertainty(night)) io.github.willzy12h.nocturne.core.night.Confidence.UNKNOWN
     else runtime.unresolvedSlotWrite?.takeIf { it.displaced == night.identity }?.confidence ?: night.confidence
 
-internal data class WidgetPhaseText(val title: String, val span: String? = null)
+internal data class WidgetPhaseText(val title: String, val span: String? = null, val numberedShort: String? = null, val numberOnly: String? = null)
 
 internal fun widgetPhase(context: Context, night: io.github.willzy12h.nocturne.core.night.ActiveNight?): String =
     widgetPhaseText(context, night).let { if (it.span == null) it.title else
@@ -131,7 +131,10 @@ internal fun widgetPhaseText(context: Context, night: io.github.willzy12h.noctur
         else -> context.getString(io.github.willzy12h.nocturne.R.string.widget_phase_numbered,
             plan.firstStageNumber + index, plan.firstStageNumber + plan.steps.lastIndex, context.getString(title))
     }
-    return WidgetPhaseText(label, span)
+    val number = if (current.block == io.github.willzy12h.nocturne.core.plan.Block.TEMPORARY) null else
+        context.getString(io.github.willzy12h.nocturne.R.string.widget_stage_count, plan.firstStageNumber + index,
+            plan.firstStageNumber + plan.steps.lastIndex)
+    return WidgetPhaseText(label, span, number?.let { "$it · ${context.getString(title)}" }, number)
 }
 
 

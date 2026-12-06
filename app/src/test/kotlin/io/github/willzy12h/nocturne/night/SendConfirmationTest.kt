@@ -93,6 +93,27 @@ class SendConfirmationTest {
     private fun events(n: ActiveNight) = graph.repository.history.value.first { it.id == n.recordId }.events
     private fun text(id: Int, vararg args: Any) = context.getString(id, *args)
 
+    @Test fun widgetFanChangesOnlyAirflowAndAnOldControlCannotWriteAfterOff() = runBlocking {
+        run(NightActions.Command.COOL)
+        val before = requireNotNull(demo.status.value)
+        val generation = graph.repository.runtime.value.generation
+        val delta = if (before.fanStep == 19) -1 else 1
+        sent.clear()
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.adjustWidgetFan(target, generation,
+            before.mode, before.fanStep, delta).kind)
+        val after = requireNotNull(demo.status.value)
+        assertEquals(before.fanStep + delta, after.fanStep)
+        assertEquals(before.mode, after.mode)
+        assertEquals(before.targetTemperature, after.targetTemperature)
+        assertEquals(before.remainingSeconds, after.remainingSeconds)
+        assertEquals(1, sent.size)
+        val oldGeneration = graph.repository.runtime.value.generation
+        run(NightActions.Command.OFF)
+        sent.clear()
+        assertFalse(graph.actions.adjustWidgetFan(target, oldGeneration, after.mode, after.fanStep, -delta).succeeded)
+        assertTrue(sent.isEmpty())
+    }
+
     // Off and End night
 
     private suspend fun startWithTimedPause(): ActiveNight {

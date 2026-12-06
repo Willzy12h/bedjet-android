@@ -155,7 +155,8 @@ class PickerInitialTimeTest {
         compose.onNodeWithTag("quick-nap-options").performScrollTo().performClick()
         compose.onNodeWithTag("nap-end-ALARM").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("nap-save-plan").performClick()
-        compose.onNodeWithText(s(R.string.nap_chosen_alarm, Format.dayClock(end))).performScrollTo().assertExists()
+        val localEnd = end.withZoneSameInstant(java.time.ZoneId.systemDefault())
+        compose.onNodeWithText(s(R.string.nap_chosen_alarm, Format.dayClock(localEnd))).performScrollTo().assertExists()
         assertNull(graph.repository.activeNight.value)
         compose.onNodeWithTag("quick-nap-start").performScrollTo().performClick()
         waitUntil { graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED }

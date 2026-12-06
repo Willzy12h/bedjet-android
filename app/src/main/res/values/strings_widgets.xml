@@ -8,6 +8,8 @@
     <string name="widget_no_tracked_night">No tracked night</string>
     <string name="widget_phase_unknown">Step unconfirmed</string>
     <string name="widget_phase_manual">Manual control</string>
+    <string name="widget_stage_count">%1$d/%2$d</string>
+    <string name="widget_phase_short_unknown">Unconfirmed</string>
     <string name="widget_phase_numbered">Planned stage %1$d of %2$d · %3$s</string>
     <string name="widget_phase">Planned step: %1$s</string>
     <string name="widget_pending">Pending</string>

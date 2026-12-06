@@ -23,6 +23,7 @@ import java.time.ZonedDateTime
 import java.time.Duration
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 /** The only owner of complete BedJet transactions, target changes and local night transitions.
  * Callers own the coroutine lifecycle: foreground UI, bounded service, or cancellable JobService. */
@@ -31,6 +32,14 @@ class NightActions(private val graph: Graph) {
     internal val repo get() = graph.repository
     private val context get() = graph.context
     private val lock = Mutex()
+    // Reconnect taps live only in this process. Ordering them with stop intentions also protects
+    // a tap already taken out of the reconnect queue and waiting for the service or command mutex.
+    private val lastStopOrder = AtomicLong()
+    internal fun recordStopIntent(order: Long = StatusReceiptOrder.next()): Long =
+        lastStopOrder.accumulateAndGet(order, ::maxOf)
+
+    internal fun reconnectSuperseded(tapOrder: Long?) = tapOrder != null && tapOrder < lastStopOrder.get()
+
     /** Link reports and request boundaries share one process order; queued reports keep their original receipt. */
     class StatusReceipt internal constructor(val epoch: String, val sequence: Long, val progressSequence: Long? = null)
     private val statusEpoch = StatusReceiptOrder.processId
@@ -260,7 +269,7 @@ class NightActions(private val graph: Graph) {
     suspend fun perform(command: Command, profileId: String? = null, replacementConfirmed: Boolean = false): String =
         execute(capture(command, profileId, requireIdentity = replacementConfirmed).copy(replacementConfirmed = replacementConfirmed)).message
     /** Every command that may reach the BedJet is admitted only with [MIN_BUDGET_MS] left; Stop tracking is local (IR-11). */
-    suspend fun execute(request: CommandRequest): CommandOutcome = owned(label(request.command), request.deviceId,
+    suspend fun execute(request: CommandRequest, reconnectTapOrder: Long? = null): CommandOutcome = owned(label(request.command), request.deviceId,
         minimumRemainingMs = if (request.command != Command.STOP_TRACKING) MIN_BUDGET_MS else 0,
         retimeWork = request.command == Command.RETIME || request.command == Command.RETRY_RETIME,
         origin = request.effectiveOrigin()) {
@@ -270,6 +279,8 @@ class NightActions(private val graph: Graph) {
             request.expected != repo.activeNight.value?.identity) return@owned stale()
         if (request.command.usesCapturedPreset() && request.actionPreset?.let { !validCapturedPreset(request.command, it) } == true)
             return@owned refused(R.string.runtime_temporary_invalid)
+        if (reconnectSuperseded(reconnectTapOrder)) return@owned stale()
+        if (request.command == Command.OFF || request.command == Command.END_NIGHT) recordStopIntent()
         val manualPreset = timedPreset(request.command)
         manualPreset?.let { timedPresetRefusal(context, it) }?.let { reason ->
             return@owned CommandOutcome(OutcomeKind.REFUSED, reason)
@@ -305,7 +316,7 @@ class NightActions(private val graph: Graph) {
                     result.copy(message = if (result.succeeded) detail else text(R.string.alarm_recheck_outcome, detail, result.message))
                 } else result
             }
-            else -> slotWriteRefusal(request.command) ?: connected { run(request, manualPreset) }
+            else -> slotWriteRefusal(request.command) ?: connected { if (reconnectSuperseded(reconnectTapOrder)) stale() else run(request, manualPreset) }
         }
     }
 
@@ -2486,17 +2497,37 @@ class NightActions(private val graph: Graph) {
         }
     }
 
+    /** Widget clicks can outlive the display that captured their target, mode and command generation. */
+    internal suspend fun adjustWidgetFan(device: String, generation: Long, mode: Mode, from: Int, delta: Int): CommandOutcome {
+        val step = from + delta
+        if (delta !in listOf(-1, 1) || from !in 0..19 || step !in 0..19 || !mode.usesFan)
+            return refused(R.string.remote_custom_changed)
+        val night = repo.activeNight.value
+        return remote(text(R.string.remote_fan_set), affectsProgramme = true, target = device, expected = night?.identity,
+            expectedMode = mode, confirms = { it.mode == mode && it.fanStep == step },
+            remember = ManualControls(device, mode, null, step), announceConfirmation = false,
+            admitChange = {
+                repo.runtime.value.generation == generation && repo.activeNight.value?.trackingManual != false &&
+                    graph.link.latestSourcedStatus()?.let { report ->
+                        val age = report.measuredAtElapsedMs?.let { android.os.SystemClock.elapsedRealtime() - it }
+                        report.isFrom(device) && (repo.settings.value.demoMode || age != null && age in 0 until 10_000L) &&
+                            report.status.isRunning && report.status.mode == mode && report.status.fanStep == from
+                    } == true
+            }) { it.setFan(step) }
+    }
+
     /** A Remote-screen change. [confirms] says which BedJet report shows it took effect; without one it is only sent. */
     suspend fun remote(label: String, endsNight: Boolean = false, affectsProgramme: Boolean = false,
         target: String? = repo.settings.value.deviceId(), expected: NightIdentity? = repo.activeNight.value?.identity,
         confirms: ((DeviceStatus) -> Boolean)? = null,
         announceConfirmation: Boolean = true, expectedMode: Mode? = null, remember: ManualControls? = null,
-        work: suspend (BedJetController) -> Unit): CommandOutcome = owned(label, target, MIN_BUDGET_MS) {
+        admitChange: () -> Boolean = { true }, stopOrder: Long? = null, work: suspend (BedJetController) -> Unit): CommandOutcome = owned(label, target, MIN_BUDGET_MS) {
         if (endsNight && confirms == null) return@owned refused(R.string.runtime_remote_confirmation_required)
         // The tap's night, captured then: a change queued behind a Start or re-time never converts another night (IR-09).
         if ((endsNight || affectsProgramme) && expected != repo.activeNight.value?.identity) return@owned stale()
+        if (endsNight) recordStopIntent(stopOrder ?: StatusReceiptOrder.next())
         connected {
-            if (expectedMode != null && graph.link.latestStatusFrom(target)?.mode != expectedMode)
+            if (!admitChange() || (expectedMode != null && graph.link.latestStatusFrom(target)?.mode != expectedMode))
                 return@connected refused(R.string.remote_custom_changed)
             advanceGeneration(preserveOffer = !endsNight || repo.activeNight.value?.trackingManual != false)
             // Only lights, beeps and notice acknowledgement leave both the programme and tracking untouched.

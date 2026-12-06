@@ -55,14 +55,15 @@ class FinalRemoteLayoutTest {
     }
 
     @Test fun demoExitIsReachableThroughTheHeaderFromEveryMainDestination() {
+        val dialogExit = ui.compose.onNode(hasText(ui.s(R.string.gpt12_exit_demo)) and hasAnyAncestor(isDialog()))
         listOf("Remote", "Settings", "Profiles", "History", "Tonight").forEach { tab ->
             ui.tab(tab)
             ui.compose.onNodeWithTag("header-readings").performClick()
-            ui.checkControl(ui.compose.onNodeWithText("Exit demo"), "Exit demo")
+            ui.checkControl(dialogExit, "Exit demo")
             ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
         }
         ui.compose.onNodeWithTag("header-readings").performClick()
-        ui.compose.onNodeWithText("Exit demo").performClick()
+        dialogExit.performClick()
         ui.waitUntil { !ui.graph.repository.settings.value.demoMode }
         ui.compose.onNodeWithText("Demo · no BedJet connected").assertDoesNotExist()
     }
