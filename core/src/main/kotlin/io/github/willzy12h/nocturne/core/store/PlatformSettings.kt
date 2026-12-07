@@ -42,6 +42,7 @@ data class PlatformSettings(
     val healthSleepExport: Boolean = false,
     /** Null reads the legacy charging-only opt-in until its one-time local migration. */
     val autoStart: AutoStartSettings? = null,
+    val scheduledStartReminder: Boolean = false,
 ) {
     fun validationErrors(): List<String> = buildList {
         if (reminderMinutes !in 0..120) add("Bedtime reminder must be 0–120 minutes before bedtime.")

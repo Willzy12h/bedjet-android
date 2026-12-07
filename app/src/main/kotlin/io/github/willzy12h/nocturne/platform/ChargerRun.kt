@@ -2,8 +2,6 @@ package io.github.willzy12h.nocturne.platform
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.Intent
 import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.latestStatusFrom
@@ -25,7 +23,6 @@ import io.github.willzy12h.nocturne.night.NightActions.Command
 import io.github.willzy12h.nocturne.night.OutcomeKind
 import io.github.willzy12h.nocturne.notify.Notifications
 import io.github.willzy12h.nocturne.service.BedJetService
-import io.github.willzy12h.nocturne.ui.MainActivity
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
@@ -162,16 +159,21 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         val message = graph.context.getString(if (candidate.automatic == null) R.string.runtime_charger_saved_data_unreadable else R.string.auto_start_skip_unreadable)
         repo.addNotice(LoggedNotice(graph.now().toString(), NoticeKind.PROBLEM, title, message,
             automaticStartSkippedBeforeRun = candidate.automatic != null))
-        if (Notifications.canPost(graph.context)) {
+        if (candidate.automatic != null) {
+            if (canAnnounceMiss(candidate.automatic)) PlatformNotifications.missedStart(graph.context, message)
+        } else if (Notifications.canPost(graph.context)) {
             val notification = Notification.Builder(graph.context, "alerts")
                 .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(message)
                 .setStyle(Notification.BigTextStyle().bigText(message))
-                .setContentIntent(PendingIntent.getActivity(graph.context, 0,
-                    Intent(graph.context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build()
+                .setContentIntent(PlatformNotifications.viewTonight(graph.context)).setAutoCancel(true).build()
             graph.context.getSystemService(NotificationManager::class.java).notify(3, notification)
         }
         return true
     }
+    private fun canAnnounceMiss(plan: AutoStartPlan): Boolean =
+        AutoStartSchedule.stillCurrent(graph, plan) && plan.key !in graph.repository.automation.value.skippedStarts &&
+            "cancel:${plan.key}" !in graph.repository.automation.value.claims
+
     private suspend fun record(candidate: Candidate, outcome: CommandOutcome, skippedBeforeRun: Boolean = false) {
         val automatic = candidate.automatic != null
         val title = graph.context.getString(if (automatic) R.string.auto_start_outcome else R.string.feature_charger_outcome)
@@ -186,7 +188,14 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
                 if (outcome.kind == OutcomeKind.CONFIRMED) NoticeKind.INFO else NoticeKind.PROBLEM, title, message,
                 automaticStartSkippedBeforeRun = skippedBeforeRun))
         } finally {
-            if (automatic && !outcome.notificationHandled) PlatformNotifications.outcome(graph.context, title, message)
+            val missed = outcome.kind in setOf(OutcomeKind.REFUSED, OutcomeKind.STALE,
+                OutcomeKind.CONFIRMATION_REQUIRED, OutcomeKind.FAILED)
+            if (missed && !outcome.notificationHandled && candidate.automatic?.let(::canAnnounceMiss) == true)
+                PlatformNotifications.missedStart(graph.context, message)
+            val saved = graph.repository.settings.value
+            if (automatic && outcome.kind == OutcomeKind.CONFIRMED && !outcome.notificationHandled &&
+                !saved.demoMode && !saved.quietNightNotification)
+                PlatformNotifications.confirmedStart(graph.context, title, message)
         }
     }
 }

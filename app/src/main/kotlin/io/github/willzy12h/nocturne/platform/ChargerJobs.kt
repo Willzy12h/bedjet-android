@@ -54,17 +54,29 @@ object PlatformNotifications {
                 .build());true
         } catch (_: SecurityException) {false}
     }
-    fun outcome(context: Context, title: String, message: String) {
+    fun missedStart(context: Context, message: String) =
+        startOutcome(context, context.getString(R.string.auto_start_missed), message, missed = true)
+
+    fun confirmedStart(context: Context, title: String, message: String) =
+        startOutcome(context, title, message, missed = false)
+
+    private fun startOutcome(context: Context, title: String, message: String, missed: Boolean) {
         channel(context)
         if (!available(context)) return
+        val view = viewTonight(context)
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message)).setAutoCancel(true)
+            .setContentIntent(view)
+        if (missed) builder.addAction(0, context.getString(R.string.notify_view_tonight), view)
+        else builder.setSilent(true).setCategory(NotificationCompat.CATEGORY_STATUS)
         try {
-            NotificationManagerCompat.from(context).notify(OUTCOME_ID, NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(message)).setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, 0, NightTileService.openIntent(context),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            NotificationManagerCompat.from(context).notify(OUTCOME_ID, builder.build())
         } catch (_: SecurityException) { /* Permission may be revoked after the check. */ }
     }
+
+    fun viewTonight(context: Context): PendingIntent = PendingIntent.getActivity(context, 41,
+        NightTileService.openIntent(context), PendingIntent.FLAG_IMMUTABLE)
 
 }
 
@@ -80,6 +92,7 @@ object ChargerJobs {
         if (pending != null && (pending.isPeriodic ||
                 AutoStartTicket.from(pending.extras)?.let { AutoStartSchedule.due(graph, it) } == null)) scheduler.cancel(ID)
         AutoStartSchedule.syncAlarm(graph)
+        AutoStartReminder.sync(graph)
     }
 
     suspend fun enqueue(graph: Graph, ticket: AutoStartTicket): Boolean = delivery.withLock {
@@ -101,14 +114,18 @@ object ChargerJobs {
                     if (!graph.repository.claimAutomation("auto-skip:${ticket.key}") ||
                         graph.repository.settings.value.demoMode) return@withLock
                     announce = true
-                    graph.repository.addNotice(LoggedNotice(graph.now().toString(), NoticeKind.PROBLEM, title, message))
+                    graph.repository.addNotice(LoggedNotice(graph.now().toString(), NoticeKind.PROBLEM, title, message,
+                        automaticStartSkippedBeforeRun = true))
                 } catch (error: CancellationException) { throw error
                 } catch (_: Exception) {
                     // The admission refusal remains certain even when its local record cannot be saved.
                     announce = true
                     android.util.Log.w("AutoStart", "Automatic start refusal could not be saved")
                 } finally {
-                    if (announce && !graph.repository.settings.value.demoMode) PlatformNotifications.outcome(graph.context, title, message)
+                    if (announce && AutoStartSchedule.due(graph, ticket) != null &&
+                        ticket.key !in graph.repository.automation.value.skippedStarts &&
+                        "cancel:${ticket.key}" !in graph.repository.automation.value.claims)
+                        PlatformNotifications.missedStart(graph.context, message)
                 }
             }
         } finally { sync(graph) }
@@ -216,7 +233,8 @@ class AutoStartReceiver : BroadcastReceiver() {
         val pending = goAsync()
         context.graph.scope.launch {
             try { withTimeout(8_000) {
-                ChargerJobs.deliver(context.graph, ticket)
+                if (intent.action == AutoStartReminder.ACTION) AutoStartReminder.deliver(context.graph, ticket)
+                else ChargerJobs.deliver(context.graph, ticket)
             } } finally { pending.finish() }
         }
     }

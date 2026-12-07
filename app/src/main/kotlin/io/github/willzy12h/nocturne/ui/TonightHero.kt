@@ -37,7 +37,7 @@ internal fun morningRecord(records: List<NightRecord>, now: ZonedDateTime, targe
 }
 
 @Composable
-internal fun LakePanel(dawn: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun LakePanel(dawn: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(20.dp)
     val shade = if (tokens.dark) Color(0xFF191B30) else tokens.ground
@@ -47,7 +47,8 @@ internal fun LakePanel(dawn: Boolean = false, content: @Composable ColumnScope.(
             Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(shade.copy(alpha = .96f),
             shade.copy(alpha = .86f), shade.copy(alpha = if (tokens.dark) .48f else .77f)))))
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(if (compact) 12.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp), content = content)
     }
 }
 

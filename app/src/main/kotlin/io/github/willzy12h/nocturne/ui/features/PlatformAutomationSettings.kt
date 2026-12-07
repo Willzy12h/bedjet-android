@@ -148,6 +148,19 @@ import kotlin.math.roundToInt
         }
         AutomationSwitch(stringResource(R.string.auto_start_only_charging), config.onlyIfCharging, editable) { value -> save { it.copy(onlyIfCharging = value) } }
         if (config.onlyIfCharging) Text(stringResource(R.string.auto_start_charging_grace), style = MaterialTheme.typography.bodySmall)
+        AutomationSwitch(stringResource(R.string.auto_start_reminder), saved.platform.scheduledStartReminder,
+            !saved.demoMode) { enabled ->
+            scope.launch {
+                try {
+                    graph.repository.updateSettings { current ->
+                        if (current.demoMode) current else current.copy(platform =
+                            current.platform.copy(scheduledStartReminder = enabled))
+                    }
+                    ChargerJobs.sync(graph)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { message = context.getString(R.string.feature_saving_failed) }
+            }
+        }
         Text(stringResource(if (AutoStartSchedule.exact(graph)) R.string.auto_start_exact else R.string.auto_start_inexact), style = MaterialTheme.typography.bodySmall)
         plan?.let { Text(stringResource(R.string.auto_start_next, Format.dayClock(it.startAt)), style = MaterialTheme.typography.bodySmall) }
         message?.let { Text(it, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall) }

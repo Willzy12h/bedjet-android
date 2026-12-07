@@ -44,6 +44,35 @@ class SavedDataCompatibilityTest {
         assertEquals("2026-11-20T14:55:00Z", nap.standbyObservedAt)
     }
 
+    @Test fun `upgrade keeps the previous release plan and leaves scheduled reminders off`() {
+        val previous = versions.single { it.name == "1.4.2" }
+        val candidate = versions.single { it.name == "1.4.3" }
+        fun settings(version: File) =
+            BackupCodec.json.decodeFromString(Settings.serializer(), File(version, "settings.json").readText())
+        fun backup(version: File) = BackupCodec.decode(File(version, "backup.json").readText())
+            .also(BackupValidator::requireValid)
+
+        val oldSettings = settings(previous)
+        val oldBackup = backup(previous)
+        assertEquals(oldSettings, oldBackup.settings)
+        assertEquals(false, oldSettings.platform.scheduledStartReminder)
+        assertEquals(25, oldSettings.platform.reminderMinutes)
+        assertEquals(AutoStartMode.BEFORE_WAKE, oldSettings.platform.autoStart?.mode)
+        assertEquals(450, oldSettings.platform.autoStart?.minutesBeforeWake)
+        assertTrue(oldSettings.quietNightNotification)
+        assertTrue(oldSettings.stageBarsByDuration)
+        assertEquals("own-1", oldSettings.weeklySchedule?.profileIdFor(java.time.DayOfWeek.TUESDAY))
+        assertEquals("synthetic-cool", oldSettings.customPresets.single().id)
+        val guarded = oldBackup.profiles.single { it.id == "preset-summer" }.wakeSource
+        assertTrue(guarded.usesWakeGuard)
+        assertEquals(435, guarded.defaultWakeMinute)
+
+        val newSettings = settings(candidate)
+        val newBackup = backup(candidate)
+        assertEquals(oldSettings.copy(platform = oldSettings.platform.copy(scheduledStartReminder = true)), newSettings)
+        assertEquals(oldBackup.copy(settings = newSettings), newBackup)
+    }
+
     @TestFactory fun `every released version's saved data still reads`(): List<DynamicTest> {
         assertTrue(versions.size >= 4, "saved-data holds a folder per released version")
         return versions.map { version ->

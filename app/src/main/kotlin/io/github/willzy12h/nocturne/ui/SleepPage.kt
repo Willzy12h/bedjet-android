@@ -858,7 +858,7 @@ internal fun lastNight(days: List<SleepDay>, today: LocalDate): SleepDay? {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit) {
+internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boolean) {
     val data = rememberSleepDays(model, SleepInsights.RECENT_NIGHTS + 1)
     val now = model.now()
     val today = now.toLocalDate()
@@ -867,9 +867,16 @@ internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit) {
     val sleep = day.sleep ?: return
     val tokens = paletteTokens
     val figures = remember(sleep) { SleepInsights.figures(sleep) }
+    val asleep = durationText(figures.asleepMinutes)
+    if (compact) {
+        TextButton(onClick = { model.selectedSleepSession.value = day.selectionId; onOpen() },
+            modifier = Modifier.testTag("last-night").heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.last_night_accessibility, asleep))
+        }
+        return
+    }
     val week = remember(data.days, today) { SleepInsights.inRange(data.days, today, SleepInsights.RECENT_NIGHTS) }
     val average = remember(week, zone) { SleepInsights.averages(week, zone) }
-    val asleep = durationText(figures.asleepMinutes)
     val description = stringResource(R.string.last_night_accessibility, asleep)
     val stageLabels = (0..7).associateWith { stringResource(stageName(it)) }
     Column(Modifier.sleepCard(tokens).testTag("last-night")

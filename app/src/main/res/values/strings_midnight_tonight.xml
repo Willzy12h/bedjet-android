@@ -12,8 +12,8 @@
     <string name="midnight_view_history">View history</string>
     <string name="midnight_overnight_activity">Overnight activity</string>
     <string name="midnight_time_source">%1$s · %2$s</string>
-    <string name="midnight_plan_next">Plan tonight</string>
-    <string name="midnight_hide_next">Hide tonight’s plan</string>
+    <string name="midnight_show_recap">Show Morning recap</string>
+    <string name="midnight_hide_recap">Hide Morning recap</string>
     <string name="midnight_report_gap">Report gap</string>
     <string name="midnight_planned_now">Planned now · %1$s</string>
 </resources>

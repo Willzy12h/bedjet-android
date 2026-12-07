@@ -215,6 +215,7 @@ class BedJetService : Service() {
         }
 
         const val EXTRA_COMMAND = "command"
+        internal const val EXTRA_RESUME_OFFER = "reviewedResumeOffer"
         private const val EXTRA_PROFILE_HASH = "reviewedProfileHash"
         const val EXTRA_PROFILE = "profile"
         private const val EXTRA_TARGET = "target"
@@ -230,6 +231,7 @@ class BedJetService : Service() {
         private fun intent(context: Context, captured: CommandRequest) =
             Intent(context, BedJetService::class.java).putExtra(EXTRA_COMMAND, captured.command.name)
                 .putExtra(EXTRA_PROFILE_HASH, captured.reviewedProfileHash)
+                .putExtra(EXTRA_RESUME_OFFER, captured.reviewedResumeOffer)
                 .putExtra(EXTRA_PROFILE, captured.profileId).putExtra(EXTRA_TARGET, captured.deviceId)
                 .putExtra(EXTRA_CONFIRMED, captured.replacementConfirmed).putExtra(EXTRA_STRICT, captured.requireIdentity)
                 .putExtra(EXTRA_ORIGIN, captured.origin.name)
@@ -251,7 +253,8 @@ class BedJetService : Service() {
                     identity.nightId.isBlank() || identity.revision < 0 || intent.getStringExtra(EXTRA_TARGET).isNullOrBlank())) return null
             return CommandRequest(command, intent.getStringExtra(EXTRA_PROFILE), intent.getStringExtra(EXTRA_TARGET),
                 identity, command == NightActions.Command.TEMPORARY || intent.getBooleanExtra(EXTRA_STRICT, false),
-                intent.getBooleanExtra(EXTRA_CONFIRMED, false), origin, preset, intent.getStringExtra(EXTRA_PROFILE_HASH))
+                intent.getBooleanExtra(EXTRA_CONFIRMED, false), origin, preset, intent.getStringExtra(EXTRA_PROFILE_HASH),
+                reviewedResumeOffer = intent.getStringExtra(EXTRA_RESUME_OFFER))
         }
         /** False means no service owns the work. Receivers may only record/schedule a pending retry. */
         fun start(context: Context, command: NightActions.Command, profileId: String? = null,

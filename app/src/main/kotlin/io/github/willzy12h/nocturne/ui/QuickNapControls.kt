@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -23,9 +26,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -133,25 +138,36 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
             guard.confirm(guardLabel) { model.runNap(captured) { saveChoice(null) } }
         }
     }
+    val compact = scheduled == null && shown.endMode == NapEnd.DURATION && shown.startAt == null && plan != null
+    val options: () -> Unit = { model.refreshAlarm(); draft = shown }
     Surface(shape = MaterialTheme.shapes.large, color = paletteTokens.surface, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(if (scheduled == null) R.string.nap_title else R.string.nap_scheduled_title),
-                style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            if (shown.endMode == NapEnd.ALARM && shown.endAt != null)
-                Text(stringResource(R.string.nap_chosen_alarm, Format.dayClock(shown.endAt)), style = MaterialTheme.typography.titleMedium)
-            if (plan != null) Text(stringResource(R.string.nap_range, Format.dayClock(plan.start), Format.dayClock(plan.end),
-                durationText(Duration.between(plan.start, plan.end).toMinutes().toInt())))
-            else preview.exceptionOrNull()?.message?.let { Note(it) }
-            if (shown.endMode != NapEnd.ALARM && alarm != null && alarm.time.isAfter(shown.start(now)))
-                Note(stringResource(R.string.nap_available_alarm, Format.dayClock(alarm.time)))
+        Column(Modifier.padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!compact) {
+                Text(stringResource(if (scheduled == null) R.string.nap_title else R.string.nap_scheduled_title),
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                if (shown.endMode == NapEnd.ALARM && shown.endAt != null)
+                    Text(stringResource(R.string.nap_chosen_alarm, Format.dayClock(shown.endAt)), style = MaterialTheme.typography.titleMedium)
+                if (plan != null) Text(stringResource(R.string.nap_range, Format.dayClock(plan.start), Format.dayClock(plan.end),
+                    durationText(Duration.between(plan.start, plan.end).toMinutes().toInt())))
+                else preview.exceptionOrNull()?.message?.let { Note(it) }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (compact) {
+                    NocturneTextButton(onClick = options, enabled = !busy, modifier = Modifier.testTag("quick-nap-options")) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_nc_moon), null, Modifier.size(18.dp))
+                            Text(stringResource(R.string.nap_compact, durationText(shown.minutes.toInt())))
+                        }
+                    }
+                }
                 if (scheduled == null) NocturneOutlinedButton(onClick = { applyChoice(shown, shown.startAt != null) },
                     enabled = !busy && plan != null, modifier = Modifier.testTag("quick-nap-start")) {
                     Text(stringResource(if (shown.startAt == null) R.string.nap_start else R.string.nap_schedule))
                 } else NocturneOutlinedButton(onClick = { ScheduledNap.cancel(model.graph, scheduled.id); revision++; saveChoice(null) }) {
                     Text(stringResource(R.string.nap_cancel_schedule))
                 }
-                NocturneTextButton(onClick = { model.refreshAlarm(); draft = shown }, enabled = !busy,
+                if (!compact) NocturneTextButton(onClick = options, enabled = !busy,
                     modifier = Modifier.testTag("quick-nap-options")) { Text(stringResource(R.string.nap_edit_plan)) }
             }
         }

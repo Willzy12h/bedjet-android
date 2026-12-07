@@ -111,7 +111,10 @@ class AutoStartReceiverAdmissionTest : PlatformGraphFixture() {
         assertEquals(NoticeKind.PROBLEM, notice.kind)
         assertTrue(notice.text, notice.text.contains("skipped", ignoreCase = true))
         assertTrue(notice.text, notice.text.contains("import", ignoreCase = true))
-        assertEquals(notice.title, shown()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        assertEquals(app.getString(R.string.auto_start_missed), shown()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        val route = shadowOf(requireNotNull(shown()).actions.single().actionIntent).savedIntent
+        assertTrue(route.getBooleanExtra("openTonight", false))
+        assertFalse(route.hasExtra("command"))
         assertEquals(notice.text, shown()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString())
         assertNull(pendingJob())
         assertEquals(0, starts)
@@ -142,13 +145,12 @@ class AutoStartReceiverAdmissionTest : PlatformGraphFixture() {
         val notice = LoggedNotice(graph.now().toString(), NoticeKind.PROBLEM, app.getString(R.string.auto_start_outcome),
             "BedJet state is unknown after the accepted START.")
         graph.repository.addNotice(notice)
-        PlatformNotifications.outcome(app, notice.title, notice.text)
-        val notification = shown()
+        assertNull(shown())
         val importing = graph.repository.operationAdmission.tryImport()!!
         try { deliver(ticket); deliver(ticket) } finally { importing.close() }
         deliver(ticket)
         assertEquals(listOf(notice), outcomes(graph))
-        assertSame("A replay must not replace UNKNOWN with a skipped/import notice", notification, shown())
+        assertNull("A replay must not present UNKNOWN as a confirmed missed start", shown())
         assertNull("A previously claimed attempt must not enqueue a redundant hardware job", pendingJob())
         assertEquals(0, starts)
     }

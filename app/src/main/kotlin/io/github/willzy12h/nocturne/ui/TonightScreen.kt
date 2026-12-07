@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.willzy12h.nocturne.night.CommandRequest
 import io.github.willzy12h.nocturne.night.reviewedProfileHash
@@ -133,6 +134,8 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
     val tonightChoice = settings.resolveTonightChoice(now)?.takeIf { choice -> profiles.any { it.id == choice.profileId } }
     val chosen = settings.resolveProfile(profiles, now)
     val night = running
+    val compactIdle = night == null && LocalConfiguration.current.screenWidthDp >= 360 &&
+        LocalDensity.current.fontScale <= 1.2f
     val reportedEvidence = rememberTonightRunningEvidence(model, night, nightStatus, settings, now)
     val refresh = rememberTonightRefresh(model, night, nightStatus, settings, reportedEvidence, foreground)
     val runningEvidence = refresh.freshEvidence ?: if (refresh.state == null) reportedEvidence else
@@ -244,10 +247,10 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
 
     val history by model.history.collectAsStateWithLifecycle()
     val recap = if (night == null) remember(history, now, target) { morningRecord(history, now, target) } else null
-    var showNextNight by rememberSaveable(recap?.id) { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("tonight-content")
-        .padding(horizontal = 16.dp).padding(top = 18.dp, bottom = 16.dp + FeedbackClearance), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        .padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 16.dp + FeedbackClearance),
+        verticalArrangement = Arrangement.spacedBy(if (night == null) 8.dp else 14.dp)) {
         if (firstRun) {
             SetupChecklistCard(model, firstRun = true)
             RestoreOfferCard(model)
@@ -273,248 +276,262 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
             }
         }
 
-        if (recap != null) {
-            MorningRecap(model, recap, now) {
-                model.selectedSleepSession.value = "bedjet:${recap.id}"
-                onOpenSleep()
-            }
-            AccentLink(stringResource(if (showNextNight) R.string.midnight_hide_next else R.string.midnight_plan_next),
-                { showNextNight = !showNextNight })
-        }
-        if (recap == null || showNextNight) {
-            if (night?.isNap == true) NapRunningHero(model, night, chosen, runningEvidence, busy)
-            else if (night?.isQuickPreset == true) PresetTonightHero(model, night, chosen, runningEvidence, guard, busy)
-            else LakePanel {
-                if (night == null) {
-                    val wake = preview?.wake?.let { if (it.fromAlarm) Format.alarmDisplayTime(it.time) else it.time }
-                    val source = if (explanation.wakeOrigin == WakeOrigin.ALARM)
-                        io.github.willzy12h.nocturne.night.alarmSourceName(context, alarm?.identifiedCreator)
-                    else explanation.wakeOrigin?.let { wakeOriginLabel(it, WakeLabelStyle.HEADLINE) }
-                    val label = stringResource(R.string.midnight_wake_target)
-                    Text(if (source == null) label else stringResource(R.string.midnight_time_source, label, source),
-                        style = MaterialTheme.typography.labelLarge, color = tokens.ink2)
-                    if (wake != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.Bottom) {
-                        Text(Format.clock(wake), Modifier.testTag("tonight-hero-wake"), style = MaterialTheme.typography.displayLarge, color = tokens.ink)
-                        Text(weekdayName(wake.dayOfWeek), Modifier.align(Alignment.Bottom).padding(bottom = 5.dp),
-                            style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+        if (night?.isNap == true) NapRunningHero(model, night, chosen, runningEvidence, busy)
+        else if (night?.isQuickPreset == true) PresetTonightHero(model, night, chosen, runningEvidence, guard, busy)
+        else LakePanel(compact = compactIdle) {
+            if (night == null) {
+                val wake = preview?.wake?.let { if (it.fromAlarm) Format.alarmDisplayTime(it.time) else it.time }
+                val source = if (explanation.wakeOrigin == WakeOrigin.ALARM)
+                    io.github.willzy12h.nocturne.night.alarmSourceName(context, alarm?.identifiedCreator)
+                else explanation.wakeOrigin?.let { wakeOriginLabel(it, WakeLabelStyle.HEADLINE) }
+                val label = stringResource(R.string.midnight_wake_target)
+                Text(if (source == null) label else stringResource(R.string.midnight_time_source, label, source),
+                    style = MaterialTheme.typography.labelLarge, color = tokens.ink2)
+                if (wake != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.Bottom) {
+                    Text(Format.clock(wake), Modifier.testTag("tonight-hero-wake"), style = MaterialTheme.typography.displayLarge, color = tokens.ink)
+                    Text(weekdayName(wake.dayOfWeek), Modifier.align(Alignment.Bottom).padding(bottom = 5.dp),
+                        style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+                }
+            } else {
+                val applied = runningEvidence.confirmedPlan
+                val index = runningEvidence.stepIndex
+                val current = index?.let { applied?.steps?.getOrNull(it) }
+                Text(if (current != null && index != null && applied != null)
+                    stringResource(R.string.bedside_running_step, applied.firstStageNumber + index,
+                        applied.firstStageNumber + applied.steps.lastIndex) else stringResource(R.string.midnight_night_programme),
+                    color = tokens.ink2, style = MaterialTheme.typography.labelLarge)
+                Text(current?.let { blockName(it.block) } ?: refresh.stage?.let { blockName(it) } ?:
+                    stringResource(refresh.state?.let {
+                        if (it == TonightRefreshState.UNAVAILABLE) R.string.tonight_refresh_unavailable
+                        else R.string.tonight_refresh_checking
+                    } ?: R.string.midnight_stage_unknown),
+                    color = tokens.ink, style = MaterialTheme.typography.headlineLarge)
+                if (current != null) {
+                    val mode = stepText(current.step, settings.fahrenheit)
+                    Text(if (current.step.mode.usesFan) stringResource(R.string.run_status_with_fan, mode,
+                        (current.step.fanStep + 1) * 5) else stringResource(R.string.bedside_stage_off_until,
+                        Format.clock(current.endsAt)),
+                        style = MaterialTheme.typography.bodyLarge, color = tokens.ink)
+                } else if (refresh.state == null && DeviceId.same(night.deviceId, target)) {
+                    applied?.stepAt(now)?.second?.let { planned ->
+                        Text(stringResource(R.string.midnight_planned_now, blockName(planned.block)),
+                            style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
                     }
-                } else {
-                    val applied = runningEvidence.confirmedPlan
-                    val index = runningEvidence.stepIndex
-                    val current = index?.let { applied?.steps?.getOrNull(it) }
-                    Text(if (current != null && index != null && applied != null)
-                        stringResource(R.string.bedside_running_step, applied.firstStageNumber + index,
-                            applied.firstStageNumber + applied.steps.lastIndex) else stringResource(R.string.midnight_night_programme),
-                        color = tokens.ink2, style = MaterialTheme.typography.labelLarge)
-                    Text(current?.let { blockName(it.block) } ?: refresh.stage?.let { blockName(it) } ?:
-                        stringResource(refresh.state?.let {
-                            if (it == TonightRefreshState.UNAVAILABLE) R.string.tonight_refresh_unavailable
-                            else R.string.tonight_refresh_checking
-                        } ?: R.string.midnight_stage_unknown),
-                        color = tokens.ink, style = MaterialTheme.typography.headlineLarge)
-                    if (current != null) {
-                        val mode = stepText(current.step, settings.fahrenheit)
-                        Text(if (current.step.mode.usesFan) stringResource(R.string.run_status_with_fan, mode,
-                            (current.step.fanStep + 1) * 5) else stringResource(R.string.bedside_stage_off_until,
-                            Format.clock(current.endsAt)),
-                            style = MaterialTheme.typography.bodyLarge, color = tokens.ink)
-                    } else if (refresh.state == null && DeviceId.same(night.deviceId, target)) {
-                        applied?.stepAt(now)?.second?.let { planned ->
-                            Text(stringResource(R.string.midnight_planned_now, blockName(planned.block)),
+                    history.firstOrNull { it.id == night.recordId && DeviceId.same(it.deviceId, target) }?.let { record ->
+                        val evidence = io.github.willzy12h.nocturne.sleep.SleepInsights.bedJetEvidence(record)
+                        evidence.lastRunning?.let {
+                            Text(stringResource(R.string.sleep_last_running, Format.dayClock(it.atZone(now.zone))),
                                 style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
                         }
-                        history.firstOrNull { it.id == night.recordId && DeviceId.same(it.deviceId, target) }?.let { record ->
-                            val evidence = io.github.willzy12h.nocturne.sleep.SleepInsights.bedJetEvidence(record)
-                            evidence.lastRunning?.let {
-                                Text(stringResource(R.string.sleep_last_running, Format.dayClock(it.atZone(now.zone))),
-                                    style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
-                            }
-                        }
-                    }
-                }
-                if (night != null) TonightRunningWake(night, runningEvidence, now, pickWake.takeIf { overridable })
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (night == null) {
-                        profile?.let { selected ->
-                            val later = plan?.start?.isAfter(now.plusMinutes(1)) == true
-                            Button(modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                                if (needsWake) {
-                                    wakeOfferProfile = selected.id
-                                    wakeOfferHash = reviewedProfileHash(selected)
-                                    wakeOfferTarget = target
-                                } else if (selected.wakeSource.usesWakeGuard && preview?.wake?.fromAlarm == true && alarm != null) {
-                                    model.runCaptured(CommandRequest(Command.START_NIGHT, selected.id, target,
-                                        expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected),
-                                        reviewedGuardedAlarm = alarm))
-                                } else model.run(Command.START_NIGHT, selected.id)
-                            }, enabled = !busy && (plan != null || needsWake)) {
-                                Text(when {
-                                    needsWake -> stringResource(R.string.tonight_choose_wake_and_start)
-                                    later -> stringResource(R.string.tonight_start_at, Format.dayClock(plan!!.start))
-                                    else -> stringResource(R.string.tonight_start_now)
-                                })
-                            }
-                        }
-                        if (overridable && !needsWake) OutlinedButton(onClick = pickWake) {
-                            Text(stringResource(if (wakeOverride == null) R.string.tonight_set_wake else R.string.parity_change_wake))
-                        }
-                    } else {
-                        TemporaryChangeAction(model)
-                        val turnOff = stringResource(R.string.guard_turn_off)
-                        OutlinedButton(onClick = { guard.confirm(turnOff) { model.run(Command.END_NIGHT) } },
-                            modifier = Modifier.testTag("tonight-end-night")) {
-                            Text(stringResource(R.string.parity_end_night),
-                                color = if (tokens.dark) Color(0xFFFFB3A8) else tokens.bad)
-                        }
                     }
                 }
             }
-
-            if (night?.isQuickPreset != true) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
-                .border(1.dp, tokens.outline, RoundedCornerShape(18.dp))
-                .padding(16.dp).testTag("tonight-card"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(when {
-                    night?.isNap == true -> R.string.bedside_nap_programme
-                    night != null && runningEvidence.stepIndex == null -> R.string.midnight_planned_programme
-                    else -> R.string.midnight_night_programme
-                }),
-                    style = MaterialTheme.typography.labelLarge, color = tokens.ink2)
+            if (night != null) TonightRunningWake(night, runningEvidence, now, pickWake.takeIf { overridable })
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (night == null) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(profileName, Modifier.weight(1f).testTag("tonight-profile-name").semantics { heading() },
+                    profile?.let { selected ->
+                        val later = plan?.start?.isAfter(now.plusMinutes(1)) == true
+                        Button(modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                            if (needsWake) {
+                                wakeOfferProfile = selected.id
+                                wakeOfferHash = reviewedProfileHash(selected)
+                                wakeOfferTarget = target
+                            } else if (selected.wakeSource.usesWakeGuard && preview?.wake?.fromAlarm == true && alarm != null) {
+                                model.runCaptured(CommandRequest(Command.START_NIGHT, selected.id, target,
+                                    expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected),
+                                    reviewedGuardedAlarm = alarm))
+                            } else model.run(Command.START_NIGHT, selected.id)
+                        }, enabled = !busy && (plan != null || needsWake)) {
+                            Text(when {
+                                needsWake -> stringResource(R.string.tonight_choose_wake_and_start)
+                                later -> stringResource(R.string.tonight_start_at, Format.dayClock(plan!!.start))
+                                else -> stringResource(R.string.tonight_start_now)
+                            })
+                        }
+                    }
+                    if (overridable && !needsWake) OutlinedButton(onClick = pickWake) {
+                        Text(stringResource(if (wakeOverride == null) R.string.tonight_set_wake else R.string.parity_change_wake))
+                    }
+                } else {
+                    TemporaryChangeAction(model)
+                    val turnOff = stringResource(R.string.guard_turn_off)
+                    OutlinedButton(onClick = { guard.confirm(turnOff) { model.run(Command.END_NIGHT) } },
+                        modifier = Modifier.testTag("tonight-end-night")) {
+                        Text(stringResource(R.string.parity_end_night),
+                            color = if (tokens.dark) Color(0xFFFFB3A8) else tokens.bad)
+                    }
+                }
+            }
+        }
+
+        if (night?.isQuickPreset != true) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
+            .border(1.dp, tokens.outline, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = if (compactIdle) 8.dp else 16.dp)
+            .testTag("tonight-card"), verticalArrangement = Arrangement.spacedBy(if (compactIdle) 4.dp else 8.dp)) {
+            if (!compactIdle) Text(stringResource(when {
+                night?.isNap == true -> R.string.bedside_nap_programme
+                night != null && runningEvidence.stepIndex == null -> R.string.midnight_planned_programme
+                else -> R.string.midnight_night_programme
+            }), style = MaterialTheme.typography.labelLarge, color = tokens.ink2)
+            if (night == null) {
+                val day = settings.manualNightDate(now).dayOfWeek
+                val scope = if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
+                    else if (profile == null) stringResource(R.string.tonight_no_schedule)
+                    else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
+                        stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
+                    else stringResource(R.string.tonight_from_fallback)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(profileName, Modifier.testTag("tonight-profile-name").semantics { heading() },
                             color = tokens.ink, style = MaterialTheme.typography.titleLarge)
-                        if (profiles.isNotEmpty()) AccentLink(stringResource(R.string.parity_change),
-                            { choiceDraft = chosen?.id; choosing = true }, Modifier.testTag("tonight-change"))
+                        Text(scope, Modifier.testTag("tonight-profile-scope"), color = tokens.ink2,
+                            style = MaterialTheme.typography.bodyMedium)
                     }
-                    val day = settings.manualNightDate(now).dayOfWeek
-                    val scope = if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
-                        else if (profile == null) stringResource(R.string.tonight_no_schedule)
-                        else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
-                            stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
-                        else stringResource(R.string.tonight_from_fallback)
-                    Text(scope,
-                        Modifier.testTag("tonight-profile-scope"), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                    if (profiles.isNotEmpty()) AccentLink(stringResource(R.string.parity_change),
+                        { choiceDraft = chosen?.id; choosing = true }, Modifier.testTag("tonight-change"))
                 }
-                if (night != null && !night.isNap) {
-                    TonightRunningStatus(night, nightStatus, runtime, settings, profileName, phoneAlarm, runningEvidence, now,
-                        showReading = true, refreshState = refresh.state)
-                    if (night.profile != null && profile != null && profile != night.profile && night.pending?.kind != ChangeKind.REAPPLY)
-                        Note(stringResource(R.string.tonight_edits_next_night, profile.name))
-                    night.temporary?.takeIf { confirmed && !night.trackingManual && now.isBefore(ZonedDateTime.parse(it.until)) }?.let {
-                        Note(stringResource(R.string.temporary_planned, Format.dayClock(it.until)))
+            }
+            if (night != null && !night.isNap) {
+                TonightRunningStatus(night, nightStatus, runtime, settings, profileName, phoneAlarm, runningEvidence, now,
+                    showReading = true, refreshState = refresh.state)
+                if (night.profile != null && profile != null && profile != night.profile && night.pending?.kind != ChangeKind.REAPPLY)
+                    Note(stringResource(R.string.tonight_edits_next_night, profile.name))
+                night.temporary?.takeIf { confirmed && !night.trackingManual && now.isBefore(ZonedDateTime.parse(it.until)) }?.let {
+                    Note(stringResource(R.string.temporary_planned, Format.dayClock(it.until)))
+                }
+            }
+            val end = if (night != null) manualLabel?.let { label -> runCatching { PlanEnd(label, ZonedDateTime.parse(night.endsAt)) }.getOrNull() } else null
+            plan?.takeUnless { night?.pending?.kind == ChangeKind.START }?.let { p ->
+                val alarmWake = night?.isNap != true && explanation.wakeOrigin == WakeOrigin.ALARM &&
+                    explanation.wakeAt?.isEqual(p.wake) == true
+                val wakeTime = if (alarmWake) Format.alarmDayClock(p.wake) else Format.dayClock(p.wake)
+                val wakeSource = if (night?.isNap == true) R.string.nap_wake else when (night?.wakeOrigin ?: preview?.wake?.origin ?: WakeOrigin.PROFILE_DEFAULT) {
+                    WakeOrigin.PROFILE_DEFAULT -> R.string.gpt12_wake_profile_fallback
+                    WakeOrigin.OVERRIDE -> R.string.gpt12_wake_override
+                    WakeOrigin.ALARM -> R.string.gpt12_wake_next_alarm
+                    WakeOrigin.AUTO_START -> R.string.wake_origin_auto_start
+                }
+                val summary = planSummary(p, settings.fahrenheit)
+                val detailAction = stringResource(if (showDetail) R.string.parity_settings_hide_details else R.string.parity_show_detail)
+                val detailState = stringResource(if (showDetail) R.string.weekly_expanded else R.string.weekly_collapsed)
+                // UX-08: a chevron always shows that the bar opens; it turns when open, instantly under reduced motion.
+                val motion = rememberMotionAllowed()
+                val turn by animateFloatAsState(if (showDetail) 180f else 0f,
+                    if (motion) tween(200) else snap(), label = "tonight-detail-chevron")
+                NightBar(p, runningEvidence.stepIndex.takeIf { runningEvidence.confirmedPlan == p },
+                    fahrenheit = settings.fahrenheit, byDuration = settings.stageBarsByDuration)
+                Row(Modifier.fillMaxWidth().nocturneFocusRing(12.dp, inside = true).clip(RoundedCornerShape(12.dp))
+                    .testTag("tonight-detail-toggle").clickable(role = androidx.compose.ui.semantics.Role.Button,
+                        onClickLabel = detailAction) { showDetail = !showDetail }.heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { stateDescription = detailState },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.bedside_stage_breakdown), style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+                        if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+                    }
+                    Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
+                        Modifier.size(22.dp).rotate(turn).testTag("tonight-detail-chevron"), tint = tokens.ink2)
+                }
+                if (showDetail && night?.isNap != true && night?.isTestRun != true)
+                    StageBreakdown(model, p, profile, night, runningEvidence, settings)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val tick = Modifier.weight(1f)
+                    Tick(when {
+                            night != null && runningEvidence.confirmedPlan != null ->
+                                stringResource(R.string.tonight_running_started_at, Format.clock(night.startedAt))
+                            night?.isNap == true && confirmed -> Format.clock(night.startedAt)
+                            night != null -> Format.clock(p.start)
+                            else -> stringResource(R.string.parity_bed, Format.clock(p.start))
+                        }, tick, TextAlign.Start)
+                    TonightTimeTick(runningEvidence, phoneTime, summary.orEmpty(), tick)
+                    val wakeLabel = if (night != null) wakeTime else stringResource(R.string.parity_wake, wakeTime)
+                    val wakeTick = when {
+                        end != null -> "${end.label} ${Format.clock(end.at)}"
+                        runningEvidence.confirmedPlan != null -> stringResource(R.string.run_status_planned_off, Format.dayClock(runningEvidence.confirmedPlan.end))
+                        showAlarmRow && night == null && explanation.unnamedOffer == null -> wakeLabel
+                        else -> "$wakeLabel\n${stringResource(wakeSource)}"
+                    }
+                    val wakeControl = if (showRunningFacts || night?.isNap == true) Modifier else Modifier.testTag("tonight-fixed-wake")
+                        .then(if (overridable) Modifier.clickable(onClick = pickWake) else Modifier)
+                    Tick(wakeTick, tick.then(wakeControl), TextAlign.End)
+                }
+                if (end == null && phoneAlarm != null && !phoneAlarm.isEqual(p.wake))
+                    Note(stringResource(R.string.tonight_separate_phone_alarm, Format.alarmDayClock(phoneAlarm)))
+                if (showDetail && night?.hasClockTimedNap == true && confirmed)
+                    Note(stringResource(R.string.nap_actual_start, Format.clock(night.startedAt)))
+                if (showDetail) PlanCard(p, settings, night?.wakeOrigin ?: preview?.wake?.origin ?: WakeOrigin.PROFILE_DEFAULT,
+                    now = runningEvidence.markerAt, end = end, middle = night?.profile?.middle ?: profile?.middle,
+                    alarmWake = alarmWake,
+                    onEditPhase = if (profile == null) null else editPhase)
+            } ?: if (night == null) Text(if (preview?.durationProblem ==
+                    io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE)
+                    stringResource(R.string.guard_confirm_time, Format.dayClock(preview.wake.time))
+                else if (needsWake) stringResource(R.string.tonight_wake_out_of_range,
+                    Format.dayClock(preview!!.wake.time)) else preview?.refusalReason.orEmpty(),
+                color = MaterialTheme.colorScheme.onSurface) else Unit
+            val wakeGuard = (night?.profile?.wakeSource?.usesWakeGuard == true || profile?.wakeSource?.usesWakeGuard == true) &&
+                night?.isNap != true && night?.isQuickPreset != true && night?.isTestRun != true
+            val clearWake = wakeOverride != null && overridable
+            val compactWakeActions = compactIdle && clearWake && (wakeGuard || showAlarmRow)
+            val clearWakeLabel = stringResource(if (wakeGuard) R.string.guard_clear_preview else R.string.tonight_clear_wake)
+            if (wakeGuard && night != null) {
+                val reported = alarm
+                Note(if (reported == null) stringResource(R.string.guard_phone_none) else
+                    stringResource(R.string.guard_phone_reports, Format.alarmDayClock(reported.time),
+                        io.github.willzy12h.nocturne.night.alarmSourceName(context, reported.identifiedCreator)))
+                if (alarm != null && explanation.reason !in setOf(
+                        io.github.willzy12h.nocturne.night.AlarmReason.ELIGIBLE,
+                        io.github.willzy12h.nocturne.night.AlarmReason.NO_ALARM))
+                    Note(explanation.description(context, includeActionHint = false))
+            } else if (wakeGuard || showAlarmRow) {
+                val displayedWake = explanation.wakeAt?.let { plan?.wake?.isEqual(it) } == true
+                val reported = if (wakeGuard) {
+                    val next = alarm
+                    if (next == null) stringResource(R.string.guard_phone_none) else
+                        stringResource(R.string.guard_phone_reports, Format.alarmDayClock(next.time),
+                            io.github.willzy12h.nocturne.night.alarmSourceName(context, next.identifiedCreator))
+                } else null
+                val guardedOutcome = when {
+                    !wakeGuard -> null
+                    plan != null -> stringResource(R.string.guard_will_use,
+                        if (preview?.wake?.fromAlarm == true) Format.alarmDayClock(plan.wake) else Format.dayClock(plan.wake))
+                    needsWake -> stringResource(R.string.guard_waits_for_choice)
+                    else -> null
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        AlarmExplanationLine(explanation, displayedWake, openExplanation,
+                            reportedPhone = reported, guardedOutcome = guardedOutcome)
+                    }
+                    if (compactWakeActions) TextButton(onClick = { model.setTonightWake(null, night?.identity, target) }) {
+                        Text(clearWakeLabel)
                     }
                 }
-                val end = if (night != null) manualLabel?.let { label -> runCatching { PlanEnd(label, ZonedDateTime.parse(night.endsAt)) }.getOrNull() } else null
-                plan?.takeUnless { night?.pending?.kind == ChangeKind.START }?.let { p ->
-                    val alarmWake = night?.isNap != true && explanation.wakeOrigin == WakeOrigin.ALARM &&
-                        explanation.wakeAt?.isEqual(p.wake) == true
-                    val wakeTime = if (alarmWake) Format.alarmDayClock(p.wake) else Format.dayClock(p.wake)
-                    val wakeSource = if (night?.isNap == true) R.string.nap_wake else when (night?.wakeOrigin ?: preview?.wake?.origin ?: WakeOrigin.PROFILE_DEFAULT) {
-                        WakeOrigin.PROFILE_DEFAULT -> R.string.gpt12_wake_profile_fallback
-                        WakeOrigin.OVERRIDE -> R.string.gpt12_wake_override
-                        WakeOrigin.ALARM -> R.string.gpt12_wake_next_alarm
-                        WakeOrigin.AUTO_START -> R.string.wake_origin_auto_start
-                    }
-                    val summary = planSummary(p, settings.fahrenheit)
-                    val detailAction = stringResource(if (showDetail) R.string.parity_settings_hide_details else R.string.parity_show_detail)
-                    val detailState = stringResource(if (showDetail) R.string.weekly_expanded else R.string.weekly_collapsed)
-                    // UX-08: a chevron always shows that the bar opens; it turns when open, instantly under reduced motion.
-                    val motion = rememberMotionAllowed()
-                    val turn by animateFloatAsState(if (showDetail) 180f else 0f,
-                        if (motion) tween(200) else snap(), label = "tonight-detail-chevron")
-                    NightBar(p, runningEvidence.stepIndex.takeIf { runningEvidence.confirmedPlan == p },
-                        fahrenheit = settings.fahrenheit, byDuration = settings.stageBarsByDuration)
-                    Row(Modifier.fillMaxWidth().nocturneFocusRing(12.dp, inside = true).clip(RoundedCornerShape(12.dp))
-                        .testTag("tonight-detail-toggle").clickable(role = androidx.compose.ui.semantics.Role.Button,
-                            onClickLabel = detailAction) { showDetail = !showDetail }.heightIn(min = 48.dp)
-                        .semantics(mergeDescendants = true) { stateDescription = detailState },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.bedside_stage_breakdown), style = MaterialTheme.typography.labelLarge, color = tokens.ink)
-                            if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
-                        }
-                        Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
-                            Modifier.size(22.dp).rotate(turn).testTag("tonight-detail-chevron"), tint = tokens.ink2)
-                    }
-                    if (showDetail && night?.isNap != true && night?.isTestRun != true)
-                        StageBreakdown(model, p, profile, night, runningEvidence, settings)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        val tick = Modifier.weight(1f)
-                        Tick(when {
-                                night != null && runningEvidence.confirmedPlan != null ->
-                                    stringResource(R.string.tonight_running_started_at, Format.clock(night.startedAt))
-                                night?.isNap == true && confirmed -> Format.clock(night.startedAt)
-                                night != null -> Format.clock(p.start)
-                                else -> stringResource(R.string.parity_bed, Format.clock(p.start))
-                            }, tick, TextAlign.Start)
-                        TonightTimeTick(runningEvidence, phoneTime, summary.orEmpty(), tick)
-                        val wakeLabel = if (night != null) wakeTime else stringResource(R.string.parity_wake, wakeTime)
-                        val wakeTick = when {
-                            end != null -> "${end.label} ${Format.clock(end.at)}"
-                            runningEvidence.confirmedPlan != null -> stringResource(R.string.run_status_planned_off, Format.dayClock(runningEvidence.confirmedPlan.end))
-                            showAlarmRow && night == null && explanation.unnamedOffer == null -> wakeLabel
-                            else -> "$wakeLabel\n${stringResource(wakeSource)}"
-                        }
-                        val wakeControl = if (showRunningFacts || night?.isNap == true) Modifier else Modifier.testTag("tonight-fixed-wake")
-                            .then(if (overridable) Modifier.clickable(onClick = pickWake) else Modifier)
-                        Tick(wakeTick, tick.then(wakeControl), TextAlign.End)
-                    }
-                    if (end == null && phoneAlarm != null && !phoneAlarm.isEqual(p.wake))
-                        Note(stringResource(R.string.tonight_separate_phone_alarm, Format.alarmDayClock(phoneAlarm)))
-                    if (showDetail && night?.hasClockTimedNap == true && confirmed)
-                        Note(stringResource(R.string.nap_actual_start, Format.clock(night.startedAt)))
-                    if (showDetail) PlanCard(p, settings, night?.wakeOrigin ?: preview?.wake?.origin ?: WakeOrigin.PROFILE_DEFAULT,
-                        now = runningEvidence.markerAt, end = end, middle = night?.profile?.middle ?: profile?.middle,
-                        alarmWake = alarmWake,
-                        onEditPhase = if (profile == null) null else editPhase)
-                } ?: if (night == null) Text(if (preview?.durationProblem ==
-                        io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE)
-                        stringResource(R.string.guard_confirm_time, Format.dayClock(preview.wake.time))
-                    else if (needsWake) stringResource(R.string.tonight_wake_out_of_range,
-                        Format.dayClock(preview!!.wake.time)) else preview?.refusalReason.orEmpty(),
-                    color = MaterialTheme.colorScheme.onSurface) else Unit
-                val wakeGuard = (night?.profile?.wakeSource?.usesWakeGuard == true || profile?.wakeSource?.usesWakeGuard == true) &&
-                    night?.isNap != true && night?.isQuickPreset != true && night?.isTestRun != true
-                if (wakeGuard) {
-                    val reported = alarm
-                    Note(if (reported == null) stringResource(R.string.guard_phone_none) else
-                        stringResource(R.string.guard_phone_reports, Format.alarmDayClock(reported.time),
-                            io.github.willzy12h.nocturne.night.alarmSourceName(context, reported.identifiedCreator)))
-                    if (alarm != null && explanation.reason !in setOf(
-                            io.github.willzy12h.nocturne.night.AlarmReason.ELIGIBLE,
-                            io.github.willzy12h.nocturne.night.AlarmReason.NO_ALARM))
-                        Note(explanation.description(context, includeActionHint = false))
-                    if (night == null && plan != null) Note(stringResource(R.string.guard_will_use,
-                        if (preview?.wake?.fromAlarm == true) Format.alarmDayClock(plan.wake) else Format.dayClock(plan.wake)))
-                    if (night == null && needsWake) Note(stringResource(R.string.guard_waits_for_choice))
-                } else if (showAlarmRow) {
-                    val displayedWake = explanation.wakeAt?.let { plan?.wake?.isEqual(it) } == true
-                    AlarmExplanationLine(explanation, displayedWake, openExplanation)
+            }
+            if (night != null) {
+                TonightAfterWake(night, runningEvidence, settings, now)
+                if (overridable && !showRunningFacts) AccentLink(stringResource(R.string.parity_change_wake), pickWake)
+            }
+            else plan?.takeIf { !compactIdle || showDetail }?.let { p ->
+                val modes = p.steps.filter { it.block == Block.AFTER_WAKE }.map { it.step.mode }.distinct()
+                val endTime = Format.dayClock(p.end)
+                Note(when {
+                    modes.isEmpty() || modes.singleOrNull() == Mode.STANDBY -> stringResource(R.string.tonight_after_wake_off, endTime)
+                    modes.size == 1 -> stringResource(R.string.tonight_after_wake_mode, modeName(modes.single()), endTime)
+                    else -> stringResource(R.string.tonight_after_wake_steps, endTime)
+                })
+            }
+            val separateClear = clearWake && !compactWakeActions
+            val followSchedule = night == null && tonightChoice != null
+            if (separateClear || followSchedule) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (separateClear) TextButton(onClick = { model.setTonightWake(null, night?.identity, target) }) {
+                    Text(clearWakeLabel)
                 }
-                if (night != null) {
-                    TonightAfterWake(night, runningEvidence, settings, now)
-                    if (overridable && !showRunningFacts) AccentLink(stringResource(R.string.parity_change_wake), pickWake)
-                }
-                else plan?.let { p ->
-                    val modes = p.steps.filter { it.block == Block.AFTER_WAKE }.map { it.step.mode }.distinct()
-                    val endTime = Format.dayClock(p.end)
-                    Note(when {
-                        modes.isEmpty() || modes.singleOrNull() == Mode.STANDBY -> stringResource(R.string.tonight_after_wake_off, endTime)
-                        modes.size == 1 -> stringResource(R.string.tonight_after_wake_mode, modeName(modes.single()), endTime)
-                        else -> stringResource(R.string.tonight_after_wake_steps, endTime)
-                    })
-                }
-                val clearWake = wakeOverride != null && overridable
-                val followSchedule = night == null && tonightChoice != null
-                if (clearWake || followSchedule) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (clearWake) TextButton(onClick = { model.setTonightWake(null, night?.identity, target) }) {
-                        Text(stringResource(if (wakeGuard) R.string.guard_clear_preview else R.string.tonight_clear_wake))
-                    }
-                    if (followSchedule) TextButton(onClick = { model.updateSettings { it.followSchedule() } }) {
-                        Text(stringResource(R.string.tonight_follow_schedule))
-                    }
+                if (followSchedule) TextButton(onClick = { model.updateSettings { it.followSchedule() } }) {
+                    Text(stringResource(R.string.tonight_follow_schedule))
                 }
             }
         }
@@ -538,7 +555,30 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
             SlotWriteNotice(it, onChecked = model::acknowledgeSlotWrite)
         }
         // Last night stays apart from tonight's controls, below them.
-        LastNightCard(model, onOpenSleep)
+        val preferences = remember(context) {
+            context.applicationContext.getSharedPreferences("tonight-display", android.content.Context.MODE_PRIVATE)
+        }
+        var recapExpanded by remember(preferences) {
+            mutableStateOf(preferences.getBoolean("morning-recap-expanded", false))
+        }
+        if (night == null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (recap != null) TextButton(onClick = {
+                    recapExpanded = !recapExpanded
+                    preferences.edit { putBoolean("morning-recap-expanded", recapExpanded) }
+                }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(if (recapExpanded) R.string.midnight_hide_recap else R.string.midnight_show_recap))
+                }
+                if (recap == null || !recapExpanded) LastNightCard(model, onOpenSleep, compact = true)
+            }
+            if (recap != null && recapExpanded) {
+                MorningRecap(model, recap, now) {
+                    model.selectedSleepSession.value = "bedjet:${recap.id}"
+                    onOpenSleep()
+                }
+                LastNightCard(model, onOpenSleep, compact = false)
+            }
+        }
         // UX-01: once a BedJet is chosen the picker lives in Settings; it returns here if the target is removed.
         if (settings.targetDevice == null) BedJetPicker(model, compact = true)
     }
