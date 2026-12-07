@@ -66,7 +66,9 @@ data class CommandRequest(val command: NightActions.Command, val profileId: Stri
     /** Binds a visible external Start approval to the same saved programme after a service wait. */
     val reviewedProfileHash: String? = null,
     /** A two-step wake-and-start approval is valid only for the wake the user just saved. */
-    val reviewedWakeOverride: String? = null)
+    val reviewedWakeOverride: String? = null,
+    val confirmedShortcutWake: java.time.ZonedDateTime? = null,
+    val reviewedGuardedAlarm: AlarmSource.NextAlarm? = null)
 
 internal fun reviewedProfileHash(profile: io.github.willzy12h.nocturne.core.plan.Profile): String {
     val bytes = io.github.willzy12h.nocturne.core.store.BackupCodec.json.encodeToString(
@@ -75,7 +77,7 @@ internal fun reviewedProfileHash(profile: io.github.willzy12h.nocturne.core.plan
 }
 
 data class TemporaryActionPreview(val plan: io.github.willzy12h.nocturne.core.plan.Plan?, val refusal: String?)
-enum class OutcomeKind { CONFIRMED, ACCEPTED, LOCAL, REFUSED, STALE, FAILED, UNKNOWN, CONFIRMATION_REQUIRED }
+enum class OutcomeKind { CONFIRMED, ACCEPTED, LOCAL, REFUSED, STALE, FAILED, UNKNOWN, CONFIRMATION_REQUIRED, CANCELLED }
 data class CommandOutcome(val kind: OutcomeKind, val message: String,
     /** The outcome already has its own notice; service delivery must not post another one. */
     val notificationHandled: Boolean = false,

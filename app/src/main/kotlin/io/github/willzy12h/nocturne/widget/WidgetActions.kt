@@ -99,6 +99,7 @@ class WidgetActionCallback : ActionCallback {
 internal enum class WidgetFeedbackState(val title: Int) {
     PENDING(R.string.widget_pending), CONFIRMED(R.string.widget_confirmed),
     FAILED(R.string.widget_failed), UNKNOWN(R.string.feature_unknown), LOCAL(R.string.widget_local),
+    CANCELLED(R.string.widget_cancelled),
 }
 internal data class WidgetResult(val state: WidgetFeedbackState, val message: String, val action: String)
 internal data class WidgetRequestStamp(val id: String, val target: String?, val deadline: Long, val action: String)
@@ -153,6 +154,7 @@ internal object WidgetFeedback {
                 prefs[STATE] = when (outcome.kind) {
                     OutcomeKind.CONFIRMED -> WidgetFeedbackState.CONFIRMED
                     OutcomeKind.LOCAL -> WidgetFeedbackState.LOCAL
+                    OutcomeKind.CANCELLED -> WidgetFeedbackState.CANCELLED
                     OutcomeKind.ACCEPTED, OutcomeKind.UNKNOWN -> WidgetFeedbackState.UNKNOWN
                     else -> WidgetFeedbackState.FAILED
                 }.name

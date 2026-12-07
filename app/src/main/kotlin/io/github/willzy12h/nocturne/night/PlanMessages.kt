@@ -11,6 +11,7 @@ import io.github.willzy12h.nocturne.core.plan.Preview
 
 private fun NightDurationProblem.text(context: Context): String = context.getString(when (this) {
     NightDurationProblem.OUTSIDE_WINDOW -> R.string.night_duration_outside_window
+    NightDurationProblem.CONFIRM_WAKE -> R.string.guard_confirm_wake
     NightDurationProblem.TOO_LONG -> R.string.night_duration_too_long
 })
 

@@ -200,7 +200,7 @@ class StopTrackingCaptureTest {
         val history = graph.repository.history.value
         val runtime = graph.repository.runtime.value
         openStopTracking()
-        compose.onNode(hasText(app.getString(R.string.runtime_command_keep_tracking)) and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText(app.getString(R.string.feature_cancel)) and hasAnyAncestor(isDialog()))
             .performClick()
         compose.onAllNodes(isDialog()).assertCountEquals(0)
         assertEquals(original, graph.repository.activeNight.value)

@@ -25,6 +25,18 @@ data class SourcedStatus(val source: String?, val status: DeviceStatus,
     fun isFrom(target: String?): Boolean = source == null || DeviceId.same(source, target)
 }
 
+/** How much progress evidence a fresh read must carry. A fresh head can contain a cached progress tail. */
+enum class ReportProgress {
+    HEAD, WITH_PROGRESS, FRESH_PROGRESS;
+
+    fun accepts(report: SourcedStatus, target: String?, after: Long): Boolean =
+        report.receiptOrder > after && report.isFrom(target) && when (this) {
+            HEAD -> true
+            WITH_PROGRESS -> report.status.extra != null
+            FRESH_PROGRESS -> report.status.extra != null && report.progressReceiptOrder == report.receiptOrder
+        }
+}
+
 /** One process-scoped order for report receipts and the requests they may confirm. */
 object StatusReceiptOrder {
     val processId: String = UUID.randomUUID().toString()

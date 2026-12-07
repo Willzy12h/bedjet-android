@@ -66,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +78,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.night.description
 import io.github.willzy12h.nocturne.night.boostDescription
 import io.github.willzy12h.nocturne.night.boostLabel
 import io.github.willzy12h.nocturne.core.night.WakeOrigin
@@ -131,7 +133,11 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
     val tonightChoice = settings.resolveTonightChoice(now)?.takeIf { choice -> profiles.any { it.id == choice.profileId } }
     val chosen = settings.resolveProfile(profiles, now)
     val night = running
-    val runningEvidence = rememberTonightRunningEvidence(model, night, nightStatus, settings, now)
+    val reportedEvidence = rememberTonightRunningEvidence(model, night, nightStatus, settings, now)
+    val refresh = rememberTonightRefresh(model, night, nightStatus, settings, reportedEvidence, foreground)
+    val runningEvidence = refresh.freshEvidence ?: if (refresh.state == null) reportedEvidence else
+        reportedEvidence.copy(stepIndex = null, currentReading = null, markerAt = null)
+    val phoneTime = rememberTonightPhoneTime(foreground && runningEvidence.markerAt != null, model::now)
     val showRunningFacts = night?.isTestRun == false && runningEvidence.confirmedPlan?.end?.isAfter(now) == true
     val reading by model.status.collectAsStateWithLifecycle()
     val live by model.hasLiveStatus.collectAsStateWithLifecycle()
@@ -180,6 +186,12 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
     val wakeStart = wakeOfferProfile?.let { id -> CommandRequest(Command.START_NIGHT, id, wakeOfferTarget,
         expected = null, requireIdentity = true, reviewedProfileHash = wakeOfferHash) }
     val explanation = AlarmExplanation.resolve(settings, profile, now, alarm, night, runtime, nightStatus, previewWake = preview?.wake)
+    LaunchedEffect(night == null, alarm, preview?.durationProblem) {
+        if (night == null && preview?.durationProblem == io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE) {
+            io.github.willzy12h.nocturne.night.AlarmSource.traceCandidate(model.bugTrace, alarm, now)
+            model.bugTrace.record(io.github.willzy12h.nocturne.core.store.BugTrace.Event.CONFIRMATION_REQUIRED)
+        }
+    }
     val clockApps by model.clockApps.collectAsStateWithLifecycle()
     val calendarApps = remember { io.github.willzy12h.nocturne.night.ClockApps.calendarApps(context) }
     val showAlarmRow = night?.isQuickPreset != true && night?.isNap != true && night?.isTestRun != true && !explanation.isStrayAlarm(clockApps, calendarApps)
@@ -274,7 +286,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
             else if (night?.isQuickPreset == true) PresetTonightHero(model, night, chosen, runningEvidence, guard, busy)
             else LakePanel {
                 if (night == null) {
-                    val wake = preview?.wake?.time
+                    val wake = preview?.wake?.let { if (it.fromAlarm) Format.alarmDisplayTime(it.time) else it.time }
                     val source = if (explanation.wakeOrigin == WakeOrigin.ALARM)
                         io.github.willzy12h.nocturne.night.alarmSourceName(context, alarm?.identifiedCreator)
                     else explanation.wakeOrigin?.let { wakeOriginLabel(it, WakeLabelStyle.HEADLINE) }
@@ -295,7 +307,11 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                         stringResource(R.string.bedside_running_step, applied.firstStageNumber + index,
                             applied.firstStageNumber + applied.steps.lastIndex) else stringResource(R.string.midnight_night_programme),
                         color = tokens.ink2, style = MaterialTheme.typography.labelLarge)
-                    Text(current?.let { blockName(it.block) } ?: stringResource(R.string.midnight_stage_unknown),
+                    Text(current?.let { blockName(it.block) } ?: refresh.stage?.let { blockName(it) } ?:
+                        stringResource(refresh.state?.let {
+                            if (it == TonightRefreshState.UNAVAILABLE) R.string.tonight_refresh_unavailable
+                            else R.string.tonight_refresh_checking
+                        } ?: R.string.midnight_stage_unknown),
                         color = tokens.ink, style = MaterialTheme.typography.headlineLarge)
                     if (current != null) {
                         val mode = stepText(current.step, settings.fahrenheit)
@@ -303,7 +319,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                             (current.step.fanStep + 1) * 5) else stringResource(R.string.bedside_stage_off_until,
                             Format.clock(current.endsAt)),
                             style = MaterialTheme.typography.bodyLarge, color = tokens.ink)
-                    } else if (DeviceId.same(night.deviceId, target)) {
+                    } else if (refresh.state == null && DeviceId.same(night.deviceId, target)) {
                         applied?.stepAt(now)?.second?.let { planned ->
                             Text(stringResource(R.string.midnight_planned_now, blockName(planned.block)),
                                 style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
@@ -328,6 +344,10 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                                     wakeOfferProfile = selected.id
                                     wakeOfferHash = reviewedProfileHash(selected)
                                     wakeOfferTarget = target
+                                } else if (selected.wakeSource.usesWakeGuard && preview?.wake?.fromAlarm == true && alarm != null) {
+                                    model.runCaptured(CommandRequest(Command.START_NIGHT, selected.id, target,
+                                        expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected),
+                                        reviewedGuardedAlarm = alarm))
                                 } else model.run(Command.START_NIGHT, selected.id)
                             }, enabled = !busy && (plan != null || needsWake)) {
                                 Text(when {
@@ -379,7 +399,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                 }
                 if (night != null && !night.isNap) {
                     TonightRunningStatus(night, nightStatus, runtime, settings, profileName, phoneAlarm, runningEvidence, now,
-                        showReading = true)
+                        showReading = true, refreshState = refresh.state)
                     if (night.profile != null && profile != null && profile != night.profile && night.pending?.kind != ChangeKind.REAPPLY)
                         Note(stringResource(R.string.tonight_edits_next_night, profile.name))
                     night.temporary?.takeIf { confirmed && !night.trackingManual && now.isBefore(ZonedDateTime.parse(it.until)) }?.let {
@@ -388,7 +408,9 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                 }
                 val end = if (night != null) manualLabel?.let { label -> runCatching { PlanEnd(label, ZonedDateTime.parse(night.endsAt)) }.getOrNull() } else null
                 plan?.takeUnless { night?.pending?.kind == ChangeKind.START }?.let { p ->
-                    val wakeTime = Format.dayClock(p.wake)
+                    val alarmWake = night?.isNap != true && explanation.wakeOrigin == WakeOrigin.ALARM &&
+                        explanation.wakeAt?.isEqual(p.wake) == true
+                    val wakeTime = if (alarmWake) Format.alarmDayClock(p.wake) else Format.dayClock(p.wake)
                     val wakeSource = if (night?.isNap == true) R.string.nap_wake else when (night?.wakeOrigin ?: preview?.wake?.origin ?: WakeOrigin.PROFILE_DEFAULT) {
                         WakeOrigin.PROFILE_DEFAULT -> R.string.gpt12_wake_profile_fallback
                         WakeOrigin.OVERRIDE -> R.string.gpt12_wake_override
@@ -427,8 +449,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                                 night != null -> Format.clock(p.start)
                                 else -> stringResource(R.string.parity_bed, Format.clock(p.start))
                             }, tick, TextAlign.Start)
-                        Tick(runningEvidence.markerAt?.let { stringResource(R.string.parity_now, Format.clock(it)) } ?: summary.orEmpty(),
-                            tick, TextAlign.Center)
+                        TonightTimeTick(runningEvidence, phoneTime, summary.orEmpty(), tick)
                         val wakeLabel = if (night != null) wakeTime else stringResource(R.string.parity_wake, wakeTime)
                         val wakeTick = when {
                             end != null -> "${end.label} ${Format.clock(end.at)}"
@@ -441,16 +462,34 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                         Tick(wakeTick, tick.then(wakeControl), TextAlign.End)
                     }
                     if (end == null && phoneAlarm != null && !phoneAlarm.isEqual(p.wake))
-                        Note(stringResource(R.string.tonight_separate_phone_alarm, Format.dayClock(phoneAlarm)))
+                        Note(stringResource(R.string.tonight_separate_phone_alarm, Format.alarmDayClock(phoneAlarm)))
                     if (showDetail && night?.hasClockTimedNap == true && confirmed)
                         Note(stringResource(R.string.nap_actual_start, Format.clock(night.startedAt)))
                     if (showDetail) PlanCard(p, settings, night?.wakeOrigin ?: preview?.wake?.origin ?: WakeOrigin.PROFILE_DEFAULT,
                         now = runningEvidence.markerAt, end = end, middle = night?.profile?.middle ?: profile?.middle,
+                        alarmWake = alarmWake,
                         onEditPhase = if (profile == null) null else editPhase)
-                } ?: if (night == null) Text(if (needsWake) stringResource(R.string.tonight_wake_out_of_range,
+                } ?: if (night == null) Text(if (preview?.durationProblem ==
+                        io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE)
+                        stringResource(R.string.guard_confirm_time, Format.dayClock(preview.wake.time))
+                    else if (needsWake) stringResource(R.string.tonight_wake_out_of_range,
                         Format.dayClock(preview!!.wake.time)) else preview?.refusalReason.orEmpty(),
                     color = MaterialTheme.colorScheme.onSurface) else Unit
-                if (showAlarmRow) {
+                val wakeGuard = (night?.profile?.wakeSource?.usesWakeGuard == true || profile?.wakeSource?.usesWakeGuard == true) &&
+                    night?.isNap != true && night?.isQuickPreset != true && night?.isTestRun != true
+                if (wakeGuard) {
+                    val reported = alarm
+                    Note(if (reported == null) stringResource(R.string.guard_phone_none) else
+                        stringResource(R.string.guard_phone_reports, Format.alarmDayClock(reported.time),
+                            io.github.willzy12h.nocturne.night.alarmSourceName(context, reported.identifiedCreator)))
+                    if (alarm != null && explanation.reason !in setOf(
+                            io.github.willzy12h.nocturne.night.AlarmReason.ELIGIBLE,
+                            io.github.willzy12h.nocturne.night.AlarmReason.NO_ALARM))
+                        Note(explanation.description(context, includeActionHint = false))
+                    if (night == null && plan != null) Note(stringResource(R.string.guard_will_use,
+                        if (preview?.wake?.fromAlarm == true) Format.alarmDayClock(plan.wake) else Format.dayClock(plan.wake)))
+                    if (night == null && needsWake) Note(stringResource(R.string.guard_waits_for_choice))
+                } else if (showAlarmRow) {
                     val displayedWake = explanation.wakeAt?.let { plan?.wake?.isEqual(it) } == true
                     AlarmExplanationLine(explanation, displayedWake, openExplanation)
                 }
@@ -471,7 +510,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                 val followSchedule = night == null && tonightChoice != null
                 if (clearWake || followSchedule) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (clearWake) TextButton(onClick = { model.setTonightWake(null, night?.identity, target) }) {
-                        Text(stringResource(R.string.tonight_clear_wake))
+                        Text(stringResource(if (wakeGuard) R.string.guard_clear_preview else R.string.tonight_clear_wake))
                     }
                     if (followSchedule) TextButton(onClick = { model.updateSettings { it.followSchedule() } }) {
                         Text(stringResource(R.string.tonight_follow_schedule))
@@ -524,7 +563,7 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
                                 val candidate = model.startPreview(p, now)
                                 val candidateExplanation = AlarmExplanation.resolve(settings, p, now, alarm, null,
                                     runtime, nightStatus, previewWake = candidate.wake)
-                                Text(Format.dayClock(candidate.wake.time), style = MaterialTheme.typography.labelLarge)
+                                Text(if (candidate.wake.fromAlarm) Format.alarmDayClock(candidate.wake.time) else Format.dayClock(candidate.wake.time), style = MaterialTheme.typography.labelLarge)
                                 Text(candidateExplanation.startNowDescription(context, candidateExplanation.isStrayAlarm(clockApps, calendarApps)),
                                     style = MaterialTheme.typography.bodyMedium)
                                 candidate.plan?.let {
@@ -559,6 +598,12 @@ fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> 
 
 /** Compact visual ticks with a complete, readable wake source and a 48 dp tap area. */
 @Composable
+private fun TonightTimeTick(evidence: TonightRunningEvidence, clock: State<ZonedDateTime>, fallback: String, modifier: Modifier) {
+    val time = tonightPhoneTime(evidence, clock.value)
+    Tick(if (time == null) fallback else stringResource(R.string.parity_now, Format.clock(time)), modifier, TextAlign.Center)
+}
+
+@Composable
 private fun Tick(text: String, modifier: Modifier, align: TextAlign) {
     Box(modifier.heightIn(min = 48.dp), contentAlignment = when (align) {
         TextAlign.Start -> Alignment.CenterStart
@@ -590,10 +635,10 @@ fun wakeOriginLabel(origin: WakeOrigin, style: WakeLabelStyle): String {
 /** The night itself as the step list. Simple View was retired (UX-04): the list is the one supported view. */
 @Composable
 private fun PlanCard(plan: Plan, settings: Settings, origin: WakeOrigin, now: ZonedDateTime?, end: PlanEnd? = null,
-    middle: io.github.willzy12h.nocturne.core.plan.Middle? = null, onEditPhase: ((Block, ZonedDateTime) -> Unit)? = null) {
+    middle: io.github.willzy12h.nocturne.core.plan.Middle? = null, alarmWake: Boolean, onEditPhase: ((Block, ZonedDateTime) -> Unit)? = null) {
     Card(Modifier.fillMaxWidth(), colors = surfaceCard(), border = cardBorder()) {
         Column(Modifier.padding(16.dp)) {
-            NightTimeline(plan, origin, settings.fahrenheit, Modifier.testTag("night-timeline"), now = now, end = end, middle = middle,
+            NightTimeline(plan, origin, settings.fahrenheit, Modifier.testTag("night-timeline"), now = now, end = end, middle = middle, alarmWake = alarmWake,
                 onEditPhase = onEditPhase?.let { edit -> { entry -> edit(entry.block, entry.startsAt) } })
         }
     }

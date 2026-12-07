@@ -62,7 +62,9 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         if (current.key != candidate.key || current.profile != candidate.profile ||
             current.automatic?.fingerprint != candidate.automatic?.fingerprint || settings.deviceId() != candidate.device) return false
         val alarm = AlarmSource.describe(graph.context, settings)
-        val override = settings.resolveWakeOverride(now) ?: candidate.automatic?.wakeAt?.let { TonightOverride(it.toString(), now.toString()) }
+        val guardedAlarm = candidate.profile.wakeSource.usesWakeGuard && candidate.automatic?.wakeSource == AutoStartWakeSource.ALARM
+        val override = settings.resolveWakeOverride(now).takeUnless { guardedAlarm }
+            ?: candidate.automatic?.wakeAt?.let { TonightOverride(it.toString(), now.toString()) }
         val preview = NightPreview.forStartNow(candidate.profile, now, alarm?.time, override, settings, alarm?.creator, candidate.automatic?.startAt)
         val claims = repo.automation.value.claims
         val active = repo.activeNight.value
@@ -146,7 +148,8 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
             !permitted() -> R.string.auto_start_skip_permission
             else -> R.string.auto_start_skip_changed
         }
-        record(candidate, CommandOutcome(OutcomeKind.REFUSED, graph.context.getString(reason), origin = CommandOrigin.CHARGER))
+        record(candidate, CommandOutcome(OutcomeKind.REFUSED, graph.context.getString(reason), origin = CommandOrigin.CHARGER),
+            skippedBeforeRun = true)
     }
 
     /** An otherwise eligible saved-data refusal creates a notice, never a History night. */
@@ -157,7 +160,8 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         if (!repo.claimAutomation("charger-unreadable:${candidate.key}")) return true
         val title = graph.context.getString(if (candidate.automatic == null) R.string.feature_charger_outcome else R.string.auto_start_outcome)
         val message = graph.context.getString(if (candidate.automatic == null) R.string.runtime_charger_saved_data_unreadable else R.string.auto_start_skip_unreadable)
-        repo.addNotice(LoggedNotice(graph.now().toString(), NoticeKind.PROBLEM, title, message))
+        repo.addNotice(LoggedNotice(graph.now().toString(), NoticeKind.PROBLEM, title, message,
+            automaticStartSkippedBeforeRun = candidate.automatic != null))
         if (Notifications.canPost(graph.context)) {
             val notification = Notification.Builder(graph.context, "alerts")
                 .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(message)
@@ -168,7 +172,7 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         }
         return true
     }
-    private suspend fun record(candidate: Candidate, outcome: CommandOutcome) {
+    private suspend fun record(candidate: Candidate, outcome: CommandOutcome, skippedBeforeRun: Boolean = false) {
         val automatic = candidate.automatic != null
         val title = graph.context.getString(if (automatic) R.string.auto_start_outcome else R.string.feature_charger_outcome)
         val message = if (!automatic) outcome.message else graph.context.getString(when (outcome.kind) {
@@ -179,7 +183,8 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         }, outcome.message)
         try {
             graph.repository.addNotice(LoggedNotice(graph.now().toString(),
-                if (outcome.kind == OutcomeKind.CONFIRMED) NoticeKind.INFO else NoticeKind.PROBLEM, title, message))
+                if (outcome.kind == OutcomeKind.CONFIRMED) NoticeKind.INFO else NoticeKind.PROBLEM, title, message,
+                automaticStartSkippedBeforeRun = skippedBeforeRun))
         } finally {
             if (automatic && !outcome.notificationHandled) PlatformNotifications.outcome(graph.context, title, message)
         }

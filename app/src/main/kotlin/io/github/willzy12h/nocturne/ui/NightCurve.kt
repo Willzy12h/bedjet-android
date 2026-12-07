@@ -274,7 +274,7 @@ fun timelineEntries(plan: Plan): List<TimelineEntry> {
  */
 @Composable
 fun NightTimeline(plan: Plan, origin: WakeOrigin, fahrenheit: Boolean, modifier: Modifier = Modifier,
-    now: ZonedDateTime? = null, end: PlanEnd? = null, middle: io.github.willzy12h.nocturne.core.plan.Middle? = null, onEditPhase: ((TimelineEntry) -> Unit)? = null) {
+    now: ZonedDateTime? = null, end: PlanEnd? = null, middle: io.github.willzy12h.nocturne.core.plan.Middle? = null, alarmWake: Boolean = false, onEditPhase: ((TimelineEntry) -> Unit)? = null) {
     val entries = timelineEntries(plan)
     val (before, after) = entries.partition { it.block != Block.AFTER_WAKE }
     val colors = nocturneColors
@@ -300,7 +300,7 @@ fun NightTimeline(plan: Plan, origin: WakeOrigin, fahrenheit: Boolean, modifier:
             return@Column
         }
         TimelineRow(
-            time = Format.clock(plan.wake),
+            time = if (alarmWake) Format.alarmClock(plan.wake) else Format.clock(plan.wake),
             dot = colors.accent,
             title = wakeOriginLabel(origin, WakeLabelStyle.TIMELINE),
             detail = after.takeIf { it.isNotEmpty() }?.let { rest ->

@@ -1,5 +1,7 @@
 package io.github.willzy12h.nocturne.ui
 
+import io.github.willzy12h.nocturne.core.link.LinkState
+import io.github.willzy12h.nocturne.core.link.SourcedStatus
 import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.night.AppliedProgram
 import io.github.willzy12h.nocturne.core.night.ChangeKind
@@ -94,5 +96,58 @@ class TonightRunningEvidenceTest {
         val status = NightStatus(Confidence.PENDING, null)
         assertNull(pendingTonightWakeChange(starting, status, RuntimeState(), target, wake))
         assertNull(tonightRunningEvidence(starting, status.confidence, target, reported, now).confirmedPlan)
+    }
+
+    @Test fun thePhoneMinuteLabelFollowsClockRolloverAndAdjustmentInsideTheVerifiedStep() {
+        val before = now.plusSeconds(59)
+        val evidence = tonightRunningEvidence(night, Confidence.CONFIRMED, target, reported, before)
+        assertEquals("23:40", Format.clock(requireNotNull(tonightPhoneTime(evidence, before))))
+        assertEquals("23:41", Format.clock(requireNotNull(tonightPhoneTime(evidence, before.plusSeconds(1)))))
+        assertEquals("23:38", Format.clock(requireNotNull(tonightPhoneTime(evidence, now.minusMinutes(2)))))
+        assertNull(tonightPhoneTime(evidence, start.plusHours(1)))
+    }
+
+    @Test fun thePhoneClockCannotProvideAMarkerWhenTheTargetHasNoFreshReport() {
+        val disconnected = tonightRunningEvidence(night, Confidence.CONFIRMED, target, null, now)
+        val otherTarget = tonightRunningEvidence(night, Confidence.CONFIRMED, "ble:00:11:22:33:44:55", reported, now)
+        assertNull(tonightPhoneTime(disconnected, now.plusMinutes(1)))
+        assertNull(tonightPhoneTime(otherTarget, now.plusMinutes(1)))
+    }
+
+    @Test fun aBriefForegroundRefreshHoldsOnlyAnExistingStage() {
+        assertEquals(TonightRefreshState.HOLDING, tonightRefreshState(LinkState.READY, false, 0, 200))
+        assertEquals(TonightRefreshState.CHECKING, tonightRefreshState(LinkState.READY, false, 0, null))
+        assertEquals(TonightRefreshState.CHECKING,
+            tonightRefreshState(LinkState.READY, false, firstReportBudgetMs, firstReportBudgetMs))
+    }
+
+    @Test fun checkingEndsOnFailureOrTheExistingReadingTimeout() {
+        assertEquals(TonightRefreshState.CHECKING, tonightRefreshState(LinkState.CONNECTING, false, 0, 200))
+        for (link in listOf(LinkState.SEARCHING, LinkState.BLUETOOTH_OFF, LinkState.UNAUTHORIZED)) {
+            assertEquals(TonightRefreshState.UNAVAILABLE, tonightRefreshState(link, false, 0, 200))
+        }
+        assertEquals(TonightRefreshState.UNAVAILABLE,
+            tonightRefreshState(LinkState.READY, false, READING_RECENT_MS, null))
+        assertNull(tonightRefreshState(LinkState.READY, true, READING_RECENT_MS, null))
+    }
+
+    @Test fun theStageKeyCannotSurviveAnotherNightDeviceOrKnownDisconnect() {
+        val key = requireNotNull(tonightStageKey(night, target, 0))
+        org.junit.Assert.assertNotEquals(key, tonightStageKey(night.copy(recordId = "next"), target, 0))
+        org.junit.Assert.assertNotEquals(key, tonightStageKey(night.copy(revision = 1), target, 0))
+        org.junit.Assert.assertNotEquals(key, tonightStageKey(night, target, 1))
+        assertNull(tonightStageKey(night, "ble:00:11:22:33:44:55", 0))
+        assertNull(tonightStageKey(night.copy(actualEnd = wake.toString()), target, 0))
+        assertNull(tonightStageKey(night.copy(confidence = Confidence.PENDING), target, 0))
+    }
+
+    @Test fun onlyNewProgressFromTheSelectedDeviceSupersedesTheHeldStage() {
+        val resume = TonightResume(100, 10)
+        val live = SourcedStatus(target, reported, receiptOrder = 11, measuredAtElapsedMs = 101)
+        assertEquals(true, freshTonightProgress(live, target, resume))
+        assertEquals(false, freshTonightProgress(live.copy(progressReceiptOrder = 10), target, resume))
+        assertEquals(false, freshTonightProgress(live.copy(measuredAtElapsedMs = 99), target, resume))
+        assertEquals(false, freshTonightProgress(live.copy(source = null), target, resume))
+        assertEquals(false, freshTonightProgress(live, "ble:00:11:22:33:44:55", resume))
     }
 }

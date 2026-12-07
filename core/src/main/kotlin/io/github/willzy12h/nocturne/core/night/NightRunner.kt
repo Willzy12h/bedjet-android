@@ -172,6 +172,8 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         if (night.isNap) return Preparation.Refused("The agreed nap wake time is fixed.", unchanged = true)
         val profile = night.profile ?: liveProfile ?: return Preparation.Refused("The saved profile is unavailable.")
         if (night.wakeOrigin == WakeOrigin.OVERRIDE) return Preparation.Refused("Tonight's wake override is unchanged.", unchanged = true)
+        if (profile.wakeSource.usesWakeGuard)
+            return Preparation.Refused("Tonight's confirmed wake is unchanged.", unchanged = true)
         // Auto-start captures the starting wake; the saved profile still controls later alarm following.
         if (night.wakeOrigin == WakeOrigin.AUTO_START && !profile.wakeSource.useAlarm)
             return Preparation.Refused("AUTO_START_WAKE_UNCHANGED", unchanged = true)

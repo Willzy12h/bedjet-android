@@ -77,6 +77,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
@@ -85,7 +86,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.time.ZonedDateTime
 
-private const val READING_RECENT_MS = 10_000L
+internal const val READING_RECENT_MS = 10_000L
 
 /** The screens' view of the app: stored data, the live BedJet, and the actions behind every button. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -159,9 +160,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _discovering = MutableStateFlow(false)
     val discovering: StateFlow<Boolean> = _discovering.asStateFlow()
 
+    private val _tonightLinkEpoch = MutableStateFlow(0L)
+    internal val tonightLinkEpoch = _tonightLinkEpoch.asStateFlow()
+    private val _tonightResume = MutableStateFlow<TonightResume?>(null)
+    internal val tonightResume = _tonightResume.asStateFlow()
+    internal val tonightReports = repo.settings.map { graph.link }.distinctUntilChanged().flatMapLatest { it.sourcedStatus }
+
     /** Follows the live link, which changes when demo mode is switched. Collected only while this model lives (U07). */
     val linkState: StateFlow<LinkState> = repo.settings.map { graph.link }.flatMapLatest { it.state }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, LinkState.SEARCHING)
+        .distinctUntilChanged().onEach { state ->
+            if (state != LinkState.READY) _tonightLinkEpoch.value++
+            when (state) {
+                LinkState.READY -> graph.bugTrace.record(io.github.willzy12h.nocturne.core.store.BugTrace.Event.LINK_READY)
+                LinkState.SEARCHING, LinkState.UNAUTHORIZED, LinkState.BLUETOOTH_OFF ->
+                    graph.bugTrace.record(io.github.willzy12h.nocturne.core.store.BugTrace.Event.LINK_UNAVAILABLE)
+                LinkState.CONNECTING -> Unit
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, LinkState.SEARCHING)
     private val visible = MutableStateFlow(false)
     private val _hasLiveStatus = MutableStateFlow(false)
     /** Whether the displayed value came from the selected target's current visible connection. */
@@ -180,6 +195,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 emit(false)
             }.onStart { emit(false) }
+    }.distinctUntilChanged().onEach { fresh ->
+        if (visible.value && linkState.value == LinkState.READY) graph.bugTrace.record(
+            if (fresh) io.github.willzy12h.nocturne.core.store.BugTrace.Event.READING_FRESH
+            else io.github.willzy12h.nocturne.core.store.BugTrace.Event.READING_STALE)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), false)
 
     /** Retain a selected unit's last display when hidden or disconnected. Controls use every report;
@@ -329,6 +348,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Screen lifecycle: hold the BedJet while the app is on screen so the controls are live.
 
     fun onScreenVisible() {
+        if (!screenVisible) _tonightResume.value = TonightResume(SystemClock.elapsedRealtime(),
+            io.github.willzy12h.nocturne.core.link.StatusReceiptOrder.next())
         screenVisible = true
         visible.value = true
         tapHaptics.setVisible(true)
@@ -352,6 +373,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onScreenHidden() {
+        _tonightResume.value = null
         screenVisible = false
         _hasLiveStatus.value = false
         visible.value = false
@@ -384,8 +406,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         graph.sessions.reconnect()
     }
 
+    internal val bugTrace get() = graph.bugTrace
+    internal fun startBugTrace() = graph.startBugTrace()
+    internal fun stopBugTrace() = graph.stopBugTrace()
+    internal fun deleteBugTrace() = graph.deleteBugTrace()
+
     fun refreshAlarm() {
-        _nextAlarm.value = AlarmSource.describe(getApplication(), repo.settings.value)
+        val previous = _nextAlarm.value
+        val alarm = AlarmSource.describe(getApplication(), repo.settings.value)
+        _nextAlarm.value = alarm
+        if (previous != alarm) AlarmSource.traceCandidate(bugTrace, alarm, graph.now())
     }
 
     /** Every explicit tap reads Android again, including a repeated or absent alarm. */

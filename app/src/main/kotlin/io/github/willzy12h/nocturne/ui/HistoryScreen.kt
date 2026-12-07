@@ -58,6 +58,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import io.github.willzy12h.nocturne.core.store.NotificationLog
+import io.github.willzy12h.nocturne.core.store.deviceId
+import io.github.willzy12h.nocturne.night.NightActions.Command
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -230,7 +234,8 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
                         "compare" -> selected?.let { SleepCompareCard(it, data.days, zone) }
                         "noticed" -> noticed?.let { SleepNoticedCard(it, zone, settings.fahrenheit) }
                         "timeline" -> sleep?.let { SleepTimelineCard(it, selected.plan, zone, settings.fahrenheit) }
-                        "history" -> SavedNights(model, settings, inRange.mapNotNull { it.record }) { retention = true }
+                        "history" -> SavedNights(model, settings, inRange.mapNotNull { it.record },
+                            onOpenNotifications = { onOpenPage("notifications") }, onRetention = { retention = true })
                     }
                 }
             }
@@ -240,8 +245,10 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
 
 /** The saved BedJet nights: how long they are kept, a card per night (the newest three, then the rest on request) and export. */
 @Composable
-private fun SavedNights(model: AppViewModel, settings: io.github.willzy12h.nocturne.core.store.Settings, nights: List<NightRecord>, onRetention: () -> Unit) {
+private fun SavedNights(model: AppViewModel, settings: io.github.willzy12h.nocturne.core.store.Settings, nights: List<NightRecord>,
+    onOpenNotifications: () -> Unit, onRetention: () -> Unit) {
     val activeNight by model.activeNight.collectAsStateWithLifecycle()
+    val notices by model.notices.collectAsStateWithLifecycle()
     val tokens = paletteTokens
     var earlier by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -253,6 +260,9 @@ private fun SavedNights(model: AppViewModel, settings: io.github.willzy12h.noctu
                 tokens.ink, "sleep-history-row", onClick = onRetention)
         }
         if (nights.isEmpty()) Text(stringResource(R.string.sleep_no_saved_in_range), color = tokens.ink2, fontSize = 15.sp)
+        if (!settings.demoMode && NotificationLog.hasSkippedAutomaticStart(notices)) {
+            TextButton(onClick = onOpenNotifications) { Text(stringResource(R.string.history_skipped_start_notices)) }
+        }
         nights.take(RECENT_NIGHTS).forEach { night -> key(night.id) { NightCard(model, night, settings, activeNight) } }
         if (nights.size > RECENT_NIGHTS) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
@@ -299,8 +309,22 @@ private fun NightCard(model: AppViewModel, night: NightRecord,
             }
             Text(night.profileName, color = tokens.ink2, fontSize = 15.sp)
             BedJetEvidenceText(night, model.now().zone)
-            historyPlan(night)?.let { StepBar(it) }
-            HealthSleepOverlay(model.graph, night, historyPlan(night), open)
+            val plan = remember(night) { historyPlan(night) }
+            plan?.let { StepBar(it) }
+            HealthSleepOverlay(model.graph, night, plan, open)
+            val recoveryIssue = History.currentRecoveryIssue(night, activeNight, settings.deviceId())
+            recoveryIssue?.let { issue ->
+                val current = requireNotNull(activeNight)
+                plan?.let { Text(stringResource(R.string.history_recovery_planned_wake, Format.dayClock(it.wake)),
+                    color = tokens.ink2) }
+                Text(stringResource(R.string.history_event, Format.dayClock(issue.at), eventKindName(issue.kind), issue.detail),
+                    color = tokens.ink2, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = {
+                    val request = model.graph.actions.capture(Command.CHECK_BEDJET, requireIdentity = true)
+                        .copy(expected = current.identity, deviceId = current.deviceId)
+                    model.runCaptured(request)
+                }) { Text(stringResource(R.string.runtime_command_check_bedjet)) }
+            }
             MorningCheckInAction(model, night)
             if (open) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -309,7 +333,7 @@ private fun NightCard(model: AppViewModel, night: NightRecord,
                     Text(stringResource(R.string.sleep_planned_interval, Format.clock(night.startedAt), Format.clock(night.wakeAt)),
                         color = tokens.ink2, fontSize = 15.sp)
                 }
-                night.events.forEach {
+                night.events.filter { it !== recoveryIssue }.forEach {
                     Text(stringResource(R.string.history_event, Format.dayClock(it.at), eventKindName(it.kind), it.detail), color = tokens.ink2, fontSize = 12.5.sp)
                 }
                 // These are saved programme revisions. Separate device reports establish what was observed.

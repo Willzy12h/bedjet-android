@@ -1,0 +1,14 @@
+<resources>
+    <string name="guard_wake_switch">Limit phone alarms to my usual wake time</string>
+    <string name="guard_wake_help">Use phone alarms within two hours of the programme wake time below. Otherwise, choose a wake time before starting.</string>
+    <string name="guard_confirm_wake">Confirm a wake time before starting.</string>
+    <string name="guard_confirm_time">Confirm %1$s or choose a different wake time for tonight.</string>
+    <string name="guard_phone_none">Phone reports no next alarm.</string>
+    <string name="guard_phone_reports">Phone reports %1$s · %2$s</string>
+    <string name="guard_outside_manual_window">Outside your usual wake window.</string>
+    <string name="guard_will_use">Nocturne will use %1$s.</string>
+    <string name="guard_waits_for_choice">Nocturne will use the time you confirm for tonight.</string>
+    <string name="guard_clear_preview">Clear and preview</string>
+    <string name="guard_keep_running_wake">Preview cleared. The running programme keeps its confirmed wake time.</string>
+    <string name="guard_alarm_changed">The phone alarm changed. Review the wake time again.</string>
+</resources>

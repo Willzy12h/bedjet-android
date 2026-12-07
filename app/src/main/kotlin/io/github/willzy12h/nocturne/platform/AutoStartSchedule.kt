@@ -21,15 +21,18 @@ enum class AutoStartWakeSource { ALARM, PROFILE, OVERRIDE }
 
 /** Immutable inputs are checked again inside the command owner; an alarm never authorises a stale plan. */
 data class AutoStartPlan(val settings: AutoStartSettings, val profile: Profile, val startAt: ZonedDateTime,
-    val wakeAt: ZonedDateTime?, val wakeSource: AutoStartWakeSource?, val workingSlot: Int) {
+    val wakeAt: ZonedDateTime?, val wakeSource: AutoStartWakeSource?, val workingSlot: Int,
+    val guardedAlarmCreator: String? = null, val guardedAlarmUid: Int? = null) {
     // A relative start at midnight belongs to the morning it serves, not the following evening's night.
     // Subtracting one wake date preserves the established key for ordinary pre-midnight starts.
-    val key: String get() = "${settings.deviceId}:${wakeAt?.toLocalDate()?.minusDays(1) ?: startAt.toLocalDate()}"
+    val key: String get() = "${settings.deviceId}:${wakeAt?.takeUnless { settings.mode == AutoStartMode.FIXED }?.toLocalDate()?.minusDays(1) ?: startAt.toLocalDate()}"
     val fingerprint: String get() {
         val source = listOf(BackupCodec.json.encodeToString(AutoStartSettings.serializer(), settings),
             BackupCodec.json.encodeToString(Profile.serializer(), profile), startAt.toString(), wakeAt?.toString().orEmpty(),
             wakeSource?.name.orEmpty(), workingSlot.toString()).joinToString("\n")
-        return MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val inputs = if (guardedAlarmCreator != null || guardedAlarmUid != null)
+            listOf(source, guardedAlarmCreator.orEmpty(), guardedAlarmUid?.toString().orEmpty()).joinToString("\n") else source
+        return MessageDigest.getInstance("SHA-256").digest(inputs.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
     fun ticket() = AutoStartTicket(startAt.toString(), key, fingerprint)
 }
@@ -111,7 +114,8 @@ object AutoStartSchedule {
         val profile = graph.repository.profile(config.profileId!!) ?: return null
         if (config.mode == AutoStartMode.FIXED) {
             val at = WakeResolver.nextOccurrence(config.fixedMinute, after)
-            return AutoStartPlan(config, profile, at, null, null, saved.workingSlot)
+            val fixedWake = if (profile.wakeSource.usesWakeGuard) WakeResolver.resolve(profile, at, null).time else null
+            return AutoStartPlan(config, profile, at, fixedWake, fixedWake?.let { AutoStartWakeSource.PROFILE }, saved.workingSlot)
         }
         val override = saved.resolveWakeOverride(after)?.wakeAt?.let { runCatching { ZonedDateTime.parse(it) }.getOrNull() }
         val alarm = AlarmSource.describe(graph.context, saved)
@@ -120,13 +124,20 @@ object AutoStartSchedule {
             val plannedStart = it.time.minusMinutes(offset)
             // The person chose this offset, so the 3-hour shortest-night rule for an ordinary start doesn't apply; the
             // offset itself (1 to 18 hours) is the night's length. Only the alarm's app still has to be ticked.
-            AlarmPolicy(saved).acceptsSource(it.creator) && !plannedStart.isAfter(after.plusHours(24))
+            AlarmPolicy(saved).acceptsSource(it.creator) && AlarmPolicy(saved).acceptsGuardedWake(it.time, profile) &&
+                !plannedStart.isAfter(after.plusHours(24))
         }?.time
-        val preferred = override ?: accepted
+        val suitableOverride = override?.takeIf {
+            !profile.wakeSource.usesWakeGuard || it.minusMinutes(offset) in after..after.plusHours(24)
+        }
+        val preferred = suitableOverride ?: accepted
         val start = preferred?.minusMinutes(offset)
         if (preferred != null && start != null && !start.isBefore(after) && !start.isAfter(after.plusHours(24)))
             return AutoStartPlan(config, profile, start.withZoneSameInstant(after.zone), preferred.withZoneSameInstant(after.zone),
-                if (override != null) AutoStartWakeSource.OVERRIDE else AutoStartWakeSource.ALARM, saved.workingSlot)
+                if (suitableOverride != null) AutoStartWakeSource.OVERRIDE else AutoStartWakeSource.ALARM, saved.workingSlot,
+                alarm?.creator.takeIf { suitableOverride == null && profile.wakeSource.usesWakeGuard },
+                alarm?.creatorUid.takeIf { suitableOverride == null && profile.wakeSource.usesWakeGuard })
+        if (profile.wakeSource.usesWakeGuard) return null
         // A missed alarm-relative start cannot turn into a second, later fallback for that same wake date.
         val fallbackFrom = if (preferred != null && preferred.isAfter(after) && start!!.isBefore(after))
             maxOf(after.plusMinutes(offset), preferred.withZoneSameInstant(after.zone).toLocalDate().plusDays(1).atStartOfDay(after.zone))

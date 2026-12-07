@@ -77,9 +77,20 @@ class PlatformActionActivity : ComponentActivity() {
             .setMessage(description).setNegativeButton(R.string.feature_cancel){_,_->finish()}
             .setNeutralButton(R.string.feature_open_tonight){_,_->startActivity(NightTileService.openIntent(this));finish()}
             .setOnCancelListener{finish()}
-        if (command != NightActions.Command.START_NIGHT || preview?.plan != null) dialog.setPositiveButton(R.string.feature_continue) {_,_->
-            runRequest(request, replacement)
-        }
+        val guarded = command == NightActions.Command.START_NIGHT && profile?.wakeSource?.usesWakeGuard == true
+        val reviewed = if (guarded) request.copy(reviewedProfileHash = reviewedProfileHash(requireNotNull(profile)),
+            reviewedGuardedAlarm = alarm.takeIf { preview?.wake?.fromAlarm == true }) else request
+        if (guarded && preview?.durationProblem == io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE) {
+            dialog.setPositiveButton(R.string.tonight_choose_wake_and_start) { _, _ ->
+                val initial = preview.wake.time
+                android.app.TimePickerDialog(nativeActionDialogContext(this, graph), { _, hour, minute ->
+                    val wake = io.github.willzy12h.nocturne.core.plan.WakeResolver.nextOccurrence(hour * 60 + minute, graph.now())
+                    runRequest(reviewed.copy(confirmedShortcutWake = wake), replacement)
+                }, initial.hour, initial.minute, io.github.willzy12h.nocturne.ui.Format.twentyFourHour)
+                    .apply { setOnCancelListener { finish() }; show(); styleNativeDialog(this, nativeDialogPalette(this@PlatformActionActivity, graph)) }
+            }
+        } else if (command != NightActions.Command.START_NIGHT || preview?.plan != null)
+            dialog.setPositiveButton(R.string.feature_continue) { _, _ -> runRequest(reviewed, replacement) }
         dialog.showPalette()
     }
     private fun runRequest(request: CommandRequest, replacement: Boolean) {

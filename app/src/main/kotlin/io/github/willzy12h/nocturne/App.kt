@@ -51,7 +51,34 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
     }
     fun now(): ZonedDateTime = ZonedDateTime.now(clock)
 
+    val bugTrace = io.github.willzy12h.nocturne.core.store.BugTrace(android.os.SystemClock::elapsedRealtime)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var traceExpiry: Job? = null
+
+    fun startBugTrace() {
+        bugTrace.start()
+        scheduleTraceExpiry()
+    }
+
+    fun stopBugTrace() {
+        bugTrace.stop()
+        scheduleTraceExpiry()
+    }
+
+    fun deleteBugTrace() {
+        traceExpiry?.cancel()
+        traceExpiry = null
+        bugTrace.delete()
+    }
+
+    private fun scheduleTraceExpiry() {
+        traceExpiry?.cancel()
+        traceExpiry = scope.launch {
+            bugTrace.remainingMillis()?.let { delay(it + 1) }
+            bugTrace.remainingMillis()?.let { delay(it + 1) }
+            bugTrace.state()
+        }
+    }
     val repository = repositoryFactory?.invoke(scope) { now() } ?: Repository(context, scope) { now() }
     val bleLink by lazy { AndroidBedJetLink(context) { repository.settings.value.deviceId() } }
     private var demoTicker: Job? = null

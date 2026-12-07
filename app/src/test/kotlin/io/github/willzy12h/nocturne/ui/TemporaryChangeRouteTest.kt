@@ -18,7 +18,7 @@ import java.time.ZonedDateTime
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
 class TemporaryChangeRouteTest {
     private val start = ZonedDateTime.parse("2026-10-23T23:50:00Z")
-    private val ui = U06Fixture(U06Look.MIDNIGHT, 411, 1f) { fixture, _ ->
+    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, 411, 1f) { fixture, _ ->
         fixture.graph.clock = Clock.fixed(start.toInstant(), start.zone)
         runBlocking {
             val result = fixture.graph.actions.execute(fixture.graph.actions.capture(NightActions.Command.START_NIGHT))

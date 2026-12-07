@@ -7,3 +7,5 @@ local.properties
 *.iml
 .kotlin/
 .claude/worktrees/
+
+/.github/workflows/__pycache__/

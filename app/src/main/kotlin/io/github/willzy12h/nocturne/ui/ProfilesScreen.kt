@@ -291,7 +291,8 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     }
                     val wake = model.wakePreview(profile)
                     val description = profileSummary(profile)
-                    val wakeDescription = stringResource(R.string.wake_time) + " " + Format.dayClock(wake.time)
+                    val displayedWake = if (wake.fromAlarm) Format.alarmDisplayTime(wake.time) else wake.time
+                    val wakeDescription = stringResource(R.string.wake_time) + " " + Format.dayClock(displayedWake)
                     model.previewPlan(profile).getOrNull()?.let {
                         NightBar(it, null, Modifier.testTag("profile-timeline-${profile.id}")
                             .semantics { contentDescription = "$description. $wakeDescription" }, fahrenheit = settings.fahrenheit,
@@ -299,8 +300,8 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.dayClock(wake.time))
-                        val wakeText = if (wake.fromAlarm) stringResource(R.string.profiles_wake_alarm, Format.clock(wake.time))
+                        val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.dayClock(displayedWake))
+                        val wakeText = if (wake.fromAlarm) stringResource(R.string.profiles_wake_alarm, Format.alarmClock(wake.time))
                             else stringResource(R.string.profiles_wake_default, Format.clock(wake.time), Format.clockOfDay(profile.wakeSource.defaultWakeMinute))
                         Text(times, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp).semantics { contentDescription = "$times. $wakeText" },
                             color = tokens.ink2, fontSize = 15.sp)
@@ -366,7 +367,18 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.profiles_delete_title, profile.name)) },
-            text = { Text(stringResource(R.string.profiles_delete_text)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val affected = schedule.deletionImpact(profile.id, profiles).entries.groupBy { it.value }
+                    for ((replacement, days) in affected) {
+                        val weekdays = days.joinToString(", ") { weekdayName(it.key) }
+                        val fallback = profiles.firstOrNull { it.id == replacement }
+                        Text(if (fallback == null) stringResource(R.string.profiles_delete_unscheduled, weekdays)
+                            else stringResource(R.string.profiles_delete_fallback, weekdays, fallback.name))
+                    }
+                    Text(stringResource(R.string.profiles_delete_text))
+                }
+            },
             confirmButton = { TextButton(onClick = { model.deleteProfile(profile.id); deleting = null }) { Text(stringResource(R.string.profiles_delete)) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.feature_cancel)) } },
         )

@@ -47,7 +47,7 @@ fun AlarmExplanationLine(explanation: AlarmExplanation, wakeTimeShown: Boolean, 
         AlarmSettingsTarget.MISSING_ALARM -> R.string.alarm_source_open_missing
     })
     val label = when {
-        explanation.unnamedOffer != null -> stringResource(R.string.alarm_row_unnamed, Format.clock(explanation.unnamedOffer))
+        explanation.unnamedOffer != null -> stringResource(R.string.alarm_row_unnamed, Format.alarmClock(explanation.unnamedOffer))
         explanation.state == WakeExplanationState.SAVED -> stringResource(when (explanation.wakeOrigin) {
             WakeOrigin.ALARM -> R.string.alarm_row_saved_alarm
             WakeOrigin.OVERRIDE -> R.string.alarm_row_tonight

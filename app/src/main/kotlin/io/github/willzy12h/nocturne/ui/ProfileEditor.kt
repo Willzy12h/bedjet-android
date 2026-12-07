@@ -246,7 +246,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                                 Text(text, Modifier.weight(1f), color = tokens.ink2, fontSize = 12.sp, textAlign = align)
                             }
                             tick(stringResource(R.string.parity_bed, Format.dayClock(plan.start)), TextAlign.Start)
-                            tick(if (wake.fromAlarm) stringResource(R.string.parity_wake_alarm, Format.dayClock(plan.wake))
+                            tick(if (wake.fromAlarm) stringResource(R.string.parity_wake_alarm, Format.alarmDayClock(plan.wake))
                                 else stringResource(R.string.parity_wake, Format.dayClock(plan.wake)), TextAlign.Center)
                             tick(stringResource(R.string.parity_off, Format.dayClock(plan.end)), TextAlign.End)
                         }
@@ -258,6 +258,10 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                     TimeRow(stringResource(R.string.editor_bedtime), profile.bedtimeMinute) { profile = profile.copy(bedtimeMinute = it) }
                     SwitchRow(stringResource(R.string.editor_wake_with_alarm), stringResource(R.string.editor_wake_with_alarm_help), profile.wakeSource.useAlarm) {
                         profile = profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = it))
+                    }
+                    if (profile.wakeSource.useAlarm) SwitchRow(stringResource(R.string.guard_wake_switch),
+                        stringResource(R.string.guard_wake_help), profile.wakeSource.guardPhoneWake) {
+                        profile = profile.copy(wakeSource = profile.wakeSource.copy(guardPhoneWake = it))
                     }
                     TimeRow(stringResource(if (profile.wakeSource.useAlarm) R.string.editor_wake_no_alarm else R.string.wake_time), profile.wakeSource.defaultWakeMinute) {
                         profile = profile.copy(wakeSource = profile.wakeSource.copy(defaultWakeMinute = it))

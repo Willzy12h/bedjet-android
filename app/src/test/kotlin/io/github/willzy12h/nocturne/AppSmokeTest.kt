@@ -207,7 +207,7 @@ class AppSmokeTest {
         compose.onNode(hasText(s(R.string.guard_keep)) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(original, graph.repository.activeNight.value?.identity)
         assertEquals(io.github.willzy12h.nocturne.core.night.Confidence.UNKNOWN, graph.repository.activeNight.value?.confidence)
-        compose.onNodeWithText("Keep tracking").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Track current run").performScrollTo().assertIsDisplayed()
     }
 
     @Test

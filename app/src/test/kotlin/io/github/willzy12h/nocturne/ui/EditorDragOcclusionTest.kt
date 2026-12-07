@@ -33,7 +33,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w320dp-h891dp-xhdpi")
 class EditorDragOcclusionTest {
-    private val ui = U06Fixture(U06Look.MIDNIGHT, widthDp = 320, fontScale = 1f)
+    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 320, fontScale = 1f)
     @get:Rule val rules = ui.rules
 
     @Test fun liftedCardCoversLaterRowInMidnight() = inspect(Palette.MIDNIGHT_INK)
@@ -74,24 +74,45 @@ class EditorDragOcclusionTest {
         // Well inside the translated card, clear of its rounded corners, shadow and two-degree rotation.
         val interior = Rect(from.left + 24f * density, from.top + distance + 18f * density,
             from.right - 24f * density, from.bottom + distance - 18f * density)
+        fun setLowerMode(mode: Mode) {
+            ui.compose.runOnIdle { lowerMode.value = mode }
+            ui.renderPendingFrames()
+            ui.compose.onNodeWithText(if (mode == Mode.DRY) "Dry" else "Heat").assertExists()
+        }
         val exposedDry = pixels(interior)
-        ui.compose.runOnIdle { lowerMode.value = Mode.HEAT }
+        setLowerMode(Mode.HEAT)
         val exposedHeat = pixels(interior)
         assertFalse("The lower row visibly changes when uncovered", exposedDry.contentEquals(exposedHeat))
-        ui.compose.runOnIdle { lowerMode.value = Mode.DRY }
+        setLowerMode(Mode.DRY)
         front.performTouchInput {
             down(Offset(23f * density, centerY))
             advanceEventTime(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 1)
             moveBy(Offset(0f, distance))
         }
-        ui.compose.waitForIdle()
-        ui.capture("drag-over-dry-${palette.name}")
+        var assertionFailure: Throwable? = null
         try {
+            ui.renderPendingFrames()
+            ui.compose.waitForIdle()
+            ui.capture("drag-over-dry-${palette.name}")
             val overDry = pixels(interior)
-            ui.compose.runOnIdle { lowerMode.value = Mode.HEAT }
+            setLowerMode(Mode.HEAT)
             ui.capture("drag-over-heat-${palette.name}")
             val overHeat = pixels(interior)
             assertArrayEquals("$palette: underlying row contents must not bleed through the opaque lifted card", overDry, overHeat)
-        } finally { front.performTouchInput { cancel() } }
+        } catch (failure: Throwable) {
+            assertionFailure = failure
+            throw failure
+        } finally {
+            try {
+                ui.renderPendingFrames()
+                front.performTouchInput { cancel() }
+            } catch (failure: Throwable) {
+                val cancellationFailure = AssertionError("$palette: could not cancel the active drag", failure)
+                val original = assertionFailure ?: throw cancellationFailure
+                original.addSuppressed(cancellationFailure)
+            }
+        }
+        ui.renderPendingFrames()
+        ui.compose.waitForIdle()
     }
 }

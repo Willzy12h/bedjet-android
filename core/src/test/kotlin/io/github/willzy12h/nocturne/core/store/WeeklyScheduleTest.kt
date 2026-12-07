@@ -4,6 +4,7 @@ import io.github.willzy12h.nocturne.core.plan.Presets
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import java.time.DayOfWeek
 import java.time.ZonedDateTime
 
 class WeeklyScheduleTest {
@@ -47,4 +48,24 @@ class WeeklyScheduleTest {
         val withoutFallback = remaining.filterNot { it.id == "preset-spring-autumn" }
         assertNull(settings.resolveProfile(withoutFallback, wednesday))
     }
+
+    @Test fun deletingAnAssignedProfileReportsOnlyDaysThatFallBack() {
+        val weekly = WeeklySchedule(mapOf("TUESDAY" to "preset-winter", "THURSDAY" to "preset-winter"),
+            fallbackProfileId = "preset-summer")
+        assertEquals(mapOf(DayOfWeek.TUESDAY to "preset-summer", DayOfWeek.THURSDAY to "preset-summer"),
+            weekly.deletionImpact("preset-winter", profiles))
+    }
+
+    @Test fun deletingTheDefaultReportsExplicitAndImplicitUsersWithoutReschedulingOtherDays() {
+        val weekly = WeeklySchedule(mapOf("MONDAY" to "preset-summer", "TUESDAY" to "preset-winter"),
+            fallbackProfileId = "preset-summer")
+        assertEquals(DayOfWeek.entries.filterNot { it == DayOfWeek.TUESDAY }.associateWith { null },
+            weekly.deletionImpact("preset-summer", profiles))
+    }
+
+    @Test fun deletingAnUnassignedProfileHasNoScheduleWarning() {
+        val weekly = WeeklySchedule(mapOf("MONDAY" to "preset-spring-autumn"), fallbackProfileId = "preset-summer")
+        assertEquals(emptyMap<DayOfWeek, String?>(), weekly.deletionImpact("preset-winter", profiles))
+    }
+
 }
