@@ -26,6 +26,7 @@ import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.night.CommandRequest
 import io.github.willzy12h.nocturne.night.NightActions.Command
+import io.github.willzy12h.nocturne.night.resumeOfferHash
 import io.github.willzy12h.nocturne.ui.features.PhoneHandoverMenuItems
 import io.github.willzy12h.nocturne.core.store.deviceId
 import java.time.ZonedDateTime
@@ -39,6 +40,11 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
     val offer = runtime.resumeOffer?.takeIf { candidate ->
         !candidate.night.hasClockTimedNap && candidate.night.deviceId == settings.deviceId() && candidate.commandVersion == runtime.generation &&
             runCatching { now.isBefore(ZonedDateTime.parse(candidate.expiresAt)) }.getOrDefault(false)
+    }
+    fun captureResume(confirmed: Boolean): CommandRequest? = offer?.let {
+        model.graph.actions.capture(Command.RESUME, requireIdentity = true).copy(
+            deviceId = it.night.deviceId, expected = night?.identity, reviewedResumeOffer = resumeOfferHash(it),
+            replacementConfirmed = confirmed)
     }
     val resumeSaved = stringResource(R.string.guard_resume_saved)
     val resumePrevious = stringResource(R.string.guard_resume_previous)
@@ -59,14 +65,18 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
             }
             // The offer is for this night's own programme, which a manual run left (P3b).
             if (night?.trackingManual == true && offer?.night?.recordId == night.recordId) {
-                OutlinedButton(onClick = { guard.resume(resumeSaved) { model.run(Command.RESUME, replacementConfirmed = true) } }) { Text(stringResource(R.string.recovery_resume_programme)) }
+                OutlinedButton(onClick = {
+                    captureResume(true)?.let { request -> guard.resume(resumeSaved) { model.runCaptured(request) } }
+                }) { Text(stringResource(R.string.recovery_resume_programme)) }
             }
             if (night == null && offer != null) {
-                OutlinedButton(onClick = { model.run(Command.RESUME) }) { Text(stringResource(R.string.recovery_resume_previous)) }
+                OutlinedButton(onClick = { captureResume(false)?.let { model.runCaptured(it) } }) { Text(stringResource(R.string.recovery_resume_previous)) }
             }
             // A night replaced by this one can still be resumed while its offer lasts.
             if (night != null && offer != null && offer.night.recordId != night.recordId) {
-                OutlinedButton(onClick = { guard.resume(resumePrevious) { model.run(Command.RESUME, replacementConfirmed = true) } }) { Text(stringResource(R.string.recovery_resume_previous)) }
+                OutlinedButton(onClick = {
+                    captureResume(true)?.let { request -> guard.resume(resumePrevious) { model.runCaptured(request) } }
+                }) { Text(stringResource(R.string.recovery_resume_previous)) }
             }
         }
         DropdownMenu(expanded = more, onDismissRequest = { more = false },

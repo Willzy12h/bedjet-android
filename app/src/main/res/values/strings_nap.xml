@@ -22,7 +22,6 @@
     <string name="nap_minute_clock">The BedJet will finish at the start of the alarm’s minute.</string>
     <string name="nap_scheduled_title">Scheduled nap</string>
     <string name="nap_chosen_alarm">Phone alarm · %1$s</string>
-    <string name="nap_available_alarm">Available alarm · %1$s</string>
     <string name="nap_start">Start nap</string>
     <string name="nap_schedule">Schedule nap</string>
     <string name="nap_review_changed">The alarm or programme has changed. Review the nap again.</string>
@@ -53,4 +52,5 @@
     <string name="nap_choose_end">Choose an end time.</string>
     <string name="nap_far_alarm">That alarm is more than 10 hours after the start. Choose a later start or an earlier alarm.</string>
     <string name="nap_far_end">That end time is more than 10 hours after the start. Choose an earlier end.</string>
+    <string name="nap_compact">Quick nap · %1$s</string>
 </resources>

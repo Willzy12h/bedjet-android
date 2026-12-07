@@ -40,4 +40,9 @@
     <string name="auto_start_saved_wake">Auto-start saved this programme’s wake at %1$s.</string>
     <string name="wake_origin_auto_start">Auto-start wake</string>
     <string name="platform_demo_unavailable">External integrations are unavailable in demo.</string>
+    <string name="auto_start_reminder">Remind me 30 minutes before a scheduled start</string>
+    <string name="auto_start_reminder_title">Night scheduled for %1$s</string>
+    <string name="auto_start_reminder_text">Open Tonight to review or skip this start.</string>
+    <string name="auto_start_missed">Scheduled start missed</string>
+    <string name="notify_view_tonight">View Tonight</string>
 </resources>

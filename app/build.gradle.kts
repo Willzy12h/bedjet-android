@@ -177,6 +177,11 @@ androidComponents {
 dependencies {
     implementation(project(":core"))
     implementation(libs.health.connect)
+    constraints {
+        implementation("com.google.guava:guava:33.8.0-android") {
+            because("Health Connect resolves an older Guava with published security advisories")
+        }
+    }
     implementation(libs.coroutines.android)
     implementation(libs.core.ktx)
     implementation(platform(libs.compose.bom))

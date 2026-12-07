@@ -1,7 +1,9 @@
 package io.github.willzy12h.nocturne.platform
 
 import io.github.willzy12h.nocturne.operationIntent
+import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.job.JobScheduler
 import android.content.Context
@@ -69,6 +71,50 @@ class AutoStartSchedulingTest : PlatformGraphFixture() {
         assertEquals(1, pendingStarts().size)
         assertEquals(Instant.parse("2026-10-26T23:00:00Z").toEpochMilli(), pendingStarts().single().triggerAtMs)
         assertNull(context.getSystemService(JobScheduler::class.java).getPendingJob(ChargerJobs.ID))
+    }
+
+    @Test fun anOptInReminderIsBoundToOneFutureOccurrenceAndWithdrawsWhenItMovesOrIsSkipped() = runBlocking {
+        val graph = setup()
+        explicit(graph)
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PlatformNotifications.channel(context)
+        ChargerJobs.sync(graph)
+        assertEquals(1, pendingStarts().size)
+
+        graph.repository.updateSettings { it.copy(platform = it.platform.copy(scheduledStartReminder = true)) }
+        ChargerJobs.sync(graph)
+        fun reminder() = pendingStarts().single {
+            shadowOf(it.operationIntent).savedIntent.action == AutoStartReminder.ACTION
+        }
+        assertEquals(Instant.parse("2026-10-26T22:30:00Z").toEpochMilli(), reminder().triggerAtMs)
+        val first = AutoStartSchedule.nextScheduled(graph)!!.ticket()
+        val notifications = shadowOf(context.getSystemService(NotificationManager::class.java))
+        AutoStartReminder.deliver(graph, first)
+        assertNull(notifications.getNotification(AutoStartReminder.ID))
+
+        graph.clock = Clock.fixed(Instant.parse("2026-10-26T22:31:00Z"), ZoneOffset.UTC)
+        AutoStartReminder.deliver(graph, first)
+        val posted = requireNotNull(notifications.getNotification(AutoStartReminder.ID))
+        assertTrue(shadowOf(posted.contentIntent).savedIntent.getBooleanExtra("openTonight", false))
+        assertNull(context.getSystemService(JobScheduler::class.java).getPendingJob(ChargerJobs.ID))
+        AutoStartReminder.deliver(graph, first)
+        assertEquals(1, graph.repository.automation.value.claims.count { it.startsWith("start-reminder:") })
+
+        graph.repository.updateSettings { old -> old.copy(platform = old.platform.copy(
+            autoStart = old.platform.autoStart!!.copy(fixedMinute = 1410))) }
+        ChargerJobs.sync(graph)
+        assertNull(notifications.getNotification(AutoStartReminder.ID))
+        AutoStartReminder.deliver(graph, first)
+        assertNull(notifications.getNotification(AutoStartReminder.ID))
+        assertEquals(Instant.parse("2026-10-26T23:00:00Z").toEpochMilli(), reminder().triggerAtMs)
+        graph.clock = Clock.fixed(Instant.parse("2026-10-26T23:01:00Z"), ZoneOffset.UTC)
+        val moved = AutoStartSchedule.nextScheduled(graph)!!.ticket()
+        AutoStartReminder.deliver(graph, moved)
+        assertNotNull(notifications.getNotification(AutoStartReminder.ID))
+        assertTrue(AutoStartSchedule.setSkipped(graph, moved, true))
+        assertNull(notifications.getNotification(AutoStartReminder.ID))
+        AutoStartReminder.deliver(graph, moved)
+        assertNull(notifications.getNotification(AutoStartReminder.ID))
     }
 
     @Test fun skippingAnOccurrenceSurvivesRestartAndUndoRestoresThatExactAlarm() = runBlocking {

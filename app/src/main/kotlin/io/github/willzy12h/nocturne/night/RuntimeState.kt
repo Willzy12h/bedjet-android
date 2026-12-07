@@ -68,13 +68,18 @@ data class CommandRequest(val command: NightActions.Command, val profileId: Stri
     /** A two-step wake-and-start approval is valid only for the wake the user just saved. */
     val reviewedWakeOverride: String? = null,
     val confirmedShortcutWake: java.time.ZonedDateTime? = null,
-    val reviewedGuardedAlarm: AlarmSource.NextAlarm? = null)
+    val reviewedGuardedAlarm: AlarmSource.NextAlarm? = null,
+    val reviewedResumeOffer: String? = null)
 
-internal fun reviewedProfileHash(profile: io.github.willzy12h.nocturne.core.plan.Profile): String {
-    val bytes = io.github.willzy12h.nocturne.core.store.BackupCodec.json.encodeToString(
-        io.github.willzy12h.nocturne.core.plan.Profile.serializer(), profile).toByteArray(Charsets.UTF_8)
-    return java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-}
+internal fun reviewedProfileHash(profile: io.github.willzy12h.nocturne.core.plan.Profile): String =
+    reviewedHash(io.github.willzy12h.nocturne.core.store.BackupCodec.json.encodeToString(
+        io.github.willzy12h.nocturne.core.plan.Profile.serializer(), profile))
+
+internal fun resumeOfferHash(offer: ResumeOffer): String =
+    reviewedHash(io.github.willzy12h.nocturne.core.store.BackupCodec.json.encodeToString(ResumeOffer.serializer(), offer))
+
+private fun reviewedHash(value: String): String = java.security.MessageDigest.getInstance("SHA-256")
+    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
 data class TemporaryActionPreview(val plan: io.github.willzy12h.nocturne.core.plan.Plan?, val refusal: String?)
 enum class OutcomeKind { CONFIRMED, ACCEPTED, LOCAL, REFUSED, STALE, FAILED, UNKNOWN, CONFIRMATION_REQUIRED, CANCELLED }

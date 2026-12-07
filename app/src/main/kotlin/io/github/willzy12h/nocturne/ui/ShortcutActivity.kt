@@ -27,6 +27,7 @@ class ShortcutActivity : Activity() {
         fun confirmationIntent(context: Context, request: CommandRequest): Intent =
             Intent(context, ShortcutActivity::class.java).putExtra("command", request.command.name)
                 .putExtra("profile", request.profileId).putExtra(EXTRA_CAPTURED, true).putExtra(EXTRA_TARGET, request.deviceId)
+                .putExtra(BedJetService.EXTRA_RESUME_OFFER, request.reviewedResumeOffer)
                 .putExtra(NightAlarms.EXTRA_NIGHT, request.expected?.nightId)
                 .putExtra(NightAlarms.EXTRA_REVISION, request.expected?.revision ?: -1)
     }
@@ -38,7 +39,13 @@ class ShortcutActivity : Activity() {
         // Notification requests retain render-time identity. External extras never waive confirmation.
         val fromNotification = intent.getBooleanExtra(EXTRA_CAPTURED, false)
         val captured = if (fromNotification) current.copy(
-            deviceId = intent.getStringExtra(EXTRA_TARGET), expected = NightAlarms.identity(intent)) else current
+            deviceId = intent.getStringExtra(EXTRA_TARGET), expected = NightAlarms.identity(intent),
+            reviewedResumeOffer = intent.getStringExtra(BedJetService.EXTRA_RESUME_OFFER)) else current
+        if (command == NightActions.Command.RESUME && !graph.actions.hasReviewedResumeOffer(captured)) {
+            android.widget.Toast.makeText(this, R.string.runtime_resume_expired, android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         val quick = captureQuickAction(graph,
             captured.copy(origin = if (fromNotification) CommandOrigin.NOTIFICATION else CommandOrigin.SHORTCUT))
         if (graph.repository.activeNight.value != null && quick != null) {
@@ -93,7 +100,9 @@ class ShortcutActivity : Activity() {
             .setPositiveButton(if (recovery) NightActions.commandLabel(this@ShortcutActivity, command) else getString(R.string.runtime_confirm)) { _, _ ->
                 val profileValid = command != NightActions.Command.START_NIGHT ||
                     (requestedProfile != null && repo.profile(requestedProfile.id) == requestedProfile)
-                if (repo.settings.value.deviceId() == approved.deviceId && repo.activeNight.value?.identity == approved.expected && profileValid)
+                val offerValid = command != NightActions.Command.RESUME || graph.actions.hasReviewedResumeOffer(approved)
+                if (repo.settings.value.deviceId() == approved.deviceId && repo.activeNight.value?.identity == approved.expected &&
+                    profileValid && offerValid)
                     BedJetService.start(this, approved)
                 else android.widget.Toast.makeText(this, R.string.shortcut_changed, android.widget.Toast.LENGTH_LONG).show()
                 finish()

@@ -150,7 +150,7 @@ class SleepPageTest {
     @Test fun lastNightOnTonightOpensTheSleepPage() {
         val card = ui.compose.onNodeWithTag("last-night").performScrollTo()
         card.assertHasClickAction()
-        ui.compose.onNodeWithTag("last-night-week", useUnmergedTree = true).assertExists()
+        ui.compose.onNodeWithTag("last-night-week", useUnmergedTree = true).assertDoesNotExist()
         card.performClick()
         ui.compose.onNodeWithTag("sleep-range").assertExists()
     }

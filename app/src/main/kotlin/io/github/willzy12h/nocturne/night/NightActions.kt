@@ -92,7 +92,8 @@ class NightActions(private val graph: Graph) {
     enum class Command { START_NIGHT, END_NIGHT, OFF, TURBO, BOOST, COOL, WARM, RETIME, RETRY_RETIME, REAPPLY, SNOOZE_WARM, SNOOZE_COOL, EXTEND_WARM, EXTEND_COOL, RESUME, STOP_TRACKING, KEEP_TRACKING, CHECK_BEDJET, TEMPORARY }
     fun capture(command: Command, profileId: String? = null, requireIdentity: Boolean = false) =
         CommandRequest(command, profileId, repo.settings.value.deviceId(), repo.activeNight.value?.identity, requireIdentity,
-            origin = defaultCommandOrigin(command))
+            origin = defaultCommandOrigin(command), reviewedResumeOffer =
+                if (command == Command.RESUME) validResumeOffer(repo.runtime.value)?.let(::resumeOfferHash) else null)
 
     internal data class NapStart(val request: CommandRequest, val preset: NapPreset, val slot: Int,
         val profile: Profile?, val wake: ZonedDateTime?, val alarm: AlarmSource.NextAlarm?, val durationOverride: Int?) {
@@ -278,6 +279,10 @@ class NightActions(private val graph: Graph) {
         if ((request.command != Command.OFF || request.replacementConfirmed) &&
             (request.requireIdentity || request.command == Command.TEMPORARY) &&
             request.expected != repo.activeNight.value?.identity) return@owned stale()
+        if (request.command == Command.RESUME) {
+            val offer = validResumeOffer(repo.runtime.value) ?: return@owned refused(R.string.runtime_resume_expired)
+            if (!request.matchesResumeOffer(offer)) return@owned stale()
+        }
         if (request.command.usesCapturedPreset() && request.actionPreset?.let { !validCapturedPreset(request.command, it) } == true)
             return@owned refused(R.string.runtime_temporary_invalid)
         if (reconnectSuperseded(reconnectTapOrder)) return@owned cancelledByStop()
@@ -610,7 +615,7 @@ class NightActions(private val graph: Graph) {
         onPrepared: (PreparedChange) -> Unit = {}, scheduledStart: ZonedDateTime? = null): CommandOutcome {
         if (request.deviceId != repo.settings.value.deviceId()) return stale(R.string.runtime_target_changed)
         val command = request.command
-        if (command == Command.RESUME) return resumeLocked()
+        if (command == Command.RESUME) return resumeLocked(request)
         if (command == Command.START_NIGHT) {
             val profile = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
             if (profile == null) return refused(if (request.profileId == null) R.string.runtime_add_profile else R.string.runtime_profile_deleted)
@@ -1638,9 +1643,15 @@ class NightActions(private val graph: Graph) {
         return if (requestedWake == null) text(R.string.runtime_retime_target_context, name, detail)
         else text(R.string.runtime_retime_request_context, clock(requestedWake), name, detail)
     }
-    private suspend fun resumeLocked(): CommandOutcome {
-        val offer = repo.runtime.value.resumeOffer ?: return refused(R.string.runtime_resume_expired)
-        if (offer.night.deviceId != repo.settings.value.deviceId()) return stale()
+    private fun CommandRequest.matchesResumeOffer(offer: ResumeOffer): Boolean =
+        offer.night.deviceId == deviceId && reviewedResumeOffer == resumeOfferHash(offer)
+
+    internal fun hasReviewedResumeOffer(request: CommandRequest): Boolean =
+        validResumeOffer(repo.runtime.value)?.let { request.matchesResumeOffer(it) } == true
+
+    private suspend fun resumeLocked(request: CommandRequest): CommandOutcome {
+        val offer = validResumeOffer(repo.runtime.value) ?: return refused(R.string.runtime_resume_expired)
+        if (!request.matchesResumeOffer(offer)) return stale()
         val initial = graph.runner().resume(offer, graph.now(), repo.runtime.value.generation)
         val current = repo.activeNight.value
         val prepared = if (initial is Preparation.Ready && current != null) Preparation.Ready(initial.change.copy(

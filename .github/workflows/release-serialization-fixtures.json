@@ -134,6 +134,7 @@
       "chargerDevice": "ble:AA:BB:CC:DD:EE:FF",
       "healthSleepOverlay": true,
       "healthSleepExport": true,
+      "scheduledStartReminder": true,
       "autoStart": {
         "$ref": "autoStart"
       }

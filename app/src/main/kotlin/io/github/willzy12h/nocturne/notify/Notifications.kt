@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import androidx.core.content.edit
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.graph
@@ -17,10 +16,11 @@ import io.github.willzy12h.nocturne.core.store.LoggedNotice
 import io.github.willzy12h.nocturne.core.store.NoticeKind
 import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.WakeAction
+import io.github.willzy12h.nocturne.night.CommandRequest
 import io.github.willzy12h.nocturne.night.NightActions
 import io.github.willzy12h.nocturne.night.CommandOrigin
 import io.github.willzy12h.nocturne.service.BedJetService
-import io.github.willzy12h.nocturne.ui.MainActivity
+import io.github.willzy12h.nocturne.platform.PlatformNotifications
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -132,29 +132,34 @@ object Notifications {
         if (!canPost(context)) return
         val wake = io.github.willzy12h.nocturne.ui.Format.clock(night.wakeAt)
         // While a wake-up change is pending, say so, as Tonight does, instead of a plain "Waking at".
+        val capturedEnd = CommandRequest(NightActions.Command.END_NIGHT, null, night.deviceId,
+            night.identity, requireIdentity = true)
         val notification = Notification.Builder(context, CHANNEL_WORKING).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(if (wakePending) R.string.quiet_pending else if (night.isTestRun)
                 R.string.short_test_saved else if (night.isNap) R.string.nap_quiet else R.string.runtime_quiet, wake)).setContentIntent(openApp(context)).setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, context.getString(R.string.runtime_end), confirmation(context, NightActions.Command.END_NIGHT)).build())
+            .addAction(Notification.Action.Builder(null, context.getString(R.string.runtime_end), confirmation(context, capturedEnd)).build())
             .build()
         context.getSystemService(NotificationManager::class.java).notify(6, notification)
     }
     fun cancelQuiet(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(6)
     fun showResume(context: Context) {
         if (!canPost(context)) return
-        val confirm = confirmation(context, NightActions.Command.RESUME)
+        val captured = context.graph.actions.capture(NightActions.Command.RESUME, requireIdentity = true)
+        if (!context.graph.actions.hasReviewedResumeOffer(captured)) { cancelResume(context); return }
+        val confirm = confirmation(context, captured)
         val notification = Notification.Builder(context, CHANNEL_ALERTS).setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(context.getString(R.string.runtime_resume_title)).setContentIntent(confirm).setAutoCancel(true)
+            .setContentTitle(context.getString(R.string.runtime_resume_title)).setContentIntent(openApp(context)).setAutoCancel(true)
             .addAction(Notification.Action.Builder(null, context.getString(R.string.runtime_resume_title), confirm).build())
             .build()
         context.getSystemService(NotificationManager::class.java).notify(7, notification)
     }
 
-    private fun confirmation(context: Context, command: NightActions.Command): PendingIntent {
-        val captured = context.graph.actions.capture(command, requireIdentity = true)
-        return PendingIntent.getActivity(context, ("$command:${captured.deviceId}:${captured.expected}").hashCode(),
-            io.github.willzy12h.nocturne.ui.ShortcutActivity.confirmationIntent(context, captured),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun confirmation(context: Context, captured: CommandRequest): PendingIntent {
+        val intent = io.github.willzy12h.nocturne.ui.ShortcutActivity.confirmationIntent(context, captured)
+        // Use distinct PendingIntents even while both offers have an idle (null) night identity.
+        captured.reviewedResumeOffer?.let { intent.data = android.net.Uri.fromParts("nocturne-resume", it, null) }
+        return PendingIntent.getActivity(context, "${captured.command}:${captured.deviceId}:${captured.expected}".hashCode(),
+            intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     fun cancelWakeUp(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(WAKE_ID)
@@ -270,9 +275,7 @@ object Notifications {
         graph.scope.launch { runCatching { graph.repository.addNotice(notice) } }
     }
 
-    private fun openApp(context: Context) = PendingIntent.getActivity(
-        context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-    )
+    private fun openApp(context: Context) = PlatformNotifications.viewTonight(context)
 
     /** Covers Android 12, which has no notification permission, and a person turning notifications off. */
     fun canPost(context: Context) = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()

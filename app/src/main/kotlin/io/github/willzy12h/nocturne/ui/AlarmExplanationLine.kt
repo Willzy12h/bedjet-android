@@ -36,7 +36,8 @@ import io.github.willzy12h.nocturne.night.WakeExplanationState
 import io.github.willzy12h.nocturne.night.description
 
 @Composable
-fun AlarmExplanationLine(explanation: AlarmExplanation, wakeTimeShown: Boolean, onClick: () -> Unit) {
+fun AlarmExplanationLine(explanation: AlarmExplanation, wakeTimeShown: Boolean, onClick: () -> Unit,
+    reportedPhone: String? = null, guardedOutcome: String? = null) {
     val context = LocalContext.current
     val tokens = paletteTokens
     var details by rememberSaveable { mutableStateOf(false) }
@@ -67,7 +68,7 @@ fun AlarmExplanationLine(explanation: AlarmExplanation, wakeTimeShown: Boolean, 
     val time = explanation.wakeAt?.takeUnless { wakeTimeShown || explanation.unnamedOffer != null ||
         explanation.state == WakeExplanationState.MANUAL ||
         explanation.state == WakeExplanationState.UNKNOWN }?.let(Format::dayClock)
-    val opensMissing = explanation.target == AlarmSettingsTarget.MISSING_ALARM
+    val opensMissing = reportedPhone == null && explanation.target == AlarmSettingsTarget.MISSING_ALARM
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("tonight-alarm-row")
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.alarm_row_details)) {
             if (opensMissing) onClick() else details = true
@@ -80,7 +81,10 @@ fun AlarmExplanationLine(explanation: AlarmExplanation, wakeTimeShown: Boolean, 
     }
     if (details) AlertDialog(onDismissRequest = { details = false }, modifier = Modifier.testTag("alarm-row-details"),
         title = { Text(stringResource(R.string.alarm_row_details)) },
-        text = { Text(explanation.description(context, includeActionHint = false), Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+            val description = explanation.description(context, includeActionHint = false)
+            Text(listOfNotNull(reportedPhone, guardedOutcome, description).joinToString("\n\n"), Modifier.verticalScroll(rememberScrollState()))
+        },
         confirmButton = { NocturneTextButton(onClick = { details = false; onClick() },
             modifier = Modifier.testTag("alarm-row-open-settings")) { Text(action) } },
         dismissButton = { NocturneTextButton(onClick = { details = false }) { Text(stringResource(android.R.string.cancel)) } })

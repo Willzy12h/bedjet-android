@@ -68,8 +68,15 @@ class AutoStartExecutionTest : PlatformGraphFixture() {
         assertEquals(Confidence.CONFIRMED, night.confidence)
         assertEquals(0, grace)
         assertEquals(0, countdown)
-        val messages = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications
-        assertTrue(messages.any { it.extras.getString("android.text").orEmpty().contains("confirmed", ignoreCase = true) })
+        val confirmation = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications
+            .single { it.extras.getString("android.text").orEmpty().contains("confirmed", ignoreCase = true) }
+        assertEquals(android.app.Notification.CATEGORY_STATUS, confirmation.category)
+        assertNull(confirmation.sound)
+        assertNull(confirmation.vibrate)
+        assertTrue(confirmation.actions.isNullOrEmpty())
+        val destination = shadowOf(confirmation.contentIntent).savedIntent
+        assertTrue(destination.getBooleanExtra("openTonight", false))
+        assertFalse(destination.hasExtra("command"))
     }
 
     @Test fun aFixedOccurrenceRemainsScheduledDuringItsDeliveryWindow() = runBlocking {

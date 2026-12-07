@@ -11,7 +11,9 @@ import io.github.willzy12h.nocturne.GraphLifecycle
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.night.NightActions
+import io.github.willzy12h.nocturne.night.OutcomeKind
 import io.github.willzy12h.nocturne.notify.Notifications
+import io.github.willzy12h.nocturne.ui.MainActivity
 import io.github.willzy12h.nocturne.ui.ShortcutActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -30,6 +32,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -53,6 +56,10 @@ class RecoveryNotificationActionsTest {
         val notification = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(id)!!
         val action = notification.actions.single { it.title.toString() == label }
         assertTrue("$label must ask before changing a tracked night", shadowOf(action.actionIntent).isActivity)
+        val body = shadowOf(notification.contentIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, body.component?.className)
+        assertTrue(body.getBooleanExtra("openTonight", false))
+        assertFalse(body.hasExtra("command"))
         return shadowOf(action.actionIntent).savedIntent
     }
 
@@ -117,4 +124,26 @@ class RecoveryNotificationActionsTest {
                 graph.repository.runtime.value.resumeOffer == null }
         } finally { controller.pause().stop().destroy() }
     }
+    @Test fun anOpenIdleResumeDialogCannotAdoptAReplacementOfferForTheSameBedJet() = runBlocking {
+        graph.actions.execute(graph.actions.capture(NightActions.Command.STOP_TRACKING))
+        val first = requireNotNull(graph.repository.runtime.value.resumeOffer)
+        val request = graph.actions.capture(NightActions.Command.RESUME, requireIdentity = true)
+        Notifications.showResume(app)
+        val firstIntent = action(7, "Resume night")
+        val controller = Robolectric.buildActivity(ShortcutActivity::class.java, firstIntent).setup()
+        try {
+            val firstDialog = ShadowAlertDialog.getLatestAlertDialog()
+            val second = first.copy(stoppedAt = ZonedDateTime.parse(first.stoppedAt).plusSeconds(1).toString())
+            graph.repository.updateRuntime { it.copy(resumeOffer = second) }
+            Notifications.showResume(app)
+            assertNotEquals(firstIntent.data, action(7, "Resume night").data)
+            firstDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(shadowOf(app).nextStartedService)
+            assertEquals(OutcomeKind.STALE, graph.actions.execute(request).kind)
+            assertNull(graph.repository.activeNight.value)
+            assertEquals(second, graph.repository.runtime.value.resumeOffer)
+        } finally { controller.pause().stop().destroy() }
+    }
+
 }
