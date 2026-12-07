@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -89,7 +90,7 @@ internal fun rememberTonightRefresh(model: AppViewModel, night: ActiveNight?, st
     if (held != null && freshProgress) SideEffect { held = null }
     val cached = held?.takeIf { !freshProgress && since != null && it.foregroundReceipt < since.afterReceipt &&
         evidence.confirmedPlan?.end?.isAfter(model.now()) == true }
-    var now by remember(since, cached) { mutableStateOf(SystemClock.elapsedRealtime()) }
+    var now by remember(since, cached) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(foreground, since, cached, link) {
         if (!foreground || since == null || link != LinkState.READY) return@LaunchedEffect
         val deadlines = listOfNotNull(cached?.measuredMs?.plus(firstReportBudgetMs), since.startedMs + READING_RECENT_MS).sorted()
