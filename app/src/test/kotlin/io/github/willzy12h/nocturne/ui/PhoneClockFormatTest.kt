@@ -39,4 +39,18 @@ class PhoneClockFormatTest {
         assertEquals("12:00 AM", Format.clockOfDay(0).uppercase().replace(' ', ' '))
         assertEquals("WED 10:30 PM", Format.dayClock(evening).uppercase().replace(' ', ' '))
     }
+    @Test fun phoneAlarmLabelsRoundAtHalfAMinuteAndCarryTheDate() {
+        Format.followPhoneClock(app)
+        val alarm = ZonedDateTime.parse("2026-11-11T07:14:59Z")
+        assertEquals("07:15", Format.alarmClock(alarm))
+        assertEquals("07:14", Format.clock(alarm))
+        assertEquals("07:14", Format.alarmClock(alarm.withSecond(29)))
+        assertEquals("07:15", Format.alarmClock(alarm.withMinute(15).withSecond(0)))
+        val midnight = ZonedDateTime.parse("2026-11-11T23:59:30Z")
+        assertEquals("Thu 00:00", Format.alarmDayClock(midnight))
+        ShadowPhoneClock.twentyFourHour = false
+        Format.followPhoneClock(app)
+        assertEquals("7:15 AM", Format.alarmClock(alarm).uppercase().replace(' ', ' '))
+        assertEquals("THU 12:00 AM", Format.alarmDayClock(midnight).uppercase().replace(' ', ' '))
+    }
 }

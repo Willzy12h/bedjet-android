@@ -3,6 +3,7 @@ package io.github.willzy12h.nocturne.data
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.night.RuntimeState
 import android.content.Context
+import io.github.willzy12h.nocturne.core.store.RestoreJournalFiles
 import android.net.Uri
 import android.system.Os
 import android.system.OsConstants
@@ -15,7 +16,6 @@ import io.github.willzy12h.nocturne.core.plan.Presets
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.Phase
 import io.github.willzy12h.nocturne.core.plan.Middle
-import io.github.willzy12h.nocturne.core.plan.ProfileLimits
 import io.github.willzy12h.nocturne.core.protocol.StoredProgram
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.BackupBundle
@@ -78,29 +78,6 @@ import java.time.ZonedDateTime
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-
-/** A proposed edit to the reusable profile; the expected values make an old preview safe to refuse. */
-data class MiddleSuggestion(
-    val nightId: String,
-    val profileId: String,
-    val comfort: MorningComfort,
-    val expectedMiddle: Middle,
-    val expectedLimits: ProfileLimits,
-    val proposedMiddle: Middle,
-) {
-    /** A fan change (Cool or Dry Middle) rather than a temperature change. */
-    val changesFan: Boolean get() = proposedMiddle.fanSpeeds != expectedMiddle.fanSpeeds
-}
-
-/** Middles whose comfort is adjusted by fan speed, not temperature (P5). */
-private val FAN_COMFORT_MODES = setOf(io.github.willzy12h.nocturne.core.protocol.Mode.COOL, io.github.willzy12h.nocturne.core.protocol.Mode.DRY)
-
-data class MorningCheckIn(
-    val night: NightRecord,
-    val endedAt: String,
-    val comfort: MorningComfort,
-    val suggestion: MiddleSuggestion?,
-)
 
 /**
  * Everything the app keeps, as JSON files in its private storage. Changes to profiles and settings are snapshotted
@@ -746,35 +723,6 @@ class Repository(
         true
     }
 
-    private fun proposedMiddle(profile: Profile, comfort: MorningComfort): Middle? {
-        if (comfort == MorningComfort.JUST_RIGHT) return null
-        // Cooling is felt as fan speed: a Cool or Dry Middle moves its fan by 10 per cent (more when too hot).
-        if (profile.middle.mode in FAN_COMFORT_MODES) return proposedFan(profile, comfort)
-        if (!profile.middle.mode.usesTemperature) return null
-        val delta = if (comfort == MorningComfort.TOO_HOT) -2 else 2
-        val middle = profile.middle.copy(tempStart = profile.middle.tempStart + delta, tempEnd = profile.middle.tempEnd + delta)
-        val limits = profile.limits
-        val modeRange = profile.middle.mode.temperatureRange
-        fun validTemperature(value: Int) = value in limits.minTemp..limits.maxTemp && value in modeRange
-        if (limits.minFan !in 5..100 || limits.maxFan !in 5..100 || limits.minFan > limits.maxFan ||
-            profile.middle.fanSpeeds.any { it !in limits.minFan..limits.maxFan } ||
-            middle.rampSteps !in 1..8 || limits.minTemp !in 38..86 || limits.maxTemp !in 38..86 ||
-            limits.minTemp > limits.maxTemp || !validTemperature(profile.middle.tempStart) ||
-            !validTemperature(profile.middle.tempEnd) || !validTemperature(middle.tempStart) ||
-            !validTemperature(middle.tempEnd)) return null
-        return middle
-    }
-
-    private fun proposedFan(profile: Profile, comfort: MorningComfort): Middle? {
-        val delta = if (comfort == MorningComfort.TOO_HOT) 10 else -10
-        val middle = profile.middle.shiftFan(delta)
-        val limits = profile.limits
-        fun valid(fan: Int) = fan in 5..100 && fan % 5 == 0 && fan in limits.minFan..limits.maxFan
-        if (limits.minFan > limits.maxFan || middle.rampSteps !in 1..8 || !profile.middle.fanSpeeds.all(::valid) ||
-            !middle.fanSpeeds.all(::valid)) return null
-        return middle
-    }
-
     /**
      * Saves what [deviceId]'s [slot] held before the app writes to it: [program], or an empty-slot marker when null.
      * The first original is kept: once a slot is recorded, later calls return that record unchanged, since by then
@@ -1267,6 +1215,7 @@ class Repository(
      *   roll-forward, as every later write of these files finishes the journal first or is refused.
      */
     private fun writeAllOrNone(writes: List<Write>) {
+        require(RestoreJournalFiles.supports(writes.map { it.name })) { "Unsupported restore journal file set." }
         if (isDemoSession) { writes.forEach { it.publish() }; return }
         // A journal still pending is finished first: the new one replaces it.
         finishJournalBefore(*writes.map { it.name }.toTypedArray())
@@ -1363,9 +1312,7 @@ class Repository(
         val journal = try { decode(RestoreJournal.serializer(), bytes.decodeToString()) }
             catch (e: IllegalArgumentException) { throw IOException("The restore journal is unreadable.", e) }
         val names = journal.writes.map { it.name }
-        if (names.size != names.toSet().size || names.toSet() !in setOf(setOf(PROFILES, SETTINGS, HISTORY, SLOT_BACKUPS),
-                setOf(PROFILES, HISTORY), setOf(SETTINGS, ACTIVE_NIGHT, RUNTIME),
-                setOf(PROFILES), setOf(PROFILES, SETTINGS))) {
+        if (!RestoreJournalFiles.supports(names)) {
             throw IOException("The restore journal does not name the expected files.")
         }
         return journal.writes.associate { entry ->
@@ -1479,11 +1426,11 @@ class Repository(
 
     companion object {
         private const val TAG = "Repository"
-        private const val PROFILES = "profiles.json"
-        private const val SETTINGS = "settings.json"
-        private const val HISTORY = "history.json"
+        private const val PROFILES = RestoreJournalFiles.PROFILES
+        private const val SETTINGS = RestoreJournalFiles.SETTINGS
+        private const val HISTORY = RestoreJournalFiles.HISTORY
         private const val HISTORY_ERASURE = "history-erasure-pending.json"
-        private const val SLOT_BACKUPS = "slot-backups.json"
+        private const val SLOT_BACKUPS = RestoreJournalFiles.SLOT_BACKUPS
         private const val SLOT_BACKUPS_BLOCK = "slot-backups-integrity.json"
         /**
          * When the loss of unreadable originals was accepted. It travels with [SLOT_BACKUPS] and [SLOT_BACKUPS_BLOCK]
@@ -1491,9 +1438,9 @@ class Repository(
          */
         private const val SLOT_BACKUPS_LOSS = "slot-backups-loss-accepted.json"
         const val RESTORE_JOURNAL = "restore-pending.json"
-        private const val RUNTIME = "runtime.json"
+        private const val RUNTIME = RestoreJournalFiles.RUNTIME
         private const val AUTOMATION = "automation.json"
-        private const val ACTIVE_NIGHT = "active-night.json"
+        private const val ACTIVE_NIGHT = RestoreJournalFiles.ACTIVE_NIGHT
         private const val NOTICES = "notices.json"
         /** Lists the files in [unreadable], so the report survives a restart. */
         private const val UNREADABLE = "unreadable.json"

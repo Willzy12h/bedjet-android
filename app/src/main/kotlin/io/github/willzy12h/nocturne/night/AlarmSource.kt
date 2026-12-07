@@ -6,6 +6,7 @@ import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.WakeResolver
 import io.github.willzy12h.nocturne.core.store.Settings
+import io.github.willzy12h.nocturne.core.store.BugTrace
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,6 +32,24 @@ object AlarmSource {
         return NextAlarm(Instant.ofEpochMilli(info.triggerTime).atZone(ZoneId.systemDefault()), creator, counts,
             identified, uid)
     }
+
+    fun traceCandidate(trace: BugTrace, alarm: NextAlarm?, now: ZonedDateTime) {
+        if (trace.state() != BugTrace.State.RECORDING) return
+        if (alarm == null) {
+            trace.record(BugTrace.Event.NO_CANDIDATE)
+            return
+        }
+        val source = when (alarm.creator) {
+            in samsungClockPackages -> BugTrace.Source.SAMSUNG_CLOCK
+            "com.google.android.deskclock" -> BugTrace.Source.GOOGLE_CLOCK
+            null, "", "android" -> BugTrace.Source.UNKNOWN
+            else -> BugTrace.Source.OTHER
+        }
+        trace.record(BugTrace.Event.CANDIDATE, source, java.time.Duration.between(now, alarm.time).toMinutes())
+    }
+
+    fun sameCandidate(first: NextAlarm, second: NextAlarm?): Boolean =
+        second != null && first.time.isEqual(second.time) && first.creator == second.creator && first.creatorUid == second.creatorUid
 
     fun next(context: Context, settings: Settings): ZonedDateTime? = describe(context, settings)?.takeIf { it.counts }?.time
 

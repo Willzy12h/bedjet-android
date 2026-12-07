@@ -78,6 +78,9 @@
     <string name="history_revision">Revision %1$d · wake %2$s · %3$s</string>
     <plurals name="history_steps"><item quantity="one">%d step</item><item quantity="other">%d steps</item></plurals>
     <string name="history_curve_applied">The curve shows the saved programme for this night.</string>
+    <string name="history_recovery_planned_wake">Planned wake: %1$s</string>
+    <string name="history_skipped_start_notices">View skipped automatic starts in Notifications</string>
+    <string name="recovery_track_current_run">Track current run</string>
     <string name="history_event">%1$s  %2$s: %3$s</string>
     <string name="event_started">Started</string>
     <string name="event_retimed">Wake time changed</string>
@@ -275,6 +278,8 @@
     <string name="profiles_reorder_hint">Hold a profile and drag to change the order.</string>
     <string name="profiles_start_from">Start from</string>
     <string name="profiles_delete_title">Delete %1$s?</string>
+    <string name="profiles_delete_fallback">%1$s will use the default profile, %2$s.</string>
+    <string name="profiles_delete_unscheduled">%1$s will have no scheduled profile.</string>
     <string name="profiles_delete_text">Snapshots keep a copy, so you can restore it from Settings.</string>
     <!-- A profile's one-line summary on its card. -->
     <string name="profiles_summary">Start: %1$s · Middle: %2$s · Wake-up: %3$s</string>

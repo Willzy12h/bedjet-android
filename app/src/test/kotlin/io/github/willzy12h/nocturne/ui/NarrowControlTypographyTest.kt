@@ -18,7 +18,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w320dp-h891dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NarrowControlTypographyTest {
-    private val ui = U06Fixture(U06Look.MIDNIGHT, widthDp = 320, fontScale = 2f)
+    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 320, fontScale = 2f)
     @get:Rule val rules = ui.rules
 
     private fun assertWholeWords(parent: String, text: String) {

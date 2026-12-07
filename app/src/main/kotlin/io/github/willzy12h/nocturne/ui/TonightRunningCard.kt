@@ -80,7 +80,10 @@ internal fun pendingTonightWakeChange(night: ActiveNight, status: NightStatus, r
     acceptedAlarm: ZonedDateTime?): TonightPendingWakeChange? {
     if (night.actualEnd != null || night.isNap || night.isTestRun || night.trackingManual ||
         !DeviceId.same(night.deviceId, target) || status.confidence !in setOf(Confidence.CONFIRMED, Confidence.PENDING)) return null
-    val write = night.pending?.takeIf { it.kind == ChangeKind.RETIME && it.expected == night.identity }
+    val write = night.pending?.takeIf {
+        it.expected == night.identity && (it.kind == ChangeKind.RETIME ||
+            (it.kind == ChangeKind.REAPPLY && it.requestedWake != night.wakeAt && it.requestedWake != null))
+    }
     val priorProgramme = night.confidence == Confidence.CONFIRMED ||
         (night.confidence == Confidence.PENDING && write != null)
     if (!priorProgramme) return null
@@ -100,7 +103,8 @@ private fun String?.parsedTime(): ZonedDateTime? = this?.let { runCatching { Zon
 
 @Composable
 internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runtime: RuntimeState, settings: Settings,
-    profileName: String, phoneAlarm: ZonedDateTime?, evidence: TonightRunningEvidence, now: ZonedDateTime, showReading: Boolean = true) {
+    profileName: String, phoneAlarm: ZonedDateTime?, evidence: TonightRunningEvidence, now: ZonedDateTime, showReading: Boolean = true,
+    refreshState: TonightRefreshState? = null) {
     val sameTarget = DeviceId.same(night.deviceId, settings.deviceId())
     val confidence = (status.confidence ?: night.confidence).takeIf { sameTarget } ?: Confidence.UNKNOWN
     val pendingWake = pendingTonightWakeChange(night, status, runtime, settings.deviceId(), phoneAlarm)
@@ -110,6 +114,9 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
         pendingStart -> R.string.tonight_running_start_pending
         pendingWake?.isPhoneAlarm == true -> R.string.tonight_running_alarm_pending
         pendingWake != null -> R.string.tonight_running_wake_pending
+        refreshState == TonightRefreshState.UNAVAILABLE -> R.string.tonight_refresh_unavailable
+        refreshState == TonightRefreshState.CHECKING -> R.string.tonight_refresh_checking
+        refreshState == TonightRefreshState.HOLDING -> R.string.midnight_night_programme
         current != null -> R.string.tonight_running_confirmed
         confidence == Confidence.PENDING -> R.string.tonight_state_pending
         confidence == Confidence.FAILED -> R.string.tonight_state_failed
@@ -140,7 +147,7 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
     if (pendingWake != null) {
         pendingWake.requestedWake?.let {
             TonightRunningFact(if (pendingWake.isPhoneAlarm) R.string.tonight_running_phone_alarm else R.string.tonight_running_requested_wake,
-                Format.dayClock(it))
+                if (pendingWake.isPhoneAlarm) Format.alarmDayClock(it) else Format.dayClock(it))
         }
         pendingWake.lastConfirmedPlan?.let {
             TonightRunningFact(R.string.tonight_running_last_wake, Format.dayClock(it.wake))
@@ -162,7 +169,8 @@ internal fun TonightRunningWake(night: ActiveNight, evidence: TonightRunningEvid
         night.wakeOrigin == WakeOrigin.AUTO_START -> R.string.wake_origin_auto_start
         else -> R.string.gpt12_wake_profile_fallback
     }
-    val wake = Format.dayClock(plan.wake)
+    val wake = if (!night.isNap && night.wakeOrigin == WakeOrigin.ALARM &&
+        night.wakeAt.parsedTime()?.isEqual(plan.wake) == true) Format.alarmDayClock(plan.wake) else Format.dayClock(plan.wake)
     TonightRunningFact(if (night.isNap) R.string.nap_wake else R.string.tonight_running_wake,
         if (wakeSource == null) wake else stringResource(R.string.tonight_running_wake_source, wake, stringResource(wakeSource)),
         Modifier.testTag("tonight-fixed-wake").then(if (onWake == null) Modifier else

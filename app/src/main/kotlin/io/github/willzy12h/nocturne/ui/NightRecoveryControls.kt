@@ -49,7 +49,7 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (hasMore) OutlinedButton(onClick = { more = true }) { Text(stringResource(R.string.recovery_more)) }
             if (night?.confidence == Confidence.UNKNOWN) {
-                OutlinedButton(onClick = { model.run(Command.KEEP_TRACKING) }) { Text(stringResource(R.string.runtime_command_keep_tracking)) }
+                OutlinedButton(onClick = { model.run(Command.KEEP_TRACKING) }) { Text(stringResource(R.string.recovery_track_current_run)) }
             }
             if (night != null) {
                 OutlinedButton(onClick = {
@@ -83,7 +83,7 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
             title = { Text(stringResource(R.string.recovery_stop_tracking_title)) },
             text = { Text(stringResource(R.string.stop_tracking_text)) },
             confirmButton = { TextButton(onClick = { stopTracking = null; model.runCaptured(request) }) { Text(stringResource(R.string.runtime_command_stop_tracking)) } },
-            dismissButton = { TextButton(onClick = { stopTracking = null }) { Text(stringResource(R.string.runtime_command_keep_tracking)) } },
+            dismissButton = { TextButton(onClick = { stopTracking = null }) { Text(stringResource(R.string.feature_cancel)) } },
         )
     }
 }

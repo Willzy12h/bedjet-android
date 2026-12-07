@@ -49,7 +49,8 @@
     },
     "wakeSource": {
       "useAlarm": false,
-      "defaultWakeMinute": 435
+      "defaultWakeMinute": 435,
+      "guardPhoneWake": true
     },
     "profile": {
       "id": "release-profile",
@@ -429,6 +430,7 @@
       "at": "2026-10-23T22:30Z",
       "kind": "PROBLEM",
       "title": "Connection · 夜",
+      "automaticStartSkippedBeforeRun": true,
       "text": "First line\nSecond \"line\""
     },
     "retime": {

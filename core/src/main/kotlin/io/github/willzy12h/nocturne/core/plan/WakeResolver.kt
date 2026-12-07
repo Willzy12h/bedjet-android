@@ -21,8 +21,8 @@ object WakeResolver {
      */
     fun resolve(profile: Profile, now: ZonedDateTime, alarm: ZonedDateTime?, policy: AlarmPolicy = AlarmPolicy(),
         alarmOrigin: String? = null, shortestMinutes: Int? = null): WakeChoice {
-        if (profile.wakeSource.useAlarm && policy.accept(alarm, alarmOrigin, now, shortestMinutes))
-            return WakeChoice(alarm!!, true)
+        if (profile.wakeSource.useAlarm && alarm != null && policy.accept(alarm, alarmOrigin, now, shortestMinutes) &&
+            policy.acceptsGuardedWake(alarm, profile)) return WakeChoice(alarm, true)
         return WakeChoice(nextOccurrence(profile.wakeSource.defaultWakeMinute, now.plus(MIN_NIGHT)), fromAlarm = false)
     }
 

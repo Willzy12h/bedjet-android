@@ -1,0 +1,8 @@
+<resources>
+    <string name="trace_help">A trace records alarm decisions and BedJet confirmations for up to 25 minutes. It stays in memory until deleted or for 15 minutes after stopping. Review it before saving.</string>
+    <string name="trace_start">Record a bug trace</string>
+    <string name="trace_stop">Stop recording</string>
+    <string name="trace_review">Review bug trace</string>
+    <string name="trace_delete">Delete bug trace</string>
+    <string name="trace_not_written">The reviewed trace expired. No trace content was written.</string>
+</resources>

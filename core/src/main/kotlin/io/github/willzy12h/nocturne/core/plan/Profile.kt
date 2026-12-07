@@ -69,7 +69,12 @@ data class WakeSource(
     val useAlarm: Boolean = true,
     /** Minutes after midnight, used when there is no alarm. */
     val defaultWakeMinute: Int = 7 * 60,
-)
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val guardPhoneWake: Boolean = false,
+) {
+    val usesWakeGuard get() = useAlarm && guardPhoneWake
+}
 
 @Serializable
 enum class Season { NONE, SUMMER, WINTER, SPRING_AUTUMN }

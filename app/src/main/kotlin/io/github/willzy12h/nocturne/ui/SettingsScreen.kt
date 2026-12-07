@@ -346,7 +346,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                     Text(
                         if (next == null) stringResource(R.string.settings_no_alarm)
                         else stringResource(if (next.counts) R.string.settings_next_alarm else R.string.settings_next_alarm_unused,
-                            Format.clock(next.time), io.github.willzy12h.nocturne.night.alarmSourceName(context, next.identifiedCreator)),
+                            Format.alarmClock(next.time), io.github.willzy12h.nocturne.night.alarmSourceName(context, next.identifiedCreator)),
                         color = paletteTokens.ink2, fontSize = 14.sp,
                     )
                 }
@@ -429,6 +429,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
 
         if (page == "about") Group(stringResource(R.string.settings_diagnostics_title)) {
             DiagnosticsExport(model)
+            BugTraceControls(model)
         }
 
         if (page == "about") Group(stringResource(R.string.settings_updates)) {

@@ -52,6 +52,13 @@ object Format {
     }.getOrDefault(iso)
     /** The short day name alone, in the phone's language. */
     fun shortDay(time: java.time.temporal.TemporalAccessor): String = format("EEE").format(time)
+    /** Round only the displayed phone alarm, keeping scheduling and comparisons on the original instant. */
+    fun alarmDisplayTime(time: ZonedDateTime): ZonedDateTime =
+        time.plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+
+    fun alarmClock(time: ZonedDateTime): String = clock(alarmDisplayTime(time))
+    fun alarmDayClock(time: ZonedDateTime): String = dayClock(alarmDisplayTime(time))
+
     /** The time with its UTC offset, where the zone matters: "07:00 +01:00". */
     fun clockWithOffset(time: ZonedDateTime): String = "${clock(time)} ${format("XXX").format(time)}"
 

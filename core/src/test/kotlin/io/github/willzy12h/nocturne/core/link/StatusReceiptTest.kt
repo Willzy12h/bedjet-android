@@ -46,4 +46,24 @@ class StatusReceiptTest {
         assertEquals(Mode.COOL, after.status.mode)
         assertSame(after, link.latestSourcedStatus(), "the next lookup retains this new receipt")
     }
+
+    @Test fun aFreshHeadWithCachedProgressDoesNotSatisfyFreshProgress() = runBlocking {
+        link.connect()
+        val target = "ble:AA:BB:CC:DD:EE:FF"
+        val report = requireNotNull(link.latestSourcedStatus()).copy(source = target)
+        assertNotNull(report.status.extra)
+        val boundary = report.receiptOrder
+        val cached = report.copy(receiptOrder = boundary + 1, progressReceiptOrder = boundary)
+        val head = cached.copy(status = cached.status.copy(extra = null), progressReceiptOrder = null)
+        val fresh = cached.copy(progressReceiptOrder = cached.receiptOrder)
+
+        assertTrue(ReportProgress.HEAD.accepts(head, target, boundary))
+        assertFalse(ReportProgress.WITH_PROGRESS.accepts(head, target, boundary))
+        assertTrue(ReportProgress.WITH_PROGRESS.accepts(cached, target, boundary))
+        assertFalse(ReportProgress.FRESH_PROGRESS.accepts(cached, target, boundary))
+        assertTrue(ReportProgress.FRESH_PROGRESS.accepts(fresh, target, boundary))
+        assertFalse(ReportProgress.HEAD.accepts(report, target, boundary))
+        assertFalse(ReportProgress.HEAD.accepts(fresh, "ble:00:11:22:33:44:55", boundary))
+    }
+
 }

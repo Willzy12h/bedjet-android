@@ -19,6 +19,7 @@ import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.Graph
+import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.BedJetLink
 import io.github.willzy12h.nocturne.core.link.DemoBedJet
 import io.github.willzy12h.nocturne.core.link.SourcedStatus
@@ -133,7 +134,10 @@ class WidgetCommandFeedbackTest : io.github.willzy12h.nocturne.platform.Platform
         assertEquals(Mode.COOL, demo.status.value?.mode)
     }
 
-    @Test fun offInvalidatesAReconnectedPresetAlreadyWaitingForTheCommandOwner() = runBlocking {
+    @Test fun offCancelsAReconnectedPresetAlreadyWaitingForTheCommandOwner() = runBlocking {
+        val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, QuickControlsReceiver::class.java) }
+        shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(74, info)
+        val offWidget = GlanceAppWidgetManager(app).getGlanceIdBy(74)
         val waiting = WidgetReconnect.Deferred(id, WidgetActionCallback.QUICK,
             widgetRequest(app, WidgetAction("Cool", Command.COOL)))
         val entered = CompletableDeferred<Unit>()
@@ -143,12 +147,21 @@ class WidgetCommandFeedbackTest : io.github.willzy12h.nocturne.platform.Platform
             withTimeout(5_000) { entered.await() }
             WidgetReconnect.send(app, waiting)
             withTimeout(5_000) { while (graph.actions.busy.value.queuedCount == 0) delay(5) }
-            val off = WidgetDelivery.submit(app, id, WidgetActionCallback.QUICK,
+            val off = WidgetDelivery.submit(app, offWidget, WidgetActionCallback.QUICK,
                 widgetRequest(app, WidgetAction("Off", Command.OFF)))
             release.complete(Unit)
-            withTimeout(5_000) { off.join() }
+            withTimeout(5_000) {
+                off.join()
+                while (state() == "PENDING") delay(5)
+            }
             assertEquals("Only the stop can write", 1, writes)
             assertEquals(Mode.STANDBY, demo.status.value?.mode)
+
+            val prefs = getAppWidgetState(app, PreferencesGlanceStateDefinition, id)
+            val feedback = requireNotNull(WidgetFeedback.visible(app, prefs))
+            assertEquals(WidgetFeedbackState.CANCELLED, feedback.state)
+            assertEquals(app.getString(R.string.runtime_preset_cancelled_by_stop), feedback.message)
+            assertTrue(app.getString(R.string.widget_cancelled) in displayed(prefs))
         } finally { release.complete(Unit); held.cancelAndJoin() }
     }
 

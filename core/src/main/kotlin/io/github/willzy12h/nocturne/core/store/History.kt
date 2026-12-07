@@ -2,6 +2,8 @@ package io.github.willzy12h.nocturne.core.store
 
 import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.night.AppliedProgram
+import io.github.willzy12h.nocturne.core.night.ActiveNight
+import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.plan.Block
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import java.time.ZonedDateTime
@@ -60,6 +62,21 @@ data class NightRecord(
 )
 
 object History {
+    /** A live recovery prompt needs a confirmed start and a recorded issue in the currently tracked programme. */
+    fun currentRecoveryIssue(record: NightRecord, active: ActiveNight?, selectedDevice: String?): HistoryEvent? {
+        if (active == null || selectedDevice == null || !record.bedJetRunConfirmed || record.isTestRun ||
+            active.recordId != record.id || active.confidence != Confidence.UNKNOWN || active.trackingManual ||
+            !DeviceId.same(active.deviceId, selectedDevice) || !DeviceId.same(record.deviceId, selectedDevice)
+        ) return null
+        val started = record.events.lastOrNull { it.kind == EventKind.STARTED } ?: return null
+        val startedAt = runCatching { ZonedDateTime.parse(started.at).toInstant() }.getOrNull() ?: return null
+        return record.events.asReversed().takeWhile { it.kind != EventKind.STARTED && it.kind != EventKind.RECOVERED }
+            .firstOrNull { event ->
+                event.kind == EventKind.ERROR && event.detail.isNotBlank() &&
+                    runCatching { ZonedDateTime.parse(event.at).toInstant() >= startedAt }.getOrDefault(false)
+            }
+    }
+
     /** How long nights are kept, in days, unless Settings › Sleep chooses another of [KEEP_OPTIONS]. */
     const val DEFAULT_KEEP_DAYS = 90
     val KEEP_OPTIONS = listOf(7, 30, 90, 365)

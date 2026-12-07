@@ -20,6 +20,19 @@ data class WeeklySchedule(
         return copy(profileByDay = profileByDay.filterValues { it in ids }, fallbackProfileId = fallbackProfileId?.takeIf { it in ids })
     }
 
+    /** Weekdays whose effective profile changes, with the replacement ID or null for no schedule. */
+    fun deletionImpact(profileId: String, profiles: List<Profile>): Map<DayOfWeek, String?> {
+        val before = retainingProfiles(profiles)
+        val after = before.retainingProfiles(profiles.filterNot { it.id == profileId })
+        return buildMap {
+            for (day in DayOfWeek.entries) {
+                val current = before.profileIdFor(day) ?: before.fallbackProfileId
+                val replacement = after.profileIdFor(day) ?: after.fallbackProfileId
+                if (current != replacement) put(day, replacement)
+            }
+        }
+    }
+
     companion object {
         internal fun fromLegacy(profiles: List<Profile>): WeeklySchedule {
             val assignments = buildMap {

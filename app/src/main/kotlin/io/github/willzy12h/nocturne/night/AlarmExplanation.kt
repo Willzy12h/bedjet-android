@@ -15,7 +15,7 @@ import java.time.ZonedDateTime
 import io.github.willzy12h.nocturne.ui.Format
 
 /** ELIGIBLE describes the current candidate, never proof that a running BedJet has applied it. */
-enum class AlarmReason { ELIGIBLE, NO_ALARM, UNKNOWN_SOURCE, SOURCE_NOT_ALLOWED, OUTSIDE_WINDOW, PROFILE_ALARMS_OFF, OVERRIDE, NO_PROFILE, TEST_RUN, AUTO_START,
+enum class AlarmReason { ELIGIBLE, NO_ALARM, UNKNOWN_SOURCE, SOURCE_NOT_ALLOWED, OUTSIDE_GUARDED_WAKE, OUTSIDE_WINDOW, PROFILE_ALARMS_OFF, OVERRIDE, NO_PROFILE, TEST_RUN, AUTO_START,
     /** "No alarms" is chosen in Settings: every profile uses its own wake time. */
     ALARMS_OFF }
 enum class WakeExplanationState { PREVIEW, SAVED, PENDING, FAILED, UNKNOWN, MANUAL }
@@ -65,6 +65,7 @@ data class AlarmExplanation(
                 sourceAccepted == false && alarm.creator == null -> AlarmReason.UNKNOWN_SOURCE
                 sourceAccepted == false -> AlarmReason.SOURCE_NOT_ALLOWED
                 !policy.accept(alarm.time, alarm.creator, start, shortest) -> AlarmReason.OUTSIDE_WINDOW
+                !policy.acceptsGuardedWake(alarm.time, effectiveProfile) -> AlarmReason.OUTSIDE_GUARDED_WAKE
                 else -> AlarmReason.ELIGIBLE
             }
             val targetDevice = settings.deviceId()
@@ -89,7 +90,7 @@ data class AlarmExplanation(
             }
             val canChooseWake = state == WakeExplanationState.PREVIEW || state == WakeExplanationState.SAVED
             val target = when {
-                reason in setOf(AlarmReason.OVERRIDE, AlarmReason.OUTSIDE_WINDOW) && canChooseWake -> AlarmSettingsTarget.TONIGHT_WAKE
+                reason in setOf(AlarmReason.OVERRIDE, AlarmReason.OUTSIDE_WINDOW, AlarmReason.OUTSIDE_GUARDED_WAKE) && canChooseWake -> AlarmSettingsTarget.TONIGHT_WAKE
                 // Some apps' alarms never reach Android's next-alarm slot, or reach it unnamed (seen on Honor phones).
                 reason in setOf(AlarmReason.NO_ALARM, AlarmReason.UNKNOWN_SOURCE) && canChooseWake -> AlarmSettingsTarget.MISSING_ALARM
                 reason in setOf(AlarmReason.PROFILE_ALARMS_OFF, AlarmReason.NO_ALARM) -> AlarmSettingsTarget.PROFILE_WAKE
@@ -135,8 +136,8 @@ fun alarmSourceName(context: Context, creator: String?): String = when (creator)
 
 fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = true): String {
     fun text(id: Int, vararg args: Any) = context.getString(id, *args)
-    val wake = wakeAt.clock()
-    val next = alarm?.time.clock()
+    val wake = if (wakeOrigin == WakeOrigin.ALARM) wakeAt?.let(Format::alarmClock) ?: "--:--" else wakeAt.clock()
+    val next = alarm?.time?.let(Format::alarmClock) ?: "--:--"
     val source = alarmSourceName(context, alarm?.identifiedCreator)
     // "Ask each night": the unnamed alarm isn't ignored outright, it waits for a tap.
     fun ignored(): String = if (unnamedOffer != null) text(R.string.alarm_source_unnamed_offer, next)
@@ -145,6 +146,7 @@ fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = 
         // Name the app, so a stray alarm from a calendar or reminder app is easy to place.
         AlarmReason.SOURCE_NOT_ALLOWED -> text(R.string.alarm_source_reason_other_app, source)
         AlarmReason.ALARMS_OFF -> text(R.string.alarm_source_reason_alarms_off)
+        AlarmReason.OUTSIDE_GUARDED_WAKE -> text(R.string.guard_outside_manual_window)
         AlarmReason.OUTSIDE_WINDOW -> text(if (alarm!!.time.isBefore(earliestAlarm))
             R.string.alarm_source_reason_too_soon else R.string.alarm_source_reason_too_late)
         AlarmReason.PROFILE_ALARMS_OFF -> text(R.string.alarm_source_reason_profile_off)
@@ -209,6 +211,6 @@ fun AlarmExplanation.recheckDescription(context: Context): String {
     if (state == WakeExplanationState.PREVIEW && wakeOrigin == WakeOrigin.PROFILE_DEFAULT && alarm != null)
         result = context.getString(R.string.alarm_recheck_fallback, result, wakeAt.clock())
     val found = alarm ?: return context.getString(R.string.alarm_recheck_none, result)
-    return context.getString(R.string.alarm_recheck_found, found.time.clock(), alarmSourceName(context, found.identifiedCreator),
+    return context.getString(R.string.alarm_recheck_found, Format.alarmClock(found.time), alarmSourceName(context, found.identifiedCreator),
         result)
 }

@@ -119,7 +119,7 @@ fun AlarmAppsChoices(settings: Settings, apps: List<ClockApps.App>, next: AlarmS
 
     fun toggle(app: ClockApps.App) { val (choice, chosen) = ClockApps.afterToggle(settings, shownApps, app); onChoose(choice, chosen) }
     fun hint(app: ClockApps.App): String? = when {
-        next != null && app.packageName == next.identifiedCreator -> context.getString(R.string.alarm_apps_set_next, Format.clock(next.time))
+        next != null && app.packageName == next.identifiedCreator -> context.getString(R.string.alarm_apps_set_next, Format.alarmClock(next.time))
         app.seen -> context.getString(R.string.alarm_apps_seen)
         // Found only because it asks to set alarms: it may keep them private, where Android never shows them.
         !app.clock -> context.getString(R.string.alarm_apps_requests_only)
@@ -145,7 +145,7 @@ fun AlarmAppsChoices(settings: Settings, apps: List<ClockApps.App>, next: AlarmS
         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
     next?.let {
         Text(stringResource(if (it.counts) R.string.alarm_apps_next_used else R.string.alarm_apps_next_unused,
-            Format.clock(it.time), alarmSourceName(context, it.identifiedCreator)),
+            Format.alarmClock(it.time), alarmSourceName(context, it.identifiedCreator)),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
