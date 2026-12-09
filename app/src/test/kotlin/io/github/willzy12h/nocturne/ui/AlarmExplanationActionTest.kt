@@ -32,11 +32,11 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.TimeZone
 
-/** Tests the actual Tonight callbacks; MainActivity's Settings scroll destination is an integration check. */
+/** Tests the expandable alarm row used on compact-width or large-text phones. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w320dp-h891dp-xhdpi")
 class AlarmExplanationActionTest {
-    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f)
+    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 320, fontScale = 1f)
     private val timezone = TestRule { base, _ -> object : Statement() {
         override fun evaluate() {
             val original = TimeZone.getDefault()

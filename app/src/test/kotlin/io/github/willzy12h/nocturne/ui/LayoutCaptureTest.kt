@@ -14,6 +14,7 @@ import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.plan.PlanCompiler
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -173,16 +174,23 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
         ui.capture("recovery-menu")
         compose.onNodeWithText(ui.s(R.string.recovery_recheck_alarm)).performClick()
 
-        // Hold the real command owner deterministically; never manufacture Sending from a timer.
+        // Hold a command at the owner while the already confirmed programme remains visible.
+        // Pending work must not masquerade as a change in the connection or night evidence.
+        val shownNight = requireNotNull(ui.graph.repository.activeNight.value)
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val label = ui.s(R.string.runtime_override_label)
         compose.runOnUiThread { ui.graph.scope.launch { ui.graph.actions.remote(label) { gate.await() } } }
         try {
             ui.waitUntil { ui.graph.actions.busy.value.runningLabel == label }
             captureTop("tonight-sending")
-            compose.onNodeWithTag("status-connection").assertTextEquals(ui.s(R.string.parity_status_sending))
+            assertEquals(label, ui.graph.actions.busy.value.runningLabel)
+            assertEquals(Confidence.CONFIRMED, ui.graph.actions.status.value.confidence)
+            assertEquals(shownNight.identity, ui.graph.repository.activeNight.value?.identity)
+            compose.onNodeWithTag("status-connection").assertTextEquals(ui.s(R.string.parity_status_demo))
         } finally { gate.complete(Unit) }
         ui.waitUntil { ui.graph.actions.busy.value.runningLabel == null }
+        assertEquals(Confidence.CONFIRMED, ui.graph.actions.status.value.confidence)
+        assertEquals(shownNight.identity, ui.graph.repository.activeNight.value?.identity)
 
         // A selected, explicitly released unit is a truthful offline presentation and makes no real connection.
         val adapter = compose.activity.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
@@ -198,7 +206,7 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
         }
         ui.tab("Tonight")
         captureTop("tonight-offline")
-        compose.onNodeWithTag("status-symbol-DISCONNECTED").assertExists()
+        compose.onNodeWithTag("header-readings").assertContentDescriptionEquals(ui.s(R.string.status_disconnected))
         compose.openRemote()
         compose.onNodeWithTag("remote-mode-STANDBY").assertIsNotEnabled()
     }

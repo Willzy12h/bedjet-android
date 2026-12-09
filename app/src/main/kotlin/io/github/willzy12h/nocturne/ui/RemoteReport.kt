@@ -56,6 +56,8 @@ private fun DeviceReportForTarget(model: AppViewModel, settings: Settings, visib
                     }
                     if (time != null) Text(stringResource(R.string.remote_report_age, Format.dayClock(time)))
                     else if (!settings.demoMode) Text(stringResource(R.string.remote_report_age_unavailable))
+                    HorizontalDivider()
+                    DiagnosticsExport(model, statusPreview = true)
                 }
             },
             confirmButton = { NocturneTextButton(onDismiss) { Text(stringResource(R.string.remote_close)) } },

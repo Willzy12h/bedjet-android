@@ -97,7 +97,9 @@ class ThemeDemoIsolationTest {
                 ui.graph.actions.busy.value.runningLabel == null
         }
         settleFrames()
+        ui.compose.onNodeWithTag("header-readings").performClick()
         ui.compose.onNodeWithText(ui.s(R.string.parity_status_demo)).assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
         assertEquals("Entering Demo must not brighten the held screen", io.github.willzy12h.nocturne.core.store.Palette.MIDNIGHT_INK.tokens.ink, renderedHeaderColour())
 
         settings()
@@ -114,6 +116,7 @@ class ThemeDemoIsolationTest {
             realConsent, preferences.all)
 
         ui.compose.navTab("Tonight")
+        ui.compose.onNodeWithTag("header-readings").performClick()
         ui.compose.onNodeWithText(ui.s(R.string.gpt12_exit_demo)).performScrollTo().assertIsDisplayed().performClick()
         ui.waitUntil {
             !ui.graph.repository.isDemoSession && !ui.graph.repository.settings.value.demoMode &&
@@ -161,6 +164,7 @@ class ThemeDemoIsolationTest {
         assertEquals(realConsent, preferences.all)
 
         ui.compose.navTab("Tonight")
+        ui.compose.onNodeWithTag("header-readings").performClick()
         ui.compose.onNodeWithText(ui.s(R.string.gpt12_exit_demo)).performScrollTo().performClick()
         ui.waitUntil { !ui.graph.repository.isDemoSession && ui.graph.actions.busy.value.runningLabel == null }
         settleFrames()

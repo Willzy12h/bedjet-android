@@ -14,11 +14,13 @@ class RemoteModeLimitsTest {
     private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f)
     @get:Rule val rules = ui.rules
 
-    @Test fun everyRemoteModeNamesItsModelMaximumIncludingDry() {
+    @Test fun idleModesKeepTheirLabelsWithoutGuessingAnActiveCoolMaximum() {
         ui.compose.openRemote()
         ui.waitUntil { ui.graph.link.status.value != null }
+        ui.compose.onNode(hasText("Cool") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        ui.compose.onNode(hasText("Cool") and hasText("max 31°C") and hasClickAction()).assertDoesNotExist()
         listOf("Heat" to "max 40°C", "Turbo" to "max 43°C", "Long heat" to "max 33.5°C",
-            "Cool" to "max 31°C", "Dry" to "max 31°C").forEach { (name, maximum) ->
+            "Dry" to "max 31°C").forEach { (name, maximum) ->
             ui.compose.onNode(hasText(name) and hasText(maximum) and hasClickAction()).performScrollTo().assertIsDisplayed()
         }
     }

@@ -39,6 +39,7 @@ data class AlarmExplanation(
     val target: AlarmSettingsTarget,
     /** With "Ask each night", the unnamed alarm that can be used for this night only with one tap; see [UnnamedAlarms]. */
     val unnamedOffer: ZonedDateTime? = null,
+    val usualWakeToConfirm: Boolean = false,
 ) {
     companion object {
         fun resolve(settings: Settings, profile: Profile?, now: ZonedDateTime, alarm: AlarmSource.NextAlarm?,
@@ -59,13 +60,13 @@ data class AlarmExplanation(
                 origin == WakeOrigin.OVERRIDE -> AlarmReason.OVERRIDE
                 origin == WakeOrigin.AUTO_START -> AlarmReason.AUTO_START
                 effectiveProfile == null -> AlarmReason.NO_PROFILE
-                !effectiveProfile.wakeSource.useAlarm -> AlarmReason.PROFILE_ALARMS_OFF
+                !effectiveProfile.wakeSource.useAlarm && !policy.hasGlobalProtection -> AlarmReason.PROFILE_ALARMS_OFF
                 settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE -> AlarmReason.ALARMS_OFF
                 alarm == null -> AlarmReason.NO_ALARM
                 sourceAccepted == false && alarm.creator == null -> AlarmReason.UNKNOWN_SOURCE
                 sourceAccepted == false -> AlarmReason.SOURCE_NOT_ALLOWED
                 !policy.accept(alarm.time, alarm.creator, start, shortest) -> AlarmReason.OUTSIDE_WINDOW
-                !policy.acceptsGuardedWake(alarm.time, effectiveProfile) -> AlarmReason.OUTSIDE_GUARDED_WAKE
+                !policy.acceptsGuardedWake(alarm.time, effectiveProfile, start) -> AlarmReason.OUTSIDE_GUARDED_WAKE
                 else -> AlarmReason.ELIGIBLE
             }
             val targetDevice = settings.deviceId()
@@ -100,13 +101,15 @@ data class AlarmExplanation(
             val unnamedOffer = alarm?.time?.takeIf {
                 reason == AlarmReason.UNKNOWN_SOURCE && canChooseWake &&
                     settings.unnamedAlarms == io.github.willzy12h.nocturne.core.store.UnnamedAlarms.ASK &&
-                    it.isAfter(now) && policy.inWindow(it, start, shortest)
+                    it.isAfter(now) && policy.inWindow(it, start, shortest) &&
+                    (!policy.hasGlobalProtection || policy.acceptsGuardedWake(it, effectiveProfile ?: return@takeIf false, start))
             }
             return AlarmExplanation(reason, state, wake, origin, alarm, start,
                 policy.earliest(start, shortest),
                 (night?.pending?.requestedWake ?: pendingRetime?.requestedWakeAt ?: pendingRetime?.alarmAt)?.parseTime(), sourceAccepted,
                 state == WakeExplanationState.SAVED && origin == WakeOrigin.ALARM && alarm != null && wake != null &&
-                    wake?.toInstant() == alarm?.time?.toInstant(), target, unnamedOffer)
+                    wake?.toInstant() == alarm?.time?.toInstant(), target, unnamedOffer,
+                usualWakeToConfirm = night == null && policy.hasGlobalProtection && origin == WakeOrigin.PROFILE_DEFAULT)
         }
     }
 }
@@ -153,6 +156,11 @@ fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = 
         AlarmReason.OVERRIDE -> text(R.string.alarm_source_reason_override)
         else -> error("Only a rejected candidate has an ignored-alarm description")
     })
+    if (usualWakeToConfirm && state == WakeExplanationState.PREVIEW &&
+        reason in setOf(AlarmReason.NO_ALARM, AlarmReason.ALARMS_OFF)) {
+        return text(if (reason == AlarmReason.NO_ALARM) R.string.wake_no_alarm_confirm_usual
+            else R.string.wake_alarms_off_confirm_usual, wakeAt?.let(Format::dayClock) ?: wake)
+    }
     if (state == WakeExplanationState.PREVIEW) return when (reason) {
         AlarmReason.ELIGIBLE -> text(R.string.alarm_source_used, next, source)
         AlarmReason.NO_ALARM -> text(R.string.alarm_source_no_alarm, wakeAt?.let(Format::dayClock) ?: wake)
@@ -200,6 +208,10 @@ fun AlarmExplanation.startNowDescription(context: Context, suppressAlarmDetails:
     if (state != WakeExplanationState.PREVIEW || wakeOrigin != WakeOrigin.PROFILE_DEFAULT ||
         alarm == null || wakeAt == null) return detail
     val wake = Format.dayClock(wakeAt)
+    if (usualWakeToConfirm) {
+        val prompt = context.getString(R.string.guard_confirm_time, wake)
+        return if (suppressAlarmDetails) prompt else "$detail. $prompt"
+    }
     return if (suppressAlarmDetails) context.getString(R.string.wake_profile_fallback_at, wake)
         else context.getString(R.string.alarm_recheck_fallback, detail, wake)
 }

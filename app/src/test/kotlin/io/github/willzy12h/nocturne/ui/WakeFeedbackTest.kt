@@ -78,7 +78,10 @@ class WakeFeedbackTest {
     @Test fun theNoAlarmNoteDoesNotContradictATonightOnlyWake() {
         waitFor("Start night now")
         setOverride(graph.now().plusHours(8))
-        waitFor(s(R.string.alarm_row_tonight))
+        waitFor(s(R.string.wake_origin_override))
+        compose.onNodeWithTag("tonight-wake-source").performClick()
+        compose.onNodeWithText(s(R.string.wake_details)).assertExists()
+        assertTrue(has("Tonight-only wake", substring = true))
         assertFalse(has(s(R.string.alarm_row_missing)))
     }
 

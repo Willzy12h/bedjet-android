@@ -34,7 +34,7 @@ import java.time.ZonedDateTime
 /** Recovery stays available without a running night, including release to another phone. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: NightGuard, now: ZonedDateTime) {
+fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: NightGuard, now: ZonedDateTime, showIdleResume: Boolean = true) {
     val runtime by model.runtime.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
     val offer = runtime.resumeOffer?.takeIf { candidate ->
@@ -69,7 +69,7 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
                     captureResume(true)?.let { request -> guard.resume(resumeSaved) { model.runCaptured(request) } }
                 }) { Text(stringResource(R.string.recovery_resume_programme)) }
             }
-            if (night == null && offer != null) {
+            if (night == null && offer != null && (showIdleResume || offer.night.isNap)) {
                 OutlinedButton(onClick = { captureResume(false)?.let { model.runCaptured(it) } }) { Text(stringResource(R.string.recovery_resume_previous)) }
             }
             // A night replaced by this one can still be resumed while its offer lasts.
@@ -96,4 +96,30 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
             dismissButton = { TextButton(onClick = { stopTracking = null }) { Text(stringResource(R.string.feature_cancel)) } },
         )
     }
+}
+
+
+/** Capture the exact offer being shown, including its wake/expiry and command generation. */
+@Composable
+internal fun TonightResumeAction(model: AppViewModel, guard: NightGuard, now: ZonedDateTime) {
+    val runtime by model.runtime.collectAsStateWithLifecycle()
+    val settings by model.settings.collectAsStateWithLifecycle()
+    val offer = runtime.resumeOffer?.takeIf {
+        eligibleTonightResume(it, settings.deviceId(), runtime.generation, now)
+    } ?: return
+    val title = stringResource(R.string.tonight_resume_night)
+    TextButton(onClick = {
+        val request = CommandRequest(Command.RESUME, null, offer.night.deviceId, expected = null,
+            requireIdentity = true, reviewedResumeOffer = resumeOfferHash(offer))
+        guard.resume(title) { model.runCaptured(request) }
+    }) { Text(title) }
+}
+
+internal fun eligibleTonightResume(offer: io.github.willzy12h.nocturne.core.night.ResumeOffer, target: String?,
+    generation: Long, now: ZonedDateTime): Boolean {
+    val night = offer.night
+    return !night.isNap && !night.isQuickPreset && !night.isTestRun && night.deviceId == target &&
+        offer.commandVersion == generation && night.confidence == Confidence.CONFIRMED && night.pending == null &&
+        runCatching { now.isBefore(ZonedDateTime.parse(offer.expiresAt)) &&
+            now.isBefore(ZonedDateTime.parse(night.wakeAt)) }.getOrDefault(false)
 }

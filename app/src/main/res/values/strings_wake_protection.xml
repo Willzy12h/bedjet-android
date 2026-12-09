@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wake_protection">Wake protection</string>
+    <string name="wake_protection_setup">Set up wake protection</string>
+    <string name="wake_protection_disable">Turn off wake protection</string>
+    <string name="wake_protection_intro">Check the next phone alarm against one usual wake window for all programmes. If it falls outside the window or no alarm is reported, confirm your usual wake or set a time.</string>
+    <string name="wake_every_day">Every waking day</string>
+    <string name="wake_day_help">These are waking days. Sunday bedtime uses Monday’s rule.</string>
+    <string name="wake_rule_summary">%1$s · %2$s to %3$s</string>
+    <string name="wake_use_default">Uses default</string>
+    <string name="wake_use_default_action">Use default</string>
+    <string name="wake_usual">Usual wake</string>
+    <string name="wake_no_alarm_confirm_usual">Android reported no next alarm. Confirm your usual wake at %1$s to use it.</string>
+    <string name="wake_alarms_off_confirm_usual">Phone alarms are off. Confirm your usual wake at %1$s to use it.</string>
+    <string name="wake_earliest">Earliest eligible wake</string>
+    <string name="wake_latest">Latest eligible wake</string>
+    <string name="wake_adopt_legacy">Your protected programmes have different usual wakes. Choose which one to use as the starting point for the shared rule.</string>
+    <string name="wake_adopt_profile">%1$s · %2$s</string>
+    <string name="wake_save_enable">Save and enable</string>
+    <string name="wake_not_now">Not now</string>
+    <string name="wake_save">Save</string>
+    <string name="wake_window_order">Choose an end after the start on the waking day.</string>
+    <string name="wake_invalid_window">Choose an increasing window that contains the usual wake.</string>
+    <string name="wake_temporary_window">Tonight-only window</string>
+    <string name="wake_exact_time">Exact wake time</string>
+    <string name="wake_keyboard">Enter with keyboard</string>
+    <string name="wake_dial">Use clock dial</string>
+    <string name="wake_details">Wake details</string>
+    <string name="wake_tonight_heading">Tonight</string>
+    <string name="wake_retained">Wake retained from the stopped night</string>
+    <string name="wake_plan_new">Plan a new night</string>
+    <string name="wake_end_stopped">End stopped night</string>
+    <string name="wake_stopped_ended">Stopped night ended</string>
+    <string name="diagnostics_copy_clipboard">Copy to clipboard</string>
+    <string name="diagnostics_save_txt">Save as .txt</string>
+    <string name="tonight_nap_edit">Edit</string>
+    <string name="tonight_nap_minutes">%1$d min</string>
+    <string name="tonight_resume_night">Resume night</string>
+    <string name="wake_alarm_settings">Phone alarm settings</string>
+    <string name="wake_use_reported_once">Use reported wake tonight</string>
+</resources>

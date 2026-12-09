@@ -126,6 +126,8 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false) 
     val shown = snapshot.visible(settings, forced)
     // The alarm choice stays on the card until the person makes it, even once the phone checks are done.
     val alarmPending = !settings.demoMode && !settings.alarmAppsChosen
+    var wakeSetup by remember { mutableStateOf(false) }
+    if (wakeSetup) WakeProtectionSetup(model) { wakeSetup = false }
     var choosingAlarmApps by remember { mutableStateOf(false) }
     if (choosingAlarmApps) AlarmAppsDialog(model, onDismiss = { choosingAlarmApps = false })
     // Android 16+: the one-time "Allow" that lets the BedJet coming into range wake the widget.
@@ -224,6 +226,8 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false) 
                     }
                 }
             }
+            if (firstRun && settings.validWakeProtection() == null)
+                TextButton(onClick = { wakeSetup = true }) { Text(stringResource(R.string.wake_protection_setup)) }
             if (presencePending || forced) WidgetPresenceRow(inSetup = true, onChanged = { refresh++ })
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (forced) TextButton(onClick = model::closeSetupChecklist) { Text(stringResource(R.string.uat_setup_done)) }

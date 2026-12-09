@@ -12,7 +12,7 @@
     <string name="remote_boost_first">First · %1$s</string>
     <string name="remote_boost_then">Then · %1$s</string>
     <string name="remote_boost_finish">Then · Off</string>
-    <string name="remote_device_report">BedJet report</string>
+    <string name="remote_device_report">BedJet status</string>
     <string name="remote_report_target">Reported target · %1$s</string>
     <string name="remote_report_age">Last report · %1$s</string>
     <string name="remote_step_c">0.5°C</string>

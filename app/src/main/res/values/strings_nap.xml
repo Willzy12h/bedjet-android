@@ -52,5 +52,4 @@
     <string name="nap_choose_end">Choose an end time.</string>
     <string name="nap_far_alarm">That alarm is more than 10 hours after the start. Choose a later start or an earlier alarm.</string>
     <string name="nap_far_end">That end time is more than 10 hours after the start. Choose an earlier end.</string>
-    <string name="nap_compact">Quick nap · %1$s</string>
 </resources>

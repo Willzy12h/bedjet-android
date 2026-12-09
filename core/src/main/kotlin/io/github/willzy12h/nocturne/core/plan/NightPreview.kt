@@ -26,7 +26,29 @@ class AlarmPolicy(private val settings: Settings = Settings()) {
     }
     fun accept(alarm: ZonedDateTime?, origin: String?, nightStart: ZonedDateTime, shortestMinutes: Int? = null): Boolean =
         alarm != null && acceptsSource(origin) && inWindow(alarm, nightStart, shortestMinutes)
-    fun acceptsGuardedWake(alarm: ZonedDateTime, profile: Profile): Boolean {
+    val hasGlobalProtection: Boolean get() = settings.validWakeProtection() != null
+
+    fun usualWake(start: ZonedDateTime): ZonedDateTime? {
+        val date = settings.wakingDate(start)
+        val minute = settings.validWakeProtection()?.rule(date.dayOfWeek)?.usualMinute ?: return null
+        return date.atStartOfDay().plusMinutes(minute.toLong()).atZone(start.zone)
+    }
+
+    fun requiresWakeConfirmation(profile: Profile): Boolean =
+        settings.validWakeProtection() != null || profile.wakeSource.usesWakeGuard
+
+    fun acceptsGuardedWake(alarm: ZonedDateTime, profile: Profile, start: ZonedDateTime? = null): Boolean {
+        settings.validWakeProtection()?.let { protection ->
+            val at = start ?: return false
+            val date = settings.wakingDate(at)
+            val local = alarm.withZoneSameInstant(at.zone)
+            if (local.toLocalDate() != date) return false
+            val rule = protection.rule(date.dayOfWeek)
+            val temporary = settings.wakeWindow(at)
+            val first = date.atStartOfDay().plusMinutes((temporary?.firstMinute ?: rule.firstMinute).toLong())
+            val last = date.atStartOfDay().plusMinutes((temporary?.lastMinute ?: rule.lastMinute).toLong())
+            return local.toLocalDateTime() in first..last
+        }
         if (!profile.wakeSource.usesWakeGuard) return true
         val day = alarm.toLocalDate()
         return (-1L..1L).any { shift ->
@@ -53,7 +75,7 @@ object NightPreview {
         val overrideTime = override?.let { ZonedDateTime.parse(it.wakeAt) }?.takeIf { it.isAfter(now) }
         val wake = if (overrideTime != null) WakeChoice(overrideTime, false, WakeOrigin.OVERRIDE)
             else WakeResolver.resolve(profile, windowStart, alarm, AlarmPolicy(settings), alarmOrigin)
-        if (profile.wakeSource.usesWakeGuard && overrideTime == null && !wake.fromAlarm)
+        if (AlarmPolicy(settings).requiresWakeConfirmation(profile) && overrideTime == null && !wake.fromAlarm)
             return Preview(null, wake, NightDurationProblem.CONFIRM_WAKE.name, NightDurationProblem.CONFIRM_WAKE)
         val length = Duration.between(windowStart, wake.time)
         if (!wake.time.isAfter(now) || length < WakeResolver.MIN_NIGHT || length > WakeResolver.MAX_NIGHT) {

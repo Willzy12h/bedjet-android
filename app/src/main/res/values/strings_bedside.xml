@@ -2,7 +2,6 @@
     <string name="bedside_air">Air</string>
     <string name="bedside_room">Room</string>
     <string name="bedside_missing">—</string>
-    <string name="bedside_readings_unavailable">Air and room temperatures unavailable</string>
     <string name="bedside_stage_breakdown">Stage breakdown</string>
     <string name="bedside_running_step">Running · Step %1$d of %2$d</string>
     <string name="bedside_stage_off_until">Fan off until %1$s</string>

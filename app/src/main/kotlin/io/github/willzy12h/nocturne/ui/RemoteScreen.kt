@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.LinkState
 import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.core.protocol.remoteTemperatureRange
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.NightActions.Command
 
@@ -88,7 +89,9 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
                                     val name = modeName(mode)
                                     val what = stringResource(R.string.guard_switch_to, name)
                                     RemoteModeTile(mode, confirmed && s?.mode == mode, canRequest && (!busy || mode == Mode.STANDBY), settings.fahrenheit,
-                                        Modifier.weight(1f).fillMaxHeight()) {
+                                        Modifier.weight(1f).fillMaxHeight(),
+                                        liveCoolMax = s?.takeIf { it.mode == Mode.COOL }
+                                            ?.remoteTemperatureRange(confirmed)?.last) {
                                         if (mode == Mode.STANDBY) off() else {
                                             val captured = captureRemoteTemporary(model.graph, mode, s.takeIf { confirmed })
                                             if (captured.request.deviceId == device) guard.confirm(what, captured) {
@@ -108,7 +111,7 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
             RemoteCard(stringResource(R.string.remote_fine_adjustments)) {
                 if (!confirmed) Text(stringResource(R.string.remote_stale_controls), color = tokens.ink2,
                     style = MaterialTheme.typography.bodyMedium)
-                RemoteAdjustments(model, s, device, night?.identity, settings.fahrenheit, canControl && (night?.trackingManual != false))
+                RemoteAdjustments(model, s, device, night?.identity, settings.fahrenheit, canControl && (night?.trackingManual != false), current = confirmed)
             }
             RemoteRunDuration(model, s, device, canControl, guard)
             if (s.extra?.notification == 1) {
@@ -149,7 +152,7 @@ internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null,
 }
 
 @Composable
-internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fahrenheit: Boolean, modifier: Modifier, editor: Boolean = false, onClick: () -> Unit) {
+internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fahrenheit: Boolean, modifier: Modifier, editor: Boolean = false, liveCoolMax: Int? = null, onClick: () -> Unit) {
     val tokens = paletteTokens
     val colour = tokens.modeTileInk(mode)
     val alpha = if (enabled) 1f else .6f
@@ -160,7 +163,8 @@ internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fah
         Icon(painterResource(modeIcon(mode)), null, Modifier.size(24.dp), tint = tokens.visible(colour).copy(alpha = alpha))
         Text(if (editor) quickStepName(mode) else modeName(mode), color = tokens.ink.copy(alpha = alpha), style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-        if (!editor && mode.usesFan) Text(stringResource(R.string.ux_mode_max, tempText(mode.temperatureRange.last, fahrenheit)),
+        val maximum = if (mode == Mode.COOL) liveCoolMax else mode.temperatureRange.last
+        if (!editor && mode.usesFan && maximum != null) Text(stringResource(R.string.ux_mode_max, tempText(maximum, fahrenheit)),
             style = MaterialTheme.typography.labelSmall, color = tokens.ink2.copy(alpha = alpha), textAlign = TextAlign.Center)
     }
 }

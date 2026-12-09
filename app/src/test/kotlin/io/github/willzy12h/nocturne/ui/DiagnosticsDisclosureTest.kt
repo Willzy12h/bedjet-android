@@ -3,6 +3,7 @@ package io.github.willzy12h.nocturne.ui
 import io.github.willzy12h.nocturne.writableTestDocument
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -148,6 +149,41 @@ class DiagnosticsDisclosureTest {
             ui.waitUntil { output.size() > 0 }
             assertTrue(reviewed.toByteArray(Charsets.UTF_8).contentEquals(output.toByteArray()))
         }
+    }
+
+    @Test fun bedJetStatusCopiesAndSavesTheSameReviewedSnapshot() {
+        ui.compose.onNodeWithTag("header-readings").performClick()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_device_report)).assertIsDisplayed()
+        ui.control(ui.s(R.string.settings_diagnostics_export)).performClick()
+        val marker = "diagnostics-preview-content"
+        ui.waitUntil { ui.compose.onAllNodesWithTag(marker).fetchSemanticsNodes().isNotEmpty() }
+        val reviewed = ui.compose.onNodeWithTag(marker).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        assertTrue("alarmAt" !in Json.parseToJsonElement(reviewed).jsonObject.getValue("alarm").jsonObject)
+        ui.compose.onNodeWithTag("diagnostics-copy").performClick()
+        val clipboard = ui.compose.activity.getSystemService(ClipboardManager::class.java)
+        ui.compose.runOnIdle {
+            val clip = requireNotNull(clipboard.primaryClip)
+            assertEquals(reviewed, clip.getItemAt(0).text.toString())
+            assertTrue(clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true)
+        }
+        ui.compose.onNodeWithTag("diagnostics-save").performClick()
+        val request = requireNotNull(shadowOf(ui.compose.activity).nextStartedActivityForResult)
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.intent.action)
+        assertEquals("text/plain", request.intent.type)
+        val uri = writableTestDocument("reviewed-status.txt")
+        val output = ByteArrayOutputStream()
+        val graph = ui.graph
+        shadowOf(graph.context.contentResolver).registerOutputStream(uri, output)
+        ui.compose.activityRule.scenario.recreate()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_device_report)).assertIsDisplayed()
+        ui.compose.onNodeWithTag(marker).assertDoesNotExist()
+        ui.compose.runOnUiThread {
+            graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(8))
+            assertTrue(ui.compose.activity.activityResultRegistry.dispatchResult(request.requestCode,
+                android.app.Activity.RESULT_OK, Intent().setData(uri)))
+        }
+        ui.waitUntil { output.size() > 0 }
+        assertEquals(reviewed, output.toString(Charsets.UTF_8))
     }
 
     private companion object {

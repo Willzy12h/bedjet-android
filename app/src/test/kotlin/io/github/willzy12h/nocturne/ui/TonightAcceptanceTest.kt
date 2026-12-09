@@ -41,8 +41,10 @@ class TonightAcceptanceTest {
         val graph = fixture.graph
         graph.clock = fixedClock
         runBlocking {
+            val checksAlarm = listOf("explicitTonightOverride", "tooSoon", "tooLate", "noAlarm")
+                .any { description.methodName.startsWith(it) }
             val profile = graph.repository.tonightsProfile()!!.let {
-                it.copy(wakeSource = it.wakeSource.copy(useAlarm = false, defaultWakeMinute = 7 * 60))
+                it.copy(wakeSource = it.wakeSource.copy(useAlarm = checksAlarm, defaultWakeMinute = 7 * 60))
             }
             graph.repository.saveProfile(profile)
             graph.repository.updateSettings { it.chooseTonight(profile.id, graph.now()).copy(tonightOverride = null) }
@@ -151,28 +153,33 @@ class TonightAcceptanceTest {
         assertEquals("2026-10-23T07:00Z", ui.graph.repository.activeNight.value!!.wakeAt)
     }
 
+    private fun openWakeDetails(source: Int) {
+        ui.compose.onNodeWithTag("tonight-wake-source").assertTextContains(ui.s(source)).performClick()
+        ui.compose.onNode(hasText(ui.s(R.string.wake_details)) and hasAnyAncestor(isDialog())).assertExists()
+    }
+
     @Test fun noAlarmShowsTheProfileWakeTimeWithOneExplanation() {
         ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
-        ui.compose.openTonightDetail()
-        ui.checkLayout(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake explanation").assertTextContains("Using your profile wake", substring = true)
+        openWakeDetails(R.string.wake_origin_profile)
+        ui.compose.onNodeWithText("Using profile wake", substring = true).assertExists()
     }
 
     @Test fun explicitTonightOverrideWinsOverAnAcceptedPhoneAlarm() {
         ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("06:45", substring = true)
-        ui.compose.openTonightDetail()
-        ui.compose.onNodeWithTag("tonight-alarm-row").assertTextContains("Tonight-only wake", substring = true)
+        openWakeDetails(R.string.wake_origin_override)
+        ui.compose.onNode(hasText("Tonight-only wake", substring = true) and hasAnyAncestor(isDialog())).assertExists()
     }
 
     @Test fun tooSoonPhoneAlarmShowsTheWindowFallback() {
         ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
-        ui.compose.openTonightDetail()
-        ui.checkLayout(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake explanation").assertTextContains("Using your profile wake", substring = true)
+        openWakeDetails(R.string.wake_origin_profile)
+        ui.compose.onNodeWithText(ui.s(R.string.alarm_source_reason_too_soon), substring = true).assertExists()
     }
 
     @Test fun tooLatePhoneAlarmShowsTheWindowFallback() {
         ui.compose.onNodeWithTag("tonight-hero-wake").assertTextContains("07:00", substring = true)
-        ui.compose.openTonightDetail()
-        ui.checkLayout(ui.compose.onNodeWithTag("tonight-alarm-row"), "Wake explanation").assertTextContains("Using your profile wake", substring = true)
+        openWakeDetails(R.string.wake_origin_profile)
+        ui.compose.onNodeWithText(ui.s(R.string.alarm_source_reason_too_late), substring = true).assertExists()
     }
 
     @Test fun profilesUseTheReadableSimpleTimelineEvenWhenTheCurveStyleIsSaved() {

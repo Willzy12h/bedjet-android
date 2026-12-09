@@ -152,3 +152,11 @@ data class DeviceStatus(
     val fanPercent: Int get() = (fanStep + 1) * 5
     val isRunning: Boolean get() = mode != Mode.STANDBY
 }
+
+/** Limits from the selected unit's current report, in protocol half-degrees Celsius. */
+fun DeviceStatus.remoteTemperatureRange(current: Boolean): IntRange? {
+    if (!current || !isRunning || !mode.usesTemperature) return null
+    val supported = mode.temperatureRange
+    return (maxOf(supported.first, minTemperature)..minOf(supported.last, maxTemperature))
+        .takeUnless { it.isEmpty() }
+}

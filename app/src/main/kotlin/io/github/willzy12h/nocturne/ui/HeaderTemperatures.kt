@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,25 +33,44 @@ internal fun HeaderTemperatures(model: AppViewModel, onClick: () -> Unit) {
     val link by model.linkState.collectAsStateWithLifecycle()
     val live by model.hasLiveStatus.collectAsStateWithLifecycle()
     val recent by model.readingFresh.collectAsStateWithLifecycle()
+    val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
+    val released by model.graph.sessions.released.collectAsStateWithLifecycle()
     val current = reading.takeIf { remoteReportIsCurrent(link, live, settings.demoMode, recent) }
     val missing = stringResource(R.string.bedside_missing)
     val air = current?.let { tempText(it.actualTemperature, settings.fahrenheit) } ?: missing
     val room = current?.let { tempText(it.ambientTemperature, settings.fahrenheit) } ?: missing
-    val spoken = if (current == null) stringResource(R.string.bedside_readings_unavailable)
+    val connection = headerConnection(settings.demoMode, settings.targetDevice != null, released,
+        bluetoothOff, link, current != null)
+    val spoken = if (current == null) stringResource(connection.text)
         else stringResource(R.string.remote_air_room, air, room)
     Row(Modifier.heightIn(min = 48.dp).nocturneFocusRing().clickable(role = Role.Button,
         onClickLabel = stringResource(R.string.remote_device_report), onClick = onClick)
         .testTag("header-readings").semantics { contentDescription = spoken }.padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        HeaderReading(stringResource(R.string.bedside_air), air)
-        HeaderReading(stringResource(R.string.bedside_room), room)
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val airLabel = stringResource(R.string.bedside_air)
+        val roomLabel = stringResource(R.string.bedside_room)
+        val valueStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+        val labelStyle = MaterialTheme.typography.labelMedium
+        val fullValue = tempText(255, settings.fahrenheit).replace(Regex("[0-9]"), "8")
+        val measure = rememberTextMeasurer()
+        val width = with(LocalDensity.current) {
+            maxOf(measure.measure(fullValue, valueStyle).size.width,
+                measure.measure(airLabel, labelStyle).size.width, measure.measure(roomLabel, labelStyle).size.width).toDp() + 1.dp
+        }
+        val indicator = when (connection) {
+            HeaderConnection.DISCONNECTED, HeaderConnection.BLUETOOTH_OFF -> paletteTokens.visible(paletteTokens.bad)
+            else -> connectionSymbolColour(connection, paletteTokens)
+        }
+        Dot(indicator, sizeDp = 7)
+        HeaderReading(airLabel, air, Modifier.width(width), valueStyle)
+        HeaderReading(roomLabel, room, Modifier.width(width), valueStyle)
     }
 }
 
 @Composable
-private fun HeaderReading(name: String, value: String) {
-    Column(Modifier.clearAndSetSemantics { }) {
+private fun HeaderReading(name: String, value: String, modifier: Modifier, style: androidx.compose.ui.text.TextStyle) {
+    Column(modifier.clearAndSetSemantics { }, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(name, color = paletteTokens.ink2, style = MaterialTheme.typography.labelMedium)
-        Text(value, color = paletteTokens.ink, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+        Text(value, color = paletteTokens.ink, style = style, maxLines = 1, softWrap = false)
     }
 }

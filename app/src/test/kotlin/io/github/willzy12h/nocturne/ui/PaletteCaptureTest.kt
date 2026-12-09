@@ -136,7 +136,7 @@ class PaletteCaptureTest {
                 ui.compose.onNodeWithText(switch).assertDoesNotExist()
             }
             ui.tab("Tonight")
-            ui.compose.onNodeWithTag("status-header").performScrollTo()
+            ui.compose.onNodeWithTag("header-readings").assertIsDisplayed()
             capture("p8-${palette.name.lowercase()}-tonight")
             ui.compose.onNodeWithTag("quick-nap-options").performScrollTo()
             capture("p8-${palette.name.lowercase()}-quick-nap")

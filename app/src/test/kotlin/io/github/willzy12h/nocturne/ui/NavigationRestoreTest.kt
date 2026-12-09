@@ -299,7 +299,8 @@ class NavigationRestoreTest {
         renameDraft("Disposable demo draft")
         openTonight()
         compose.onNodeWithText("Resume editing draft").assertExists()
-        compose.onNodeWithText("Exit demo").performClick()
+        compose.onNodeWithTag("header-readings").performClick()
+        compose.onNodeWithText("Exit demo").performScrollTo().performClick()
         compose.waitUntil(5_000) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
             !graph.repository.settings.value.demoMode

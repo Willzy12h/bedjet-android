@@ -25,7 +25,7 @@ class StatusHeaderLargeTextTest {
         assertNull(ui.model.status.value)
         val readings = ui.compose.onNodeWithTag("header-readings")
         ui.checkControl(readings, "Temperature report", scroll = false)
-        readings.assertContentDescriptionEquals(ui.s(io.github.willzy12h.nocturne.R.string.bedside_readings_unavailable))
+        readings.assertContentDescriptionEquals(ui.s(io.github.willzy12h.nocturne.R.string.status_disconnected))
             .performClick()
         ui.compose.onNodeWithText(ui.s(io.github.willzy12h.nocturne.R.string.remote_device_report)).assertIsDisplayed()
     }

@@ -4,14 +4,11 @@
     <string name="midnight_chart_step">%1$s, %2$s, %3$d%% fan, %4$s–%5$s</string>
     <string name="midnight_night_programme">Night programme</string>
     <string name="midnight_planned_programme">Planned programme</string>
-    <string name="midnight_wake_target">Wake target</string>
-    <string name="midnight_stage_unknown">Current stage unknown</string>
     <string name="midnight_morning_recap">Morning recap</string>
     <string name="midnight_good_morning">Good morning</string>
     <string name="midnight_no_standby">No standby report recorded</string>
     <string name="midnight_view_history">View history</string>
     <string name="midnight_overnight_activity">Overnight activity</string>
-    <string name="midnight_time_source">%1$s · %2$s</string>
     <string name="midnight_show_recap">Show Morning recap</string>
     <string name="midnight_hide_recap">Hide Morning recap</string>
     <string name="midnight_report_gap">Report gap</string>
