@@ -59,7 +59,7 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         if (current.key != candidate.key || current.profile != candidate.profile ||
             current.automatic?.fingerprint != candidate.automatic?.fingerprint || settings.deviceId() != candidate.device) return false
         val alarm = AlarmSource.describe(graph.context, settings)
-        val guardedAlarm = candidate.profile.wakeSource.usesWakeGuard && candidate.automatic?.wakeSource == AutoStartWakeSource.ALARM
+        val guardedAlarm = io.github.willzy12h.nocturne.core.plan.AlarmPolicy(settings).requiresWakeConfirmation(candidate.profile) && candidate.automatic?.wakeSource == AutoStartWakeSource.ALARM
         val override = settings.resolveWakeOverride(now).takeUnless { guardedAlarm }
             ?: candidate.automatic?.wakeAt?.let { TonightOverride(it.toString(), now.toString()) }
         val preview = NightPreview.forStartNow(candidate.profile, now, alarm?.time, override, settings, alarm?.creator, candidate.automatic?.startAt)

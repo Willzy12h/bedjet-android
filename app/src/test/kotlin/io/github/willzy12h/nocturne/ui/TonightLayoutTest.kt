@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.store.Settings
+import io.github.willzy12h.nocturne.core.plan.WakeProtection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -46,22 +47,43 @@ class TonightLayoutTest {
 
     @Test fun openingDeviceReportFromTonightLeavesTheBedJetIdle() {
         val initialMode = ui.graph.link.status.value?.mode
-        ui.compose.onNodeWithTag("status-header").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("header-readings").assertHasClickAction().assertIsDisplayed().performClick()
         ui.compose.onNodeWithText(ui.s(R.string.remote_device_report)).assertIsDisplayed()
         ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
         assertEquals(initialMode, ui.graph.link.status.value?.mode)
         assertNull(ui.graph.actions.busy.value.runningLabel)
     }
 
-    @Test fun wakeScrollsWithTheHeroAndRemainsReachable() {
-        val wake = ui.compose.onNodeWithTag("tonight-fixed-wake").performScrollTo()
-        val before = wake.getUnclippedBoundsInRoot()
-        ui.compose.onNodeWithTag("tonight-content").performTouchInput { swipeUp() }
-        assertNotEquals("The compact card belongs to the scroll content", before, wake.getUnclippedBoundsInRoot())
-        ui.checkControl(wake, "Wake picker").performClick()
+    @Test fun collapsedHomeFitsAndWakeRemainsReachableWhenDetailsScroll() {
+        val content = ui.compose.onNodeWithTag("tonight-content")
+        val wake = ui.compose.onNodeWithTag("tonight-fixed-wake")
+        val collapsed = wake.getUnclippedBoundsInRoot()
+        content.performTouchInput { swipeUp() }
+        assertEquals("The collapsed reference home should fit without scrolling", collapsed, wake.getUnclippedBoundsInRoot())
+        ui.compose.openTonightDetail()
+        val scrolledWake = ui.compose.onNodeWithTag("tonight-fixed-wake").performScrollTo()
+        val before = scrolledWake.getUnclippedBoundsInRoot()
+        content.performTouchInput { swipeUp() }
+        assertNotEquals("The expanded card belongs to the scroll content", before, scrolledWake.getUnclippedBoundsInRoot())
+        ui.checkControl(scrolledWake, "Wake picker").performClick()
         val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
         assertTrue(dialog is android.app.TimePickerDialog && dialog.isShowing)
         ui.compose.runOnUiThread { dialog.dismiss() }
+    }
+
+    @Test fun usualWakeIsLabelledAndRequiresConfirmationBeforeStart() {
+        val policy = WakeProtection.fromUsualWake(7 * 60 + 15)
+        ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.copy(wakeProtection = policy) } } }
+        val start = ui.compose.onNodeWithText(ui.s(R.string.tonight_choose_wake_and_start))
+        start.assertIsDisplayed()
+        ui.compose.onNodeWithTag("tonight-wake-source").assertTextContains(ui.s(R.string.wake_usual)).performClick()
+        val time = Format.dayClock(ui.model.startPreview(requireNotNull(ui.model.tonightsProfile())).wake.time)
+        ui.compose.onNodeWithText(ui.s(R.string.wake_no_alarm_confirm_usual, time)).assertExists()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
+        start.performClick()
+        ui.compose.onNode(hasText(ui.s(R.string.guard_confirm_time, time)) and hasAnyAncestor(isDialog())).assertExists()
+        assertNull(ui.graph.repository.activeNight.value)
+        assertNull(ui.graph.repository.settings.value.tonightOverride)
     }
 
     @Test fun detailExpansionSurvivesActivityRecreationAndCanCollapseAgain() {
@@ -99,7 +121,7 @@ class TonightLayoutTest {
             ",\"tonightSectionOrder\":[\"connection\",\"connection\",\"unknown\"]}")
         runBlocking { ui.graph.repository.updateSettings { malformed } }
         tab(R.string.tab_settings); tab(R.string.tab_tonight)
-        ui.compose.onAllNodesWithTag("status-header").assertCountEquals(1)
+        ui.compose.onAllNodesWithTag("header-readings").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("tonight-card").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("tonight-fixed-wake").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("quick-nap-start").assertCountEquals(1)

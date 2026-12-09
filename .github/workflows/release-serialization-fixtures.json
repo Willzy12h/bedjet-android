@@ -156,7 +156,25 @@
         { "mode": "COOL", "temperature": 44, "fanPercent": 30, "minutes": 30 }
       ]
     },
+    "wakingDayRule": {
+      "usualMinute": 420,
+      "firstMinute": 390,
+      "lastMinute": 480
+    },
+    "wakeProtection": {
+      "default": { "$ref": "wakingDayRule" },
+      "days": {
+        "MONDAY": { "usualMinute": 450, "firstMinute": 420, "lastMinute": 510 }
+      }
+    },
+    "tonightWakeWindow": {
+      "wakingDate": "2026-10-24",
+      "firstMinute": 390,
+      "lastMinute": 495
+    },
     "settings": {
+      "wakeProtection": { "$ref": "wakeProtection" },
+      "tonightWakeWindow": { "$ref": "tonightWakeWindow" },
       "stageBarsByDuration": true,
       "tonightStageFans": { "$ref": "stageFans" },
       "customPresets": [{ "$ref": "customPreset" }],
@@ -563,6 +581,7 @@
       }
     },
     "active": {
+      "wakeLocked": true,
       "recordId": "release-night",
       "profileId": "release-profile",
       "startedAt": "2026-10-23T22:30Z",
@@ -741,6 +760,16 @@
       {
         "$ref": "tonightChoice"
       }
+    ],
+    "io.github.willzy12h.nocturne.core.plan.TonightWakeWindow": [
+      { "$ref": "tonightWakeWindow" }
+    ],
+    "io.github.willzy12h.nocturne.core.plan.WakeProtection": [
+      { "$ref": "wakeProtection" },
+      { "default": { "$ref": "wakingDayRule" } }
+    ],
+    "io.github.willzy12h.nocturne.core.plan.WakingDayRule": [
+      { "$ref": "wakingDayRule" }
     ],
     "io.github.willzy12h.nocturne.core.plan.TonightOverride": [
       {

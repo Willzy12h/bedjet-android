@@ -55,7 +55,7 @@ class RedesignPaletteConsentTest {
 
     private fun headerColour(): Color {
         val layouts = mutableListOf<TextLayoutResult>()
-        ui.compose.onNodeWithTag("status-connection", useUnmergedTree = true)
+        ui.compose.onNodeWithText(ui.s(R.string.bedside_air), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         return layouts.single().layoutInput.style.color
     }

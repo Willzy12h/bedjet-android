@@ -3,6 +3,9 @@ package io.github.willzy12h.nocturne.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +44,7 @@ internal fun LakePanel(dawn: Boolean = false, compact: Boolean = false, content:
     val tokens = paletteTokens
     val shape = RoundedCornerShape(20.dp)
     val shade = if (tokens.dark) Color(0xFF191B30) else tokens.ground
-    Box(Modifier.fillMaxWidth().clip(shape).background(shade).border(1.dp, tokens.outline, shape)
+    Box(Modifier.fillMaxWidth().clip(shape).background(shade).then(if (dawn) Modifier.border(1.dp, tokens.outline, shape) else Modifier)
         .testTag(if (dawn) "morning-hero" else "tonight-hero")) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
             Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -80,6 +83,35 @@ internal fun MorningRecap(model: AppViewModel, record: NightRecord, now: ZonedDa
         record.events.filter { it.kind in setOf(EventKind.RETIMED, EventKind.TEMPORARY, EventKind.ERROR) }.takeLast(3).forEach {
             Text(stringResource(R.string.history_event, Format.dayClock(it.at), eventKindName(it.kind), it.detail),
                 style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
+        }
+    }
+}
+
+
+/** Compact routes preserve the same History/recap click handlers and take a full, labelled touch row. */
+@Composable
+internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, dawn: Boolean = false,
+    expanded: Boolean = false, detail: String? = null, onClick: () -> Unit) {
+    val tokens = paletteTokens
+    val shape = RoundedCornerShape(24.dp)
+    val fill = if (tokens.dark) Color(0xFF252336) else tokens.surface
+    val arrow = if (!dawn) "›" else if (expanded) "⌃" else "⌄"
+    Box(modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, tokens.outline, shape)
+        .clickable(role = Role.Button, onClick = onClick)) {
+        Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
+            Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
+            fill, fill.copy(alpha = .95f), fill.copy(alpha = if (tokens.dark) .62f else .88f),
+        ))))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else R.drawable.ic_nc_moon),
+                null, Modifier.size(17.dp), tint = tokens.ink2)
+            Column(Modifier.weight(1f)) {
+                Text(title, color = tokens.ink, style = MaterialTheme.typography.labelLarge)
+                if (detail != null) Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(arrow, color = tokens.ink2)
         }
     }
 }

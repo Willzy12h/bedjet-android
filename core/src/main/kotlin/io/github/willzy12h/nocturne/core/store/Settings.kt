@@ -3,12 +3,16 @@ package io.github.willzy12h.nocturne.core.store
 import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.TonightChoice
+import io.github.willzy12h.nocturne.core.plan.TonightWakeWindow
+import io.github.willzy12h.nocturne.core.plan.WakeProtection
 import io.github.willzy12h.nocturne.core.plan.TonightOverride
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import io.github.willzy12h.nocturne.core.plan.NapPreset
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** A button on the wake-up notification. */
@@ -126,6 +130,13 @@ data class Settings(
     val weeklySchedule: WeeklySchedule? = null,
     val stageBarsByDuration: Boolean = false,
     val tonightStageFans: io.github.willzy12h.nocturne.core.plan.TonightStageFans? = null,
+    // Keep backups made without wake protection readable by earlier schema-5 versions.
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val wakeProtection: WakeProtection? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val tonightWakeWindow: TonightWakeWindow? = null,
     val customPresets: List<io.github.willzy12h.nocturne.core.plan.QuickPreset> = emptyList(),
 ) {
     fun normalisedRememberedBedJets(): List<String> = (listOfNotNull(targetDevice) + rememberedBedJets)
@@ -167,7 +178,15 @@ data class Settings(
         .let { if (it.platform.healthSleepExport) it.copy(platform = it.platform.copy(healthSleepExport = false)) else it }
     fun setWakeOverride(wakeAt: ZonedDateTime, at: ZonedDateTime): Settings =
         copy(tonightOverride = TonightOverride(wakeAt.toString(), at.toString()))
-    fun clearWakeOverride(): Settings = copy(tonightOverride = null)
+    fun clearWakeOverride(): Settings = copy(tonightOverride = null, tonightWakeWindow = null)
+    fun wakingDate(start: ZonedDateTime): LocalDate = manualNightDate(start).plusDays(1)
+
+    fun wakeWindow(start: ZonedDateTime): TonightWakeWindow? = tonightWakeWindow?.takeIf {
+        it.valid() && it.wakingDate == wakingDate(start).toString()
+    }
+
+    fun validWakeProtection(): WakeProtection? = wakeProtection?.takeIf { it.default.valid() }
+
     fun resolveWakeOverride(at: ZonedDateTime): TonightOverride? =
         tonightOverride?.takeIf { at.isBefore(ZonedDateTime.parse(it.wakeAt)) }
     /** Today's bedtime window ends at the next noon, including the morning after midnight. */

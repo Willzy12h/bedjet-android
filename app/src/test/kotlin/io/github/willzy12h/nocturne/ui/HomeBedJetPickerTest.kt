@@ -85,9 +85,11 @@ class HomeBedJetPickerTest {
     @Test fun demoHasAnExitAndReturnsToTheRememberedRealPicker() {
         ui.compose.runOnIdle { ui.model.useDemo() }
         ui.waitUntil { ui.graph.repository.settings.value.demoMode }
+        ui.compose.onNodeWithTag("header-readings").performClick()
         ui.compose.onNodeWithText("Demo · no BedJet connected").assertIsDisplayed()
-        ui.compose.onNodeWithText("Exit demo").assertIsDisplayed().performClick()
+        ui.compose.onNodeWithText("Exit demo").performScrollTo().assertIsDisplayed().performClick()
         ui.waitUntil { !ui.graph.repository.settings.value.demoMode }
+        ui.compose.onNodeWithText(ui.s(R.string.remote_device_report)).assertDoesNotExist()
         assertEquals("ble:AA:BB:CC:DD:EE:01", ui.graph.repository.settings.value.targetDevice)
         clearTarget()
         ui.compose.onNodeWithText(ui.s(R.string.setup_find)).performScrollTo().assertIsDisplayed()

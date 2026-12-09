@@ -228,7 +228,7 @@ class RemoteReconnectPresentationTest {
 
     private fun assertLastSeenHeat() {
         compose.onNodeWithTag("header-readings")
-            .assertContentDescriptionEquals(compose.activity.getString(R.string.bedside_readings_unavailable))
+            .assertContentDescriptionEquals(compose.activity.getString(R.string.status_demo))
         inDeviceReport {
             compose.onNodeWithTag("remote-details-status").performScrollTo().assertTextEquals("Last seen: Heat")
             compose.onNodeWithText("Heating now", substring = true).assertDoesNotExist()
@@ -247,8 +247,11 @@ class RemoteReconnectPresentationTest {
 
     private fun assertTonightConnection() {
         compose.navTab("Tonight")
-        compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertIsDisplayed()
-            .assertTextEquals(compose.activity.getString(R.string.parity_status_demo))
+        compose.onNodeWithTag("header-readings").assertIsDisplayed().assertHasClickAction()
+        inDeviceReport {
+            compose.onNodeWithTag("status-connection", useUnmergedTree = true).assertIsDisplayed()
+                .assertTextEquals(compose.activity.getString(R.string.parity_status_demo))
+        }
     }
 
     private fun openRemoteAndReconnect() {

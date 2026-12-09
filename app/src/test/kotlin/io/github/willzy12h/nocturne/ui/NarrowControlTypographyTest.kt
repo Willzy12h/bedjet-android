@@ -5,6 +5,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.core.protocol.remoteTemperatureRange
+import io.github.willzy12h.nocturne.night.NightActions.Command
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -47,6 +49,12 @@ class NarrowControlTypographyTest {
 
     @Test fun remoteModesAndTemperatureUnitsStayTogetherInBothScales() {
         ui.tab("Remote")
+        ui.compose.onNode(hasAnyAncestor(hasTestTag("remote-mode-COOL")) and
+            hasText(ui.s(R.string.ux_mode_max, Format.temp(Mode.COOL.temperatureRange.last, false))),
+            useUnmergedTree = true).assertDoesNotExist()
+        ui.compose.runOnIdle { ui.model.run(Command.COOL) }
+        ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value?.mode == Mode.COOL }
+        val coolMax = requireNotNull(ui.model.status.value?.remoteTemperatureRange(current = true)).last
         val modes = listOf(Mode.TURBO, Mode.HEAT, Mode.EXTENDED_HEAT, Mode.COOL, Mode.DRY, Mode.STANDBY)
         for (fahrenheit in listOf(false, true)) {
             ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.copy(fahrenheit = fahrenheit) } } }
@@ -55,7 +63,7 @@ class NarrowControlTypographyTest {
                 ui.compose.onNodeWithTag(tile).performScrollTo().assertIsDisplayed()
                 assertWholeWords(tile, ui.s(Format.modeNameRes(mode)))
                 if (mode.usesFan) assertWholeWords(tile,
-                    ui.s(R.string.ux_mode_max, Format.temp(mode.temperatureRange.last, fahrenheit)))
+                    ui.s(R.string.ux_mode_max, Format.temp(if (mode == Mode.COOL) coolMax else mode.temperatureRange.last, fahrenheit)))
             }
         }
     }

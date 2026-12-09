@@ -630,14 +630,14 @@ class NightActions(private val graph: Graph) {
             AlarmSource.traceCandidate(graph.bugTrace, alarm, graph.now())
             if (alarm != null && graph.bugTrace.state() == BugTrace.State.RECORDING) {
                 if (!alarm.counts) graph.bugTrace.record(BugTrace.Event.SOURCE_REJECTED)
-                else if (!AlarmPolicy(s).acceptsGuardedWake(alarm.time, profile))
+                else if (!AlarmPolicy(s).acceptsGuardedWake(alarm.time, profile, scheduledStart ?: graph.now()))
                     graph.bugTrace.record(BugTrace.Event.OUTSIDE_WAKE_WINDOW)
             }
             val reviewed = request.reviewedGuardedAlarm
             if (reviewed != null && !AlarmSource.sameCandidate(reviewed, alarm)) return stale(R.string.guard_alarm_changed)
             advanceGeneration()
             val explicit = request.confirmedShortcutWake?.let { TonightOverride(it.toString(), graph.now().toString()) }
-                ?: s.resolveWakeOverride(graph.now()).takeUnless { profile.wakeSource.usesWakeGuard && automaticWake?.fromAlarm == true }
+                ?: s.resolveWakeOverride(graph.now()).takeUnless { AlarmPolicy(s).requiresWakeConfirmation(profile) && automaticWake?.fromAlarm == true }
             val override = explicit ?: automaticWake?.let {
                 io.github.willzy12h.nocturne.core.plan.TonightOverride(it.time.toString(), graph.now().toString())
             }
@@ -658,7 +658,10 @@ class NightActions(private val graph: Graph) {
                 graph.bugTrace.record(BugTrace.Event.CONFIRMATION_REQUIRED)
             return apply(attributed, R.string.runtime_started, validate = {
                 if (!stillEligible()) throw PlanException(text(R.string.auto_start_skip_changed))
-                if (profile.wakeSource.usesWakeGuard && explicit == null && automaticWake == null &&
+                val currentSettings = repo.settings.value
+                if (s.wakeProtection != currentSettings.wakeProtection || s.tonightWakeWindow != currentSettings.tonightWakeWindow)
+                    throw PlanException(text(R.string.guard_alarm_changed))
+                if (AlarmPolicy(s).requiresWakeConfirmation(profile) && explicit == null && automaticWake == null &&
                     prepared is Preparation.Ready && prepared.change.intended.wakeFromAlarm &&
                     (alarm == null || !AlarmSource.sameCandidate(alarm, AlarmSource.describe(context, repo.settings.value))))
                     throw PlanException(text(R.string.guard_alarm_changed))
@@ -842,6 +845,8 @@ class NightActions(private val graph: Graph) {
                 if (message == R.string.runtime_retimed) Notifications.showInfo(context, text(R.string.runtime_moved_title, clock(n.wakeAt)),
                     text(R.string.runtime_moved_body, clock(n.wakeAt), clock(change.previous!!.wakeAt)) +
                         if (temporaryShortened(change)) " " + text(R.string.runtime_temporary_shortened) else "")
+                if (change.request.kind == ChangeKind.START && n.wakeLocked && !n.isNap && !n.isTestRun)
+                    repo.updateSettings { it.clearWakeOverride() }
                 CommandOutcome(OutcomeKind.CONFIRMED, programmeDetail(change, n, message))
             }
             is NightMutation.Failed -> {
@@ -1361,7 +1366,7 @@ class NightActions(private val graph: Graph) {
     private fun hasUnfinishedReplacement(night: ActiveNight): Boolean =
         repo.runtime.value.slotWrite?.let { it.startRequested && it.displaced == night.identity && it.confidence != Confidence.FAILED } == true
     private fun guardedWake(night: ActiveNight): Boolean =
-        night.profile?.wakeSource?.usesWakeGuard == true || repo.profile(night.profileId)?.wakeSource?.usesWakeGuard == true
+        night.wakeLocked || night.profile?.wakeSource?.usesWakeGuard == true || repo.profile(night.profileId)?.wakeSource?.usesWakeGuard == true
 
     private suspend fun queueRetimeLocked(observationId: String? = null): CommandOutcome {
         val n = repo.activeNight.value ?: return refused(R.string.runtime_no_night)
@@ -2326,6 +2331,27 @@ class NightActions(private val graph: Graph) {
         }
         repo.updateRuntime { if (it.wakeSourceChange == change) it.copy(wakeSourceChange = null) else it }
     }
+    suspend fun finishStoppedNight(reviewedOffer: String, target: String?): CommandOutcome =
+        owned(text(R.string.wake_end_stopped), target, origin = CommandOrigin.APP) {
+            val offer = validResumeOffer(repo.runtime.value)
+            if (offer == null || offer.night.deviceId != target || resumeOfferHash(offer) != reviewedOffer ||
+                repo.activeNight.value != null) return@owned stale()
+            repo.updateRuntime { it.copy(resumeOffer = null) }
+            repo.updateSettings { it.clearWakeOverride() }
+            Notifications.cancelResume(context)
+            local(R.string.wake_stopped_ended)
+        }
+
+    suspend fun saveTonightWindow(window: io.github.willzy12h.nocturne.core.plan.TonightWakeWindow, target: String?): CommandOutcome =
+        owned(text(R.string.wake_temporary_window), target, origin = CommandOrigin.SETTINGS) {
+            val saved = repo.settings.value
+            if (saved.deviceId() != target || repo.activeNight.value != null ||
+                saved.wakingDate(graph.now()).toString() != window.wakingDate) return@owned stale()
+            if (saved.validWakeProtection() == null || !window.valid()) return@owned refused(R.string.wake_invalid_window)
+            repo.updateSettings { it.copy(tonightOverride = null, tonightWakeWindow = window) }
+            local(R.string.runtime_settings_saved)
+        }
+
     suspend fun updateSettings(change: (Settings) -> Settings): CommandOutcome = owned(text(R.string.runtime_target_label), repo.settings.value.deviceId(),
         origin = CommandOrigin.SETTINGS) {
         val old = repo.settings.value

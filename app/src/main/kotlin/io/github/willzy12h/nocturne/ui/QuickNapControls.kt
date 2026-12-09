@@ -6,6 +6,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -93,7 +100,7 @@ private fun ScheduledNap.choice(): NapChoice = NapChoice(duration?.toString().or
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: Profile?, alarm: AlarmSource.NextAlarm?,
-    guard: NightGuard, busy: Boolean, nightWakeOffer: Boolean, closeNightOffer: () -> Unit, setNightWake: () -> Unit) {
+    guard: NightGuard, busy: Boolean, nightWakeOffer: Boolean, closeNightOffer: () -> Unit, resumeAction: (@Composable () -> Unit)? = null, setNightWake: () -> Unit) {
     val context = LocalContext.current
     val now = model.now()
     val target = settings.deviceId()
@@ -140,7 +147,8 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
     }
     val compact = scheduled == null && shown.endMode == NapEnd.DURATION && shown.startAt == null && plan != null
     val options: () -> Unit = { model.refreshAlarm(); draft = shown }
-    Surface(shape = MaterialTheme.shapes.large, color = paletteTokens.surface, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = MaterialTheme.shapes.large, color = if (compact) androidx.compose.ui.graphics.Color.Transparent else paletteTokens.surface,
+        modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!compact) {
@@ -152,23 +160,30 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
                     durationText(Duration.between(plan.start, plan.end).toMinutes().toInt())))
                 else preview.exceptionOrNull()?.message?.let { Note(it) }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (compact) {
-                    NocturneTextButton(onClick = options, enabled = !busy, modifier = Modifier.testTag("quick-nap-options")) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(painterResource(R.drawable.ic_nc_moon), null, Modifier.size(18.dp))
-                            Text(stringResource(R.string.nap_compact, durationText(shown.minutes.toInt())))
-                        }
-                    }
-                }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
                 if (scheduled == null) NocturneOutlinedButton(onClick = { applyChoice(shown, shown.startAt != null) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     enabled = !busy && plan != null, modifier = Modifier.testTag("quick-nap-start")) {
                     Text(stringResource(if (shown.startAt == null) R.string.nap_start else R.string.nap_schedule))
                 } else NocturneOutlinedButton(onClick = { ScheduledNap.cancel(model.graph, scheduled.id); revision++; saveChoice(null) }) {
                     Text(stringResource(R.string.nap_cancel_schedule))
                 }
-                if (!compact) NocturneTextButton(onClick = options, enabled = !busy,
+                if (compact) {
+                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val durationStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+                        val sample = stringResource(R.string.tonight_nap_minutes, 600).replace(Regex("[0-9]"), "8")
+                        val measured = rememberTextMeasurer().measure(sample, durationStyle, maxLines = 1).size.width
+                        val reserved = with(LocalDensity.current) { measured.toDp() + 1.dp }
+                        Text(stringResource(R.string.tonight_nap_minutes, shown.minutes.toInt()),
+                            Modifier.widthIn(min = reserved), color = paletteTokens.ink2, style = durationStyle)
+                        NocturneTextButton(onClick = options, enabled = !busy,
+                            contentPadding = PaddingValues(horizontal = 7.dp), modifier = Modifier.testTag("quick-nap-options")) {
+                            Text(stringResource(R.string.tonight_nap_edit), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else NocturneTextButton(onClick = options, enabled = !busy,
                     modifier = Modifier.testTag("quick-nap-options")) { Text(stringResource(R.string.nap_edit_plan)) }
+                resumeAction?.invoke()
             }
         }
     }

@@ -184,6 +184,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             Text(stringResource(pageTitle(page)), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
         }
+        if (page == "wake-protection") WakeProtectionSettings(model, settings)
         if (page == "permissions") OutlinedButton(onClick = model::openSetupChecklist, modifier = Modifier.testTag("open-setup-checklist")) {
             Text(stringResource(R.string.uat_setup_title))
         }
@@ -565,6 +566,8 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
                 else pluralStringResource(R.plurals.parity_settings_notices, notices.size, notices.size), R.drawable.ic_nc_bell),
         ),
         R.string.settings_group_night_planning to listOf(
+            SettingsDestination("wake-protection", stringResource(R.string.wake_protection),
+                stringResource(R.string.wake_every_day), R.drawable.ic_nc_bell),
             SettingsDestination("night", stringResource(R.string.settings_nav_night),
                 stringResource(R.string.parity_settings_night,
                     stringResource(if (settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE || settings.alarmPackages.isEmpty())
@@ -686,6 +689,7 @@ private fun DayNightBar(darkFrom: Int, lightFrom: Int) {
 @StringRes
 private fun pageTitle(page: String) = when (page) {
     "bedjet" -> R.string.settings_nav_bedjet
+    "wake-protection" -> R.string.wake_protection
     "night" -> R.string.settings_nav_night
     "appearance" -> R.string.settings_nav_appearance
     "permissions" -> R.string.settings_nav_permissions

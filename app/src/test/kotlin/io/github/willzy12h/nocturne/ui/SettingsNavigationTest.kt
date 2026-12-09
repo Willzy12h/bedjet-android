@@ -20,18 +20,19 @@ class SettingsNavigationTest {
     private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f)
     @get:Rule val rules = ui.rules
     private val rows = listOf(
-        "bedjet" to "BedJet", "night" to "Night and wake-up", "appearance" to "Appearance",
+        "bedjet" to "BedJet", "wake-protection" to "Wake protection", "night" to "Night and wake-up", "appearance" to "Appearance",
         "permissions" to "Permissions", "backups" to "Profiles and backups", "notifications" to "Notifications",
         "sleep" to "Night history", "health" to "Health Connect", "about" to "Help and about",
     )
     private fun settings() = ui.compose.onNode(hasText(ui.s(R.string.tab_settings)) and hasClickAction()).performClick()
     private fun row(id: String) = ui.compose.onNodeWithTag("settings-page-$id").performScrollTo()
 
-    @Test fun eachOfTheNineSettingsDestinationsOpensItsPage() {
+    @Test fun eachSettingsDestinationOpensItsPage() {
         settings()
         val titles = mapOf(
             "bedjet" to R.string.settings_nav_bedjet,
             "night" to R.string.settings_nav_night,
+            "wake-protection" to R.string.wake_protection,
             "appearance" to R.string.settings_nav_appearance,
             "permissions" to R.string.settings_nav_permissions,
             "backups" to R.string.settings_nav_backups,
@@ -48,11 +49,20 @@ class SettingsNavigationTest {
         }
     }
 
+    @Test fun dismissingWakeProtectionFromSettingsLeavesItDisabled() {
+        settings()
+        row("wake-protection").performClick()
+        ui.compose.onNodeWithText(ui.s(R.string.wake_protection_setup)).performScrollTo().performClick()
+        ui.compose.onNodeWithText(ui.s(R.string.wake_not_now)).performScrollTo().performClick()
+        assertEquals(null, ui.graph.repository.settings.value.wakeProtection)
+        ui.compose.onNodeWithText(ui.s(R.string.wake_protection_setup)).assertIsDisplayed()
+    }
+
     @Test fun settingsGroupsHaveOneFullRowPerDestinationAndEqualInsets() {
         settings()
         val sections = listOf(
             "Bedside" to listOf("bedjet", "appearance", "notifications"),
-            "Night planning" to listOf("night", "sleep", "health"),
+            "Night planning" to listOf("wake-protection", "night", "sleep", "health"),
             "App & data" to listOf("permissions", "backups", "about"),
         )
         // Use unclipped geometry so scrolling to later cards cannot hide a broken group order.

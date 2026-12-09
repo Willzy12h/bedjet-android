@@ -107,7 +107,6 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
     val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
     val released by model.graph.sessions.released.collectAsStateWithLifecycle()
     val selectedName by model.selectedBedJetName.collectAsStateWithLifecycle()
-    val owner by model.commandBusy.collectAsStateWithLifecycle()
     val tokens = paletteTokens
     val connection = headerConnection(settings.demoMode, settings.targetDevice != null, released,
         bluetoothOff, state, live && status != null)
@@ -116,9 +115,6 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
         settings.targetDevice == null -> stringResource(R.string.status_no_device)
         else -> selectedName ?: DeviceId.address(settings.targetDevice!!) ?: stringResource(R.string.settings_bedjet)
     }
-    val tap by model.connectingCommand.collectAsStateWithLifecycle()
-    val tapPhase = tap?.phase?.collectAsStateWithLifecycle()?.value
-    val sending = owner.runningLabel != null && (tapPhase == null || tapPhase == ConnectingCommand.Phase.SENDING)
     val connectionText = when {
         connection == HeaderConnection.DEMO -> stringResource(R.string.parity_status_demo)
         connection == HeaderConnection.BLUETOOTH_OFF -> stringResource(R.string.status_bluetooth_off)
@@ -128,12 +124,9 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
             else -> R.string.parity_status_offline
         }))
     }
-    val dot = when {
-        sending -> tokens.warn
-        else -> connectionSymbolColour(connection, tokens)
-    }
+    val dot = connectionSymbolColour(connection, tokens)
     val description = stringResource(R.string.uat_connection_description, name, stringResource(connection.text))
-    val text = if (sending) stringResource(R.string.parity_status_sending) else connectionText
+    val text = connectionText
     val stackActions = LocalConfiguration.current.fontScale >= 1.5f
     val actions: @Composable () -> Unit = {
         if (settings.demoMode) AccentLink(stringResource(R.string.gpt12_exit_demo), model::exitDemo)
@@ -143,9 +136,6 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Dot(dot, Modifier.testTag("status-symbol-${connection.name}"), sizeDp = 8)
             Box(Modifier.weight(1f)) {
-                // Keep targets below this line still when Sending replaces a wrapped device name.
-                if (sending) Text(connectionText, Modifier.alpha(0f).clearAndSetSemantics { },
-                    color = tokens.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(text, Modifier.then(if (onReport == null) Modifier else Modifier
                     .nocturneFocusRing().clickable(role = androidx.compose.ui.semantics.Role.Button,
                         onClickLabel = stringResource(R.string.remote_device_report), onClick = onReport))

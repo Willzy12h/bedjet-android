@@ -2,14 +2,17 @@ package io.github.willzy12h.nocturne.core.store
 
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.NapPreset
+import io.github.willzy12h.nocturne.core.plan.WakingDayRule
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.io.File
+import java.time.DayOfWeek
 
 /**
  * Profiles, settings and a backup file written by each released version, read the way this version reads them.
@@ -71,6 +74,24 @@ class SavedDataCompatibilityTest {
         val newBackup = backup(candidate)
         assertEquals(oldSettings.copy(platform = oldSettings.platform.copy(scheduledStartReminder = true)), newSettings)
         assertEquals(oldBackup.copy(settings = newSettings), newBackup)
+    }
+
+    @Test fun `beta backs up wake rules while unconfigured backups keep their old shape`() {
+        val previous = versions.single { it.name == "1.4.3" }
+        val candidate = versions.single { it.name == "1.4.4-beta.1" }
+        val oldBackup = BackupCodec.decode(File(previous, "backup.json").readText())
+        assertEquals(null, oldBackup.settings.wakeProtection)
+        val oldShape = BackupCodec.json.parseToJsonElement(BackupCodec.encode(oldBackup)).jsonObject
+            .getValue("settings").jsonObject
+        assertTrue("wakeProtection" !in oldShape)
+        assertTrue("tonightWakeWindow" !in oldShape)
+
+        val settings = BackupCodec.json.decodeFromString(Settings.serializer(), File(candidate, "settings.json").readText())
+        val restored = BackupCodec.decode(File(candidate, "backup.json").readText()).also(BackupValidator::requireValid)
+        assertEquals(settings, restored.settings)
+        val protection = requireNotNull(settings.wakeProtection)
+        assertEquals(WakingDayRule(435, 390, 480), protection.rule(DayOfWeek.MONDAY))
+        assertEquals(WakingDayRule(525, 480, 570), protection.rule(DayOfWeek.SATURDAY))
     }
 
     @TestFactory fun `every released version's saved data still reads`(): List<DynamicTest> {

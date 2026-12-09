@@ -143,7 +143,7 @@ class TonightScreenActionsTest {
         assertEquals(alarm.toInstant(), model.nextAlarm.value!!.time.toInstant())
         assertTrue("The 07:00 alarm must qualify before the tonight-only wake takes precedence", model.nextAlarm.value!!.counts)
         compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("06:00", substring = true)
-        compose.onNodeWithTag("tonight-alarm-row").assertTextEquals(s(R.string.alarm_row_tonight))
+        compose.onNodeWithTag("tonight-wake-source").assertTextContains(s(R.string.wake_origin_override))
         compose.onNodeWithText(s(R.string.tonight_start_now)).performScrollTo().performClick()
         waitUntil { graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED }
         val running = graph.repository.activeNight.value!!

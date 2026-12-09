@@ -312,6 +312,14 @@ object BackupValidator {
             time("Tonight-only wake time", it.wakeAt)
             time("Tonight-only wake selection time", it.setAt)
         }
+        settings.wakeProtection?.let { protection ->
+            if (!protection.default.valid() || protection.days.values.any { !it.valid() })
+                add("Wake protection windows must contain the usual wake and stay within the waking day.")
+        }
+        settings.tonightWakeWindow?.let {
+            if (!it.valid() || runCatching { java.time.LocalDate.parse(it.wakingDate) }.isFailure)
+                add("The tonight-only wake window must have a valid waking date and increasing bounds.")
+        }
         if (settings.scheduledDarkMinute !in MINUTE_OF_DAY || settings.scheduledLightMinute !in MINUTE_OF_DAY)
             add("Scheduled theme times must be within the day.")
         if (settings.workingSlot !in SLOTS) add("The working slot is ${settings.workingSlot + 1}; it must be 1 to ${Limits.SLOTS}.")

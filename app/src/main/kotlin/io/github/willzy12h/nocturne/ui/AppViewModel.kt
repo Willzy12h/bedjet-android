@@ -774,6 +774,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         })
 
+    internal fun finishStoppedNight(reviewedOffer: String, target: String?) = act(hardware = false) {
+        graph.actions.finishStoppedNight(reviewedOffer, target)
+    }
+
+    internal fun saveTonightWindow(window: io.github.willzy12h.nocturne.core.plan.TonightWakeWindow, target: String?) = save {
+        val outcome = graph.actions.saveTonightWindow(window, target)
+        withContext(Dispatchers.Main) { refreshAlarm(); report(outcome) }
+    }
+
     /** A native picker retains the displayed night, even if another night starts before its approval. */
     fun setTonightWake(wake: ZonedDateTime?,
         expected: io.github.willzy12h.nocturne.core.night.NightIdentity? = activeNight.value?.identity,

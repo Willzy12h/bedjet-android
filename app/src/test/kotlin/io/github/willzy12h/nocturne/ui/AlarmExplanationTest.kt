@@ -2,6 +2,7 @@ package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasTestTag
 import android.app.AlarmManager
 import android.app.PendingIntent
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.github.willzy12h.nocturne.App
+import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.night.AppliedProgram
 import io.github.willzy12h.nocturne.core.night.ChangeKind
@@ -185,16 +187,6 @@ class AlarmExplanationTest(private val scenario: Scenario) {
             assertEquals(null, next.creator)
             assertEquals(scenario == Scenario.NULL_ALWAYS, next.counts)
         }
-        val alarmRow = ui.compose.onNodeWithTag("tonight-alarm-row").assertExists().assertHasClickAction()
-        when (scenario) {
-            Scenario.SAMSUNG -> alarmRow.assertTextEquals("Using your next alarm")
-            Scenario.NO_ALARM -> alarmRow.assertTextEquals("Android reported no next alarm · using your profile wake")
-            Scenario.NULL_ALLOWED -> {
-                alarmRow.assertTextEquals("Unnamed alarm at 06:30")
-                ui.compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("Profile wake time", substring = true)
-            }
-            else -> Unit
-        }
         val diagnostic = AlarmSource.diagnostics(ui.compose.activity, ui.graph.repository.settings.value,
             night?.let { ui.graph.repository.profile(it.profileId) } ?: ui.model.tonightsProfile(), night,
             ui.graph.repository.runtime.value, ui.model.nightStatus.value, ui.graph.now())
@@ -225,7 +217,17 @@ class AlarmExplanationTest(private val scenario: Scenario) {
         // Only "Ask each night" offers the unnamed alarm, and the export says so.
         assertEquals(if (scenario == Scenario.NULL_ALLOWED) Instant.parse("2026-10-23T06:30:00Z") else null,
             diagnostic["unnamedOffer"]?.jsonPrimitive?.contentOrNull?.let { ZonedDateTime.parse(it).toInstant() })
-        alarmRow.performScrollTo().performClick()
+        if (night == null) {
+            ui.compose.onNodeWithTag("tonight-wake-source").assertHasClickAction().performClick()
+            ui.compose.onNode(hasText(ui.s(R.string.wake_details)) and hasAnyAncestor(isDialog())).assertExists()
+            ui.compose.onNode(hasText(scenario.expected.removeSuffix(" — tap to change")) and
+                hasAnyAncestor(isDialog())).assertExists()
+            if (scenario == Scenario.NULL_ALLOWED) {
+                ui.compose.onNodeWithText(ui.s(R.string.wake_use_reported_once)).assertHasClickAction()
+            }
+            return
+        }
+        ui.compose.onNodeWithTag("tonight-alarm-row").assertHasClickAction().performScrollTo().performClick()
         if (scenario in setOf(Scenario.NULL_DENIED, Scenario.NULL_ALLOWED, Scenario.NO_ALARM)) {
             ui.compose.onNodeWithTag("missing-alarm-dialog").assertExists()
         } else {

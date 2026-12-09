@@ -56,7 +56,8 @@ class SetupRouteTest {
         assertNull(graph.repository.settings.value.targetDevice)
         compose.onNodeWithTag("setup-demo").performClick()
         waitUntil { graph.repository.isDemoSession && graph.repository.settings.value.demoMode }
-        compose.onNodeWithText(s(R.string.gpt12_exit_demo)).assertIsDisplayed()
+        compose.onNodeWithTag("header-readings").performClick()
+        compose.onNodeWithText(s(R.string.gpt12_exit_demo)).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun remoteRoutesToChoosingABedJet() {

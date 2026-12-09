@@ -869,9 +869,10 @@ internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boo
     val figures = remember(sleep) { SleepInsights.figures(sleep) }
     val asleep = durationText(figures.asleepMinutes)
     if (compact) {
-        TextButton(onClick = { model.selectedSleepSession.value = day.selectionId; onOpen() },
-            modifier = Modifier.testTag("last-night").heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.last_night_accessibility, asleep))
+        TonightHistoryAction(stringResource(R.string.history_title), detail = stringResource(R.string.last_night_accessibility, asleep),
+            modifier = Modifier.testTag("last-night")) {
+            model.selectedSleepSession.value = day.selectionId
+            onOpen()
         }
         return
     }

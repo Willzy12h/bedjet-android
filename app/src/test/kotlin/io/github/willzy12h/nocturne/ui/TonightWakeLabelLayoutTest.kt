@@ -52,33 +52,30 @@ class TonightWakeLabelLayoutTest(
         }
     }
 
-    @Test fun overrideTitleKeepsWholeWordsAndOnlyCompactsAtNarrowLargeSimpleView() {
-        ui.compose.openTonightDetail()
+    @Test fun overrideWakeSourceAndTimelineTitlesKeepWholeWords() {
         val fullLabel = ui.s(R.string.wake_origin_override)
-        val title = hasText(fullLabel) or hasText(COMPACT_LABEL)
-        ui.waitUntil { ui.compose.onAllNodes(title, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        val node = ui.compose.onNode(title, useUnmergedTree = true)
-        ui.checkLayout(node, "Tonight-only wake title")
+        val source = ui.compose.onNode(hasAnyAncestor(hasTestTag("tonight-wake-source")) and hasText(fullLabel),
+            useUnmergedTree = true)
+        assertWakeTitleFits(source, "Tonight-only wake source", fullLabel)
 
+        ui.compose.openTonightDetail()
+        val timelineLabel = if (widthDp <= 320 && fontScale >= 2f) COMPACT_LABEL else fullLabel
+        val timelineTitle = ui.compose.onNode(hasAnyAncestor(hasTestTag("night-timeline")) and hasText(timelineLabel),
+            useUnmergedTree = true)
+        assertWakeTitleFits(timelineTitle, "Tonight-only wake timeline", timelineLabel)
+    }
+
+    private fun assertWakeTitleFits(node: SemanticsNodeInteraction, label: String, expected: String) {
+        ui.checkLayout(node, label)
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals("The wake title must expose its actual rendered text layout", 1, layouts.size)
         val layout = layouts.single()
         val text = layout.layoutInput.text.text
-        if (widthDp > 320 || fontScale < 2f) {
-            assertEquals("The existing label must remain unchanged outside narrow, large-text layouts", fullLabel, text)
-            ui.compose.onAllNodesWithText(COMPACT_LABEL, useUnmergedTree = true).assertCountEquals(0)
-        }
-
-        run {
-            // UX-04: every look now shows the timeline, so the whole-word check applies to all of them.
-            val lines = (0 until layout.lineCount).map {
-                text.substring(layout.getLineStart(it), layout.getLineEnd(it, visibleEnd = true))
-            }
-            Regex("\\S+").findAll(text).forEach { word ->
-                assertEquals("Simple wake title splits '${word.value}' within a word: $lines",
-                    layout.getLineForOffset(word.range.first), layout.getLineForOffset(word.range.last))
-            }
+        assertEquals(expected, text)
+        Regex("""\S+""").findAll(text).forEach { word ->
+            assertEquals("$label splits '${word.value}'", layout.getLineForOffset(word.range.first),
+                layout.getLineForOffset(word.range.last))
         }
     }
 }

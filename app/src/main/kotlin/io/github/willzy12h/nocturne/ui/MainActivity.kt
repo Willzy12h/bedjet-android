@@ -242,7 +242,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         }
     }
 
-    var showDeviceReport by remember { mutableStateOf(false) }
+    var showDeviceReport by rememberSaveable { mutableStateOf(false) }
     draftJson?.let { json ->
         val draft = Json.decodeFromString<ProfileDraft>(json)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = MaxContentWidth)) {

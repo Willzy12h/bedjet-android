@@ -74,6 +74,6 @@ class RedesignHomeTest {
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
         ui.compose.runOnUiThread { ui.model.onScreenHidden() }
         ui.waitUntil { !ui.model.hasLiveStatus.value }
-        ui.compose.onNodeWithTag("header-readings").assertContentDescriptionEquals(ui.s(R.string.bedside_readings_unavailable))
+        ui.compose.onNodeWithTag("header-readings").assertContentDescriptionEquals(ui.s(R.string.status_demo))
     }
 }
