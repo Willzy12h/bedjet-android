@@ -88,7 +88,8 @@ internal fun setupItemWhy(item: SetupItem): Int? = when (item) {
 
 /** Re-samples OS authority on every resume. Persisted completion never overrides revoked permissions. */
 @Composable
-internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false) {
+internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
+    onSchedule: () -> Unit = {}, onReminders: () -> Unit = {}) {
     val context = LocalContext.current
     val settings by model.settings.collectAsStateWithLifecycle()
     val forced by model.setupChecklistOpen.collectAsStateWithLifecycle()
@@ -187,6 +188,27 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false) 
                         Text(stringResource(R.string.first_run_app_settings))
                     }
                 }
+                var planning by remember { mutableStateOf(false) }
+                TextButton({ planning = !planning }, Modifier.heightIn(min = 48.dp).testTag("setup-plan")) {
+                    Text(stringResource(R.string.lake_preconfigure))
+                }
+                LakeDisclosure(planning) {
+                    Column {
+                        Text(stringResource(R.string.lake_first_help), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onSchedule, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.weekly_schedule)) }
+                        TextButton({ choosingAlarmApps = true }, Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(R.string.setup_alarm_title))
+                        }
+                        if (settings.validWakeProtection() == null)
+                            TextButton({ wakeSetup = true }, Modifier.heightIn(min = 48.dp).testTag("setup-wake")) {
+                                Text(stringResource(R.string.wake_protection_setup))
+                            }
+                        TextButton(onReminders, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.lake_wake_group)) }
+                        TextButton(model::openSetupChecklist, Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(R.string.lake_phone_setup))
+                        }
+                    }
+                }
                 return@Column
             }
             Text(stringResource(R.string.uat_setup_title), style = MaterialTheme.typography.titleMedium,
@@ -226,7 +248,7 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false) 
                     }
                 }
             }
-            if (firstRun && settings.validWakeProtection() == null)
+            if (forced && settings.validWakeProtection() == null)
                 TextButton(onClick = { wakeSetup = true }) { Text(stringResource(R.string.wake_protection_setup)) }
             if (presencePending || forced) WidgetPresenceRow(inSetup = true, onChanged = { refresh++ })
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

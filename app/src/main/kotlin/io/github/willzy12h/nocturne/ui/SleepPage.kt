@@ -869,10 +869,23 @@ internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boo
     val figures = remember(sleep) { SleepInsights.figures(sleep) }
     val asleep = durationText(figures.asleepMinutes)
     if (compact) {
-        TonightHistoryAction(stringResource(R.string.history_title), detail = stringResource(R.string.last_night_accessibility, asleep),
-            modifier = Modifier.testTag("last-night")) {
-            model.selectedSleepSession.value = day.selectionId
-            onOpen()
+        var expanded by remember(day.selectionId) { mutableStateOf(false) }
+        TonightHistoryAction(stringResource(R.string.history_title), detail = stringResource(R.string.last_night_duration, asleep),
+            expanded = expanded, modifier = Modifier.testTag("last-night")) { expanded = !expanded }
+        LakeDisclosure(expanded) {
+            val recent = remember(data.days, today) { SleepInsights.inRange(data.days, today, 7) }
+            var selected by remember(day.selectionId) { mutableStateOf(day.selectionId) }
+            val picked = recent.firstOrNull { it.selectionId == selected } ?: day
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.lake_week), color = tokens.ink, fontWeight = FontWeight.Bold)
+                SleepTrendCard(recent, today, 7, picked, zone) { selected = it.selectionId }
+                NocturneOutlinedButton(onClick = {
+                    model.selectedSleepSession.value = picked.selectionId
+                    onOpen()
+                }, modifier = Modifier.fillMaxWidth().testTag("lake-history-open")) {
+                    Text(stringResource(R.string.lake_more_history))
+                }
+            }
         }
         return
     }

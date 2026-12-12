@@ -17,6 +17,31 @@ import org.junit.jupiter.api.assertThrows
 import java.time.ZonedDateTime
 
 class StageFanChangeTest {
+    @Test fun oneNightTemperatureKeepsScheduleAndIsBoundToTheReviewedProfile() {
+        val settings = Settings(demoMode = true)
+        val id = TonightStageFans.signature(plan, profile, settings)
+        val edit = TonightStageFans(id, mapOf(0 to 55), mapOf(0 to 47))
+        val changed = edit.applyTo(plan, profile, settings)
+        assertEquals(47, changed.steps.first().step.temperature)
+        assertEquals(10, changed.steps.first().step.fanStep)
+        assertEquals(plan.wake, changed.wake)
+        assertEquals(44, profile.start.first().temperature)
+        assertEquals(id, TonightStageFans.signature(changed, profile, settings))
+        assertEquals(plan, edit.applyTo(plan, profile.copy(name = "Other"), settings))
+        assertThrows<PlanException> { edit.copy(temperatures = mapOf(0 to 99)).applyTo(plan, profile, settings) }
+    }
+
+    @Test fun changedTemperatureUsesTheSameFreshReceiptAndRetainsAllBoundaries() {
+        val request = edit.copy(values = emptyMap(), temperatures = mapOf(2 to 49))
+        val result = (request.prepare(night, at, reading) as Preparation.Ready).change
+        assertEquals(49, result.plan.steps.first().step.temperature)
+        assertEquals(plan.steps.drop(2).map { it.endsAt }, result.plan.steps.map { it.endsAt })
+        assertEquals(wake, result.plan.wake)
+        assertTrue(request.prepare(night, at, reading.copy(extra = null)) is Preparation.Refused)
+        assertTrue(request.copy(temperatures = mapOf(1 to 49)).prepare(night, at, reading) is Preparation.Refused)
+        assertTrue(request.copy(temperatures = mapOf(2 to 87)).prepare(night, at, reading) is Preparation.Refused)
+    }
+
     private val start = ZonedDateTime.parse("2026-12-05T22:00Z")
     private val wake = start.plusHours(8)
     private val profile = Profile("test", "Test", start = listOf(Phase(Mode.COOL, 44, 30, 30)),

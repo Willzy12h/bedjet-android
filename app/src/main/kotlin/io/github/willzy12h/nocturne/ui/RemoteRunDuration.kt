@@ -46,7 +46,7 @@ internal fun RemoteRunDuration(model: AppViewModel, s: DeviceStatus, device: Str
     }
 
     val maximumMinutes = if (s.isRunning) manualRuntimeMaximum(s) else 0
-    val timerChoices = listOf(30, 60, 120, 240).filter { it <= maximumMinutes }
+    val timerChoices = listOf(10, 30, 60, 120, 240).filter { it <= maximumMinutes }
     RemoteCard(stringResource(R.string.remote_run_duration), action = {
         if (s.isRunning && canControl) Text(stringResource(R.string.remote_reported_remaining,
             durationText((s.remainingSeconds + 59) / 60)), color = tokens.ink, style = MaterialTheme.typography.titleMedium)
@@ -55,6 +55,8 @@ internal fun RemoteRunDuration(model: AppViewModel, s: DeviceStatus, device: Str
             Text(stringResource(R.string.runtime_turbo), style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
             return@RemoteCard
         }
+        if (s.isRunning && canControl && device.startsWith("ble:") && s.extra?.programStep == 0)
+            Text(stringResource(R.string.lake_timer_memory), style = MaterialTheme.typography.bodySmall, color = tokens.ink2)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             timerChoices.forEach { minutes ->
                 AssistChip({ runDuration(captureDuration(model.graph, s, minutes, device)) }, enabled = canControl,

@@ -1,0 +1,32 @@
+<resources>
+    <string name="lake_this_run">Tonight only</string>
+    <string name="lake_saved">Edit saved profile</string>
+    <string name="lake_saved_nap">Saved nap · Changes apply to future naps. Save will not start the BedJet.</string>
+    <string name="lake_name">Quiet Lake</string>
+    <string name="lake_moon">Moonlight reflected in a still lake</string>
+    <string name="lake_close">Back to Tonight</string>
+    <string name="lake_timer_memory">A confirmed duration is remembered for this mode on this BedJet. Finish at is for this run only.</string>
+    <string name="lake_preconfigure">Plan my nights first</string>
+    <string name="lake_first_help">Optional. Pick your profiles and times now. Pairing and phone access can wait.</string>
+    <string name="lake_phone_setup">Notifications, battery and optional access</string>
+    <string name="lake_wake_group">Wake &amp; reminders</string>
+    <string name="lake_wake_help">Wake protection checks the next phone alarm. Bedtime reminders and automatic starts are separate choices.</string>
+    <string name="lake_alert_actions">Wake buttons and lock screen</string>
+    <string name="lake_automatic">Automatic starts</string>
+    <string name="lake_by_day">Start times by day · Custom days %1$d</string>
+    <string name="lake_start_day_help">Choose the day you go to bed. Each time uses the automatic profile shown above. Changing your weekly plan does not grant automatic control.</string>
+    <string name="lake_privacy">Review before sharing. The full report includes phone and Bluetooth state, the alarm app, event timings and crash locations. Timings can reveal routines. No Health Connect records. Other apps may see copied text.</string>
+    <string name="lake_short_report">Preview short copy · up to five events</string>
+    <string name="lake_full_report">Review full report to save it</string>
+    <string name="lake_week">Weekly recap</string>
+    <string name="lake_more_history">Open night history</string>
+    <string name="lake_widgets">Home screen widgets</string>
+    <string name="lake_widgets_sample">Colour preview only. Widgets follow the app theme. Your launcher controls the final size and layout.</string>
+    <string name="lake_wallpaper">Show sample wallpaper</string>
+    <string name="lake_size">%1$d × %2$d</string>
+    <string name="lake_columns">Columns</string>
+    <string name="lake_rows">Rows</string>
+    <string name="lake_controls">Edit quick controls %1$d</string>
+    <string name="lake_single">Edit shortcut %1$d</string>
+    <string name="lake_widget_help">Add Nocturne from your home screen’s widget menu. You can then edit the buttons here.</string>
+</resources>

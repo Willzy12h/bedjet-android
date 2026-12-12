@@ -4,6 +4,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.night.ActiveNight
+import io.github.willzy12h.nocturne.core.night.ResumeOffer
 import io.github.willzy12h.nocturne.night.CommandRequest
 import io.github.willzy12h.nocturne.night.NightActions.Command
 import io.github.willzy12h.nocturne.night.resumeOfferHash
@@ -101,21 +104,24 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
 
 /** Capture the exact offer being shown, including its wake/expiry and command generation. */
 @Composable
-internal fun TonightResumeAction(model: AppViewModel, guard: NightGuard, now: ZonedDateTime) {
-    val runtime by model.runtime.collectAsStateWithLifecycle()
-    val settings by model.settings.collectAsStateWithLifecycle()
-    val offer = runtime.resumeOffer?.takeIf {
-        eligibleTonightResume(it, settings.deviceId(), runtime.generation, now)
-    } ?: return
+internal fun TonightResumeAction(model: AppViewModel, guard: NightGuard, offer: ResumeOffer) {
     val title = stringResource(R.string.tonight_resume_night)
-    TextButton(onClick = {
+    ResumeNightButton {
         val request = CommandRequest(Command.RESUME, null, offer.night.deviceId, expected = null,
             requireIdentity = true, reviewedResumeOffer = resumeOfferHash(offer))
         guard.resume(title) { model.runCaptured(request) }
-    }) { Text(title) }
+    }
 }
 
-internal fun eligibleTonightResume(offer: io.github.willzy12h.nocturne.core.night.ResumeOffer, target: String?,
+@Composable
+internal fun ResumeNightButton(onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.testTag("tonight-resume"),
+        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp)) {
+        Text(stringResource(R.string.tonight_resume_night))
+    }
+}
+
+internal fun eligibleTonightResume(offer: ResumeOffer, target: String?,
     generation: Long, now: ZonedDateTime): Boolean {
     val night = offer.night
     return !night.isNap && !night.isQuickPreset && !night.isTestRun && night.deviceId == target &&

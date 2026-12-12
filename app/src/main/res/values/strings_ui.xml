@@ -179,7 +179,7 @@
     <string name="tonight_state_manual">Tracking manually. Nocturne hasn\'t resumed the programme.</string>
     <!-- The step running now: block, mode and fan. -->
     <string name="tonight_start_now">Start night now</string>
-    <string name="tonight_set_wake">Set tonight-only wake</string>
+    <string name="tonight_set_wake">Set tonight</string>
     <string name="tonight_choose_wake_and_start">Choose wake time and start</string>
     <!-- %1$s is a day and time, for example "Tue 07:00". -->
     <string name="tonight_wake_out_of_range">Wake-up would be %1$s, which doesn’t fit a 1–18 hour night. Choose a wake time for this night and it starts straight away.</string>

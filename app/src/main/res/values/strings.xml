@@ -139,5 +139,5 @@
     <string name="widget_fan_minus">Fan −</string>
     <string name="widget_fan_plus">Fan +</string>
     <string name="tonight_refresh_checking">Checking BedJet…</string>
-    <string name="tonight_refresh_unavailable">Can’t confirm status</string>
+    <string name="tonight_refresh_unavailable">Status unconfirmed</string>
 </resources>

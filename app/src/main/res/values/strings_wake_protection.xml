@@ -28,6 +28,7 @@
     <string name="wake_details">Wake details</string>
     <string name="wake_tonight_heading">Tonight</string>
     <string name="wake_retained">Wake retained from the stopped night</string>
+    <string name="new_night_preview">If you start a new night</string>
     <string name="wake_plan_new">Plan a new night</string>
     <string name="wake_end_stopped">End stopped night</string>
     <string name="wake_stopped_ended">Stopped night ended</string>

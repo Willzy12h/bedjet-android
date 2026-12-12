@@ -2,7 +2,7 @@
     <string name="remote_operating_mode">Operating mode</string>
     <string name="remote_fine_adjustments">Fine adjustments</string>
     <string name="remote_target_temperature">Target temperature</string>
-    <string name="remote_run_duration">Run duration</string>
+    <string name="remote_run_duration">Current timer</string>
     <string name="remote_reported_remaining">%1$s remaining</string>
     <string name="remote_fixed_turbo">Fixed in Turbo</string>
     <string name="remote_boost_then_off">Turbo %1$s, then Off</string>

@@ -2,12 +2,14 @@ package io.github.willzy12h.nocturne.ui
 
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -147,20 +149,20 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
     }
     val compact = scheduled == null && shown.endMode == NapEnd.DURATION && shown.startAt == null && plan != null
     val options: () -> Unit = { model.refreshAlarm(); draft = shown }
-    Surface(shape = MaterialTheme.shapes.large, color = if (compact) androidx.compose.ui.graphics.Color.Transparent else paletteTokens.surface,
+    if (compact) {
+        CompactNapActions(shown.minutes.toInt(), !busy, { applyChoice(shown, false) }, options, resumeAction)
+    } else Surface(shape = MaterialTheme.shapes.large, color = paletteTokens.surface,
         modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp),
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!compact) {
-                Text(stringResource(if (scheduled == null) R.string.nap_title else R.string.nap_scheduled_title),
-                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                if (shown.endMode == NapEnd.ALARM && shown.endAt != null)
-                    Text(stringResource(R.string.nap_chosen_alarm, Format.dayClock(shown.endAt)), style = MaterialTheme.typography.titleMedium)
-                if (plan != null) Text(stringResource(R.string.nap_range, Format.dayClock(plan.start), Format.dayClock(plan.end),
-                    durationText(Duration.between(plan.start, plan.end).toMinutes().toInt())))
-                else preview.exceptionOrNull()?.message?.let { Note(it) }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
+            Text(stringResource(if (scheduled == null) R.string.nap_title else R.string.nap_scheduled_title),
+                style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            if (shown.endMode == NapEnd.ALARM && shown.endAt != null)
+                Text(stringResource(R.string.nap_chosen_alarm, Format.dayClock(shown.endAt)), style = MaterialTheme.typography.titleMedium)
+            if (plan != null) Text(stringResource(R.string.nap_range, Format.dayClock(plan.start), Format.dayClock(plan.end),
+                durationText(Duration.between(plan.start, plan.end).toMinutes().toInt())))
+            else preview.exceptionOrNull()?.message?.let { Note(it) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (scheduled == null) NocturneOutlinedButton(onClick = { applyChoice(shown, shown.startAt != null) },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     enabled = !busy && plan != null, modifier = Modifier.testTag("quick-nap-start")) {
@@ -168,20 +170,7 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
                 } else NocturneOutlinedButton(onClick = { ScheduledNap.cancel(model.graph, scheduled.id); revision++; saveChoice(null) }) {
                     Text(stringResource(R.string.nap_cancel_schedule))
                 }
-                if (compact) {
-                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val durationStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
-                        val sample = stringResource(R.string.tonight_nap_minutes, 600).replace(Regex("[0-9]"), "8")
-                        val measured = rememberTextMeasurer().measure(sample, durationStyle, maxLines = 1).size.width
-                        val reserved = with(LocalDensity.current) { measured.toDp() + 1.dp }
-                        Text(stringResource(R.string.tonight_nap_minutes, shown.minutes.toInt()),
-                            Modifier.widthIn(min = reserved), color = paletteTokens.ink2, style = durationStyle)
-                        NocturneTextButton(onClick = options, enabled = !busy,
-                            contentPadding = PaddingValues(horizontal = 7.dp), modifier = Modifier.testTag("quick-nap-options")) {
-                            Text(stringResource(R.string.tonight_nap_edit), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                } else NocturneTextButton(onClick = options, enabled = !busy,
+                NocturneTextButton(onClick = options, enabled = !busy,
                     modifier = Modifier.testTag("quick-nap-options")) { Text(stringResource(R.string.nap_edit_plan)) }
                 resumeAction?.invoke()
             }
@@ -272,9 +261,43 @@ private fun NapTimingEditor(draft: NapChoice, now: ZonedDateTime, profile: Profi
                 durationText(Duration.between(it.start, it.end).toMinutes().toInt()))) }
             preview.exceptionOrNull()?.message?.let { Text(it, color = tokens.readableText(tokens.bad)) }
             if (draft.startAt != null) Note(stringResource(R.string.nap_schedule_conditions))
-            NocturneTextButton(onClick = onPreset) { Text(stringResource(R.string.nap_edit)) }
+            NocturneTextButton(onClick = onPreset, modifier = Modifier.testTag("nap-edit-stages")) { Text(stringResource(R.string.nap_edit)) }
         }
     }, confirmButton = { NocturneTextButton(onClick = onSave, enabled = preview.isSuccess, modifier = Modifier.testTag("nap-save-plan")) {
         Text(stringResource(R.string.nap_save_plan))
     } }, dismissButton = { NocturneTextButton(onClick = onDismiss) { Text(stringResource(R.string.feature_cancel)) } })
+}
+
+
+/** Occupy the full 48 dp in layout, including when the last action wraps. Never overlay the next row. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun CompactNapActions(minutes: Int, enabled: Boolean, start: () -> Unit, edit: () -> Unit,
+    resumeAction: (@Composable () -> Unit)? = null) {
+    val durationStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val sample = stringResource(R.string.tonight_nap_minutes, NapProgramme.MAX_MINUTES).replace(Regex("[0-9]"), "8")
+    val measured = rememberTextMeasurer().measure(sample, durationStyle, maxLines = 1).size.width
+    val reserved = with(LocalDensity.current) { measured.toDp() + 2.dp }
+    FlowRow(Modifier.fillMaxWidth().testTag("tonight-nap-row"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NocturneOutlinedButton(onClick = start, enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("quick-nap-start")) {
+            Text(stringResource(R.string.nap_start))
+        }
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.tonight_nap_minutes, minutes), Modifier.width(reserved).testTag("nap-duration"),
+                color = paletteTokens.ink2, style = durationStyle)
+            NocturneTextButton(onClick = edit, enabled = enabled, contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.widthIn(min = 48.dp).testTag("quick-nap-options")) {
+                Text(stringResource(R.string.tonight_nap_edit), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (resumeAction != null) Box(
+            if (LocalDensity.current.fontScale > 1.2f) Modifier.fillMaxWidth() else Modifier.weight(1f),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            resumeAction()
+        }
+    }
 }

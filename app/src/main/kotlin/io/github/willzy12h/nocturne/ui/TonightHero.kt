@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -95,9 +97,10 @@ internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, 
     val tokens = paletteTokens
     val shape = RoundedCornerShape(24.dp)
     val fill = if (tokens.dark) Color(0xFF252336) else tokens.surface
-    val arrow = if (!dawn) "›" else if (expanded) "⌃" else "⌄"
+    val arrow = if (expanded) "⌃" else "⌄"
+    val state = stringResource(if (expanded) R.string.weekly_expanded else R.string.weekly_collapsed)
     Box(modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, tokens.outline, shape)
-        .clickable(role = Role.Button, onClick = onClick)) {
+        .semantics { stateDescription = state }.clickable(role = Role.Button, onClick = onClick)) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
             Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(

@@ -3,7 +3,7 @@ package io.github.willzy12h.nocturne.core.night
 import io.github.willzy12h.nocturne.core.link.SourcedStatus
 import io.github.willzy12h.nocturne.core.plan.Plan
 import io.github.willzy12h.nocturne.core.plan.PlanException
-import io.github.willzy12h.nocturne.core.plan.withFan
+import io.github.willzy12h.nocturne.core.plan.withStageValues
 import io.github.willzy12h.nocturne.core.protocol.CommandSafety
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.core.protocol.Mode
@@ -14,7 +14,8 @@ import java.time.ZonedDateTime
 import java.util.UUID
 
 /** Immutable submission against the programme and the exact row the person saw. */
-data class StageFanChange(val expected: NightIdentity, val deviceId: String, val activeIndex: Int, val values: Map<Int, Int>) {
+data class StageFanChange(val expected: NightIdentity, val deviceId: String, val activeIndex: Int, val values: Map<Int, Int>,
+    val temperatures: Map<Int, Int> = emptyMap()) {
     fun matches(plan: Plan, report: DeviceStatus, now: ZonedDateTime): Boolean {
         val (index, entry) = plan.stepAt(now) ?: return false
         val step = entry.step
@@ -44,7 +45,8 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
             night.actualEnd != null || night.temporary != null || night.isTestRun || plan == null || profile == null ||
             night.applied.programSteps.size != plan.steps.size || !matches(plan, report, now))
             return Preparation.Refused("Waiting for a matching BedJet programme report.")
-        if (values.isEmpty() || values.keys.any { it !in activeIndex..plan.steps.lastIndex })
+        val indices = values.keys + temperatures.keys
+        if (indices.isEmpty() || indices.any { it !in activeIndex..plan.steps.lastIndex })
             return Preparation.Refused("That step has already ended or changed.")
         val active = plan.steps[activeIndex]
         // The BedJet accepts whole minutes. Preserve the programme's original minute alignment
@@ -60,7 +62,7 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
                     val clock = start.toLocalTime().plusMinutes(Duration.between(start, entry.endsAt).toMinutes())
                     remaining.copy(step = remaining.step.copy(hours = clock.hour, minutes = clock.minute, endsAtClockTime = true))
                 } else remaining
-                values[activeIndex + offset]?.let { timed.withFan(it, profile.limits) } ?: timed
+                timed.withStageValues(values[activeIndex + offset], temperatures[activeIndex + offset], profile.limits)
             }
             if (night.isQuickPreset || night.isNap) {
                 if (suffix.any { it.step.mode == Mode.TURBO && it.step.fanStep != 19 })

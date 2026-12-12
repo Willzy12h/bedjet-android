@@ -1,0 +1,118 @@
+[
+    {
+        "id": "preset-summer",
+        "name": "Summer, cooler",
+        "season": "SUMMER",
+        "start": [
+            {
+                "mode": "COOL",
+                "temperature": 44,
+                "fanPercent": 70,
+                "minutes": 30
+            }
+        ],
+        "middle": {
+            "mode": "COOL",
+            "fanStart": 70,
+            "fanEnd": 25,
+            "tempStart": 44,
+            "tempEnd": 44,
+            "rampSteps": 3,
+            "quietFan": null
+        },
+        "wake": [
+            {
+                "mode": "HEAT",
+                "temperature": 60,
+                "fanPercent": 30,
+                "minutes": 20
+            }
+        ],
+        "afterWake": [
+            {
+                "mode": "COOL",
+                "temperature": 44,
+                "fanPercent": 40,
+                "minutes": 20
+            }
+        ],
+        "limits": {
+            "minFan": 5,
+            "maxFan": 100,
+            "minTemp": 38,
+            "maxTemp": 86
+        },
+        "wakeSource": {
+            "useAlarm": true,
+            "defaultWakeMinute": 435,
+            "guardPhoneWake": true
+        },
+        "bedtimeMinute": 1350,
+        "days": [
+            6,
+            7
+        ],
+        "turboChain": "TURBO_THEN_HEAT"
+    },
+    {
+        "id": "own-1",
+        "name": "Weekday programme",
+        "season": "WINTER",
+        "start": [
+            {
+                "mode": "TURBO",
+                "temperature": 86,
+                "fanPercent": 100,
+                "minutes": 10
+            },
+            {
+                "mode": "HEAT",
+                "temperature": 70,
+                "fanPercent": 50,
+                "minutes": 30
+            }
+        ],
+        "middle": {
+            "mode": "EXTENDED_HEAT",
+            "fanStart": 30,
+            "fanEnd": 20,
+            "tempStart": 58,
+            "tempEnd": 54,
+            "rampSteps": 3,
+            "quietFan": null
+        },
+        "wake": [
+            {
+                "mode": "HEAT",
+                "temperature": 68,
+                "fanPercent": 40,
+                "minutes": 30
+            }
+        ],
+        "afterWake": [
+            {
+                "mode": "HEAT",
+                "temperature": 64,
+                "fanPercent": 30,
+                "minutes": 30
+            }
+        ],
+        "limits": {
+            "minFan": 5,
+            "maxFan": 100,
+            "minTemp": 38,
+            "maxTemp": 86
+        },
+        "wakeSource": {
+            "useAlarm": true,
+            "defaultWakeMinute": 420
+        },
+        "bedtimeMinute": 1350,
+        "days": [
+            1,
+            2,
+            3
+        ],
+        "turboChain": "TURBO_THEN_HEAT"
+    }
+]

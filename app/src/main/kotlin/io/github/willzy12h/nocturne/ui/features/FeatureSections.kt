@@ -98,6 +98,8 @@ import kotlinx.coroutines.launch
             TextButton({change {it.copy(reminderMinutes=(it.reminderMinutes+5).coerceAtMost(120))}}) {Text(stringResource(R.string.feature_earlier))}
             TextButton({change {it.copy(reminderMinutes=(it.reminderMinutes-5).coerceAtLeast(0))}}) {Text(stringResource(R.string.feature_later))}
         }
+        HorizontalDivider()
+        Text(stringResource(R.string.lake_automatic), style = MaterialTheme.typography.titleMedium)
         AutoStartSettingsSection(graph)
         } else {
         HealthExplainer()

@@ -75,6 +75,7 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
     AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.nap_editor_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.lake_saved_nap), style = MaterialTheme.typography.bodySmall)
                 EditorGroupHeader(stringResource(R.string.nap_editor_duration), null)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(hours, { hours = it.filter(Char::isDigit).take(3) },
@@ -85,7 +86,9 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 }
                 if (plan != null) {
-                    NightBar(plan, null, Modifier.testTag("nap-preview"), height = 28.dp)
+                    Column(Modifier.fillMaxWidth().testTag("nap-preview")) {
+                        TonightProgrammeBar(plan, null, fahrenheit = fahrenheit, byDuration = false)
+                    }
                     fun time(at: ZonedDateTime) = if (at.toLocalDate() == now.toLocalDate()) Format.clock(at)
                         else at.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
                     Text(if (plan.end == plan.wake) stringResource(R.string.nap_editor_finishes, time(plan.end))

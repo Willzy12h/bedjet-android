@@ -8,10 +8,8 @@ import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.LinkState
-import io.github.willzy12h.nocturne.core.night.ActiveNight
-import io.github.willzy12h.nocturne.core.night.AppliedProgram
 import io.github.willzy12h.nocturne.core.night.Confidence
-import io.github.willzy12h.nocturne.core.plan.PlanCompiler
+import io.github.willzy12h.nocturne.core.night.ChangeKind
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -92,17 +90,11 @@ private fun seedCapture(ui: LargeTextActivityFixture, description: Description) 
         CaptureScene.IDLE -> Unit
         CaptureScene.CONFIRMED -> {
             val graph = ui.graph
-            val profile = graph.repository.profiles.value.first()
+            // Start through Tonight after launch so the demo device and persisted
+            // programme agree. A fabricated confirmed record leaves the demo idle.
             val now = graph.now()
-            val wake = now.plusHours(8)
-            val plan = PlanCompiler.compile(profile, now, wake)
             runBlocking {
-                graph.repository.setActiveNight(ActiveNight(
-                    "u06-capture-night", profile.id, now.toString(), wake.toString(), false, 2,
-                    wake.minusMinutes(30).toString(), wake.plusMinutes(30).toString(),
-                    deviceId = "demo", profile = profile, applied = AppliedProgram.from(plan),
-                    confidence = Confidence.CONFIRMED,
-                ))
+                graph.repository.updateSettings { it.setWakeOverride(now.plusHours(8), now) }
             }
         }
         CaptureScene.LOST_ORIGINALS -> {
@@ -158,10 +150,17 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
     }
 
     fun confirmedTonight() {
-        ui.waitUntil { ui.graph.actions.status.value.confidence == Confidence.CONFIRMED }
+        check(ui.graph.repository.settings.value.demoMode)
+        compose.onNodeWithTag("tonight-start").performScrollTo().performClick()
+        ui.waitUntil { ui.graph.actions.status.value.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        assertEquals(1, ui.graph.link.latestSourcedStatus()?.status?.extra?.programStep)
         tonight(R.string.parity_end_night, "end")
         captureTop("tonight-running")
-        ui.compose.openSavedPresets()
+        // The fixture holds the start notice for a full minute. At large font it can
+        // sit over Saved presets. Use the same visible dismissal as a person would.
+        ui.tab("Remote")
+        ui.checkControl(compose.onNodeWithTag("remote-saved-presets"), "Saved presets").performTouchInput { click() }
+        compose.onNodeWithTag("quick-controls").assertExists()
         compose.onNodeWithTag("quick-mode-HEAT").performScrollTo().performClick()
         compose.onNodeWithText(ui.s(R.string.temporary_title)).assertIsDisplayed()
         ui.capture("running-night-change-confirmation")
@@ -173,23 +172,34 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
         compose.onNodeWithText(ui.s(R.string.recovery_recheck_alarm)).assertIsDisplayed()
         ui.capture("recovery-menu")
         compose.onNodeWithText(ui.s(R.string.recovery_recheck_alarm)).performClick()
+        ui.waitUntil { !ui.model.busy.value && ui.graph.actions.status.value.confidence == Confidence.CONFIRMED }
 
-        // Hold a command at the owner while the already confirmed programme remains visible.
-        // Pending work must not masquerade as a change in the connection or night evidence.
+        // manualChange journals PENDING before work begins. The connection, the last
+        // applied programme and its identity must survive the in-flight request.
         val shownNight = requireNotNull(ui.graph.repository.activeNight.value)
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val label = ui.s(R.string.runtime_override_label)
-        compose.runOnUiThread { ui.graph.scope.launch { ui.graph.actions.remote(label) { gate.await() } } }
+        compose.runOnUiThread { ui.graph.scope.launch {
+            ui.graph.actions.remote(label) { entered.complete(Unit); gate.await() }
+        } }
         try {
-            ui.waitUntil { ui.graph.actions.busy.value.runningLabel == label }
-            captureTop("tonight-sending")
+            ui.waitUntil { entered.isCompleted && ui.graph.actions.status.value.confidence == Confidence.PENDING }
+            captureTop("tonight-pending")
             assertEquals(label, ui.graph.actions.busy.value.runningLabel)
-            assertEquals(Confidence.CONFIRMED, ui.graph.actions.status.value.confidence)
-            assertEquals(shownNight.identity, ui.graph.repository.activeNight.value?.identity)
+            assertEquals(Confidence.PENDING, ui.graph.actions.status.value.confidence)
+            val pending = requireNotNull(ui.graph.repository.activeNight.value)
+            assertEquals(ChangeKind.MANUAL, pending.pending?.kind)
+            assertEquals(shownNight.identity, pending.identity)
+            assertEquals(shownNight.applied, pending.applied)
+            assertEquals(shownNight.wakeAt, pending.wakeAt)
             compose.onNodeWithTag("status-connection").assertTextEquals(ui.s(R.string.parity_status_demo))
         } finally { gate.complete(Unit) }
         ui.waitUntil { ui.graph.actions.busy.value.runningLabel == null }
+        ui.renderPendingFrames()
         assertEquals(Confidence.CONFIRMED, ui.graph.actions.status.value.confidence)
+        assertEquals(null, ui.graph.repository.activeNight.value?.pending)
+        assertEquals(shownNight.applied, ui.graph.repository.activeNight.value?.applied)
         assertEquals(shownNight.identity, ui.graph.repository.activeNight.value?.identity)
 
         // A selected, explicitly released unit is a truthful offline presentation and makes no real connection.

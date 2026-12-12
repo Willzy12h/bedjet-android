@@ -49,6 +49,16 @@ class SetupRouteTest {
         condition()
     }
 
+    @Test fun optionalWakeSetupClosesWithoutChoosingAnAlarmOrEnablingControl() {
+        val before = graph.repository.settings.value
+        compose.onNodeWithTag("setup-plan").performScrollTo().performClick()
+        compose.onNodeWithTag("setup-wake").performScrollTo().performClick()
+        compose.onNodeWithText(s(R.string.wake_not_now)).performScrollTo().performClick()
+        assertEquals(before.wakeProtection, graph.repository.settings.value.wakeProtection)
+        assertEquals(before.platform, graph.repository.settings.value.platform)
+        assertNull(graph.repository.settings.value.targetDevice)
+    }
+
     @Test fun firstRunOffersSeparateConnectAndDemoActions() {
         compose.onNodeWithTag("setup-pair").assertTextEquals(s(R.string.first_run_connect)).assertIsDisplayed()
         compose.onNodeWithTag("setup-demo").assertTextEquals(s(R.string.first_run_demo)).assertIsDisplayed()

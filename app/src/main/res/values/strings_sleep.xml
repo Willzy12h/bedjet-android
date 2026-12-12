@@ -144,6 +144,7 @@
     <string name="last_night_straight">asleep · slept straight through</string>
     <string name="last_night_week">This week</string>
     <string name="last_night_average">average %1$s</string>
+    <string name="last_night_duration">Last night · %1$s asleep</string>
     <string name="last_night_accessibility">Last night: %1$s asleep. Open Night history</string>
 
     <!-- Import review -->

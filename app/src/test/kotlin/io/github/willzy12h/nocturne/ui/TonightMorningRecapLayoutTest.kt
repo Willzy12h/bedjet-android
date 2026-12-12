@@ -17,11 +17,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
 class TonightMorningRecapLayoutTest {
     private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f) { fixture, _ ->
@@ -47,6 +49,9 @@ class TonightMorningRecapLayoutTest {
         ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.clearWakeOverride().copy(wakeProtection = policy) } } }
         ui.compose.onNodeWithTag("tonight-pinned").assertDoesNotExist()
         ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap)).performScrollTo().performClick()
+        val hero = ui.compose.onNodeWithTag("morning-hero").getUnclippedBoundsInRoot()
+        val details = ui.compose.onNodeWithTag("last-night").getUnclippedBoundsInRoot()
+        assertTrue("Expanded recap and sleep details overlap: $hero and $details", hero.bottom <= details.top)
         ui.compose.onNodeWithTag("tonight-content").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5000f) }
         ui.compose.onNodeWithTag("pinned-start").assertIsDisplayed().assertHasClickAction().performClick()
         ui.compose.onNode(hasText(ui.s(R.string.tonight_start_now)) and hasAnyAncestor(isDialog())).assertExists()
@@ -67,7 +72,7 @@ class TonightMorningRecapLayoutTest {
         assertTrue("Collapsed recap $recapControl and Quick nap ${nap.getUnclippedBoundsInRoot()} must fit in $viewport." +
             "\n${ui.compose.onRoot().printToString()}", recapControl.bottom <= viewport.bottom)
         nap.assertIsDisplayed()
-        show.assertIsDisplayed()
+        ui.checkControl(show, "Morning recap", scroll = false).assertIsDisplayed()
         recap.assertDoesNotExist()
         assertTrue(plan.getUnclippedBoundsInRoot().bottom < show.getUnclippedBoundsInRoot().top)
         show.performScrollTo().performClick()

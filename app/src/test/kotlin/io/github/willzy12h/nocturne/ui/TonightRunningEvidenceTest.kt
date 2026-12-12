@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.LinkState
 import io.github.willzy12h.nocturne.core.link.SourcedStatus
 import io.github.willzy12h.nocturne.core.night.ActiveNight
@@ -125,6 +126,29 @@ class TonightRunningEvidenceTest {
         val otherTarget = tonightRunningEvidence(night, Confidence.CONFIRMED, "ble:00:11:22:33:44:55", reported, now)
         assertNull(tonightPhoneTime(disconnected, now.plusMinutes(1)))
         assertNull(tonightPhoneTime(otherTarget, now.plusMinutes(1)))
+    }
+
+    @Test fun headlineSeparatesOutputsPausesPendingChangesAndUncertainty() {
+        fun title(mode: Mode? = null, confidence: Confidence = Confidence.CONFIRMED,
+            kind: ChangeKind? = null, state: TonightRefreshState? = null) =
+            tonightHeroTitle(mode, confidence, kind, state)
+        assertEquals(R.string.lake_running, title(Mode.COOL))
+        assertEquals(R.string.tonight_planned_pause, title(Mode.WAIT))
+        assertEquals(R.string.lake_starting, title(null, Confidence.PENDING, ChangeKind.START))
+        assertEquals(R.string.lake_resuming, title(null, Confidence.PENDING, ChangeKind.RESUME))
+        assertEquals(R.string.lake_start_failed, title(null, Confidence.FAILED, ChangeKind.START))
+        assertEquals(R.string.tonight_refresh_unavailable, title(null, Confidence.UNKNOWN, ChangeKind.START))
+        assertEquals(R.string.tonight_refresh_checking, title(state = TonightRefreshState.CHECKING))
+        assertEquals(R.string.tonight_refresh_unavailable, title(state = TonightRefreshState.UNAVAILABLE))
+        assertEquals(R.string.tonight_refresh_unavailable, title())
+    }
+
+    @Test fun aBriefHoldCannotAdvanceOrExtendAStage() {
+        assertEquals(0, heldHeroIndex(plan, 0, now, 120))
+        assertNull(heldHeroIndex(plan, 0, start.plusMinutes(60), 120))
+        assertNull(heldHeroIndex(plan, 0, now, firstReportBudgetMs))
+        assertNull(heldHeroIndex(plan, 0, now, -1))
+        assertNull(heldHeroIndex(null, 0, now, 120))
     }
 
     @Test fun aBriefForegroundRefreshHoldsOnlyAnExistingStage() {

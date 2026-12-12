@@ -72,6 +72,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.night.OutcomeKind
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
@@ -230,7 +233,25 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
     }
     val snackbar = remember { SnackbarHostState() }
     val density = LocalDensity.current
-    LaunchedEffect(Unit) { model.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(model) {
+        model.screenNotices.collect { notice ->
+            // Tonight shows the confirmed state itself. Keep failures, uncertainty and other screens audible.
+            if (notice.confirmed && notice.shownOnTonight && tab == Tab.TONIGHT &&
+                draftJson == null && scheduleFrom == null) return@collect
+            if (!notice.confirmed) snackbar.showSnackbar(notice.text)
+            else if (model.activeNight.value?.identity == notice.night) coroutineScope {
+                // Accessibility can keep a previous Start visible long after a confirmed Stop.
+                // Cancel only this display job. Queued warnings keep their order and full timeout.
+                val bubble = launch { snackbar.showSnackbar(notice.text) }
+                val watch = launch {
+                    model.activeNight.first { it?.identity != notice.night }
+                    bubble.cancel()
+                }
+                bubble.join()
+                watch.cancel()
+            }
+        }
+    }
     LaunchedEffect(tonightRequest) {
         if (tonightRequest > 0) {
             draftJson?.let {
@@ -267,14 +288,21 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         if (weeklyPicker != null) { weeklyPicker = null; weeklySelection = null }
         else closeSchedule()
     }
+    var lakeOpen by remember { mutableStateOf(false) }
+    val lakeTaps = remember { LakeTaps() }
+    if (lakeOpen) LakeMoment { lakeOpen = false }
     Scaffold(
         topBar = {
             Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val tokens = paletteTokens
                 androidx.compose.foundation.layout.FlowRow(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth()
                     .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(Modifier.heightIn(min = 56.dp).nocturneFocusRing(inside = true).clickable(role = Role.Button,
-                        onClickLabel = stringResource(R.string.tab_tonight)) { closeSchedule(); tab = Tab.TONIGHT },
+                    Row(Modifier.heightIn(min = 56.dp).testTag("lake-brand").nocturneFocusRing(inside = true).clickable(role = Role.Button,
+                        onClickLabel = stringResource(R.string.tab_tonight)) {
+                            closeSchedule()
+                            tab = Tab.TONIGHT
+                            if (lakeTaps.tap(android.os.SystemClock.elapsedRealtime())) lakeOpen = true
+                        },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(32.dp).background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center) {
@@ -384,6 +412,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
             onBack = closeSchedule, onEdit = { editDraft(it, true) })
         else when (tab) {
             Tab.TONIGHT -> TonightScreen(model, modifier, onEdit = edit, onEditPhase = editPhase,
+                feedbackVisible = snackbar.currentSnackbarData != null,
                 onOpenSchedule = openSchedule,
                 onOpenReport = { showDeviceReport = true },
                 onOpenBackups = { tab = Tab.SETTINGS; alarmsRequest = 0; sleepRequest = 0; backupsRequest++ },

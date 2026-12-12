@@ -186,6 +186,16 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             Text(stringResource(pageTitle(page)), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
         }
+        if (page == "night") SettingsCard(spacing = 4) {
+            Text(stringResource(R.string.lake_wake_group), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.lake_wake_help), color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
+            TextButton({ page = "wake-protection" }, Modifier.heightIn(min = 48.dp).testTag("lake-guard-settings")) {
+                Text(stringResource(R.string.wake_protection))
+            }
+            TextButton({ page = "notifications" }, Modifier.heightIn(min = 48.dp).testTag("lake-alert-settings")) {
+                Text(stringResource(R.string.lake_alert_actions))
+            }
+        }
         if (page == "wake-protection") WakeProtectionSettings(model, settings)
         if (page == "permissions") OutlinedButton(onClick = model::openSetupChecklist, modifier = Modifier.testTag("open-setup-checklist")) {
             Text(stringResource(R.string.uat_setup_title))
@@ -243,6 +253,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             SettingsCard(spacing = 0) {
                 SwitchRow(stringResource(R.string.settings_show_f), null, f) { on -> model.updateSettings { it.copy(fahrenheit = on) } }
             }
+            SettingsCard { LakeWidgetPreview(settings.demoMode) }
         }
 
         if (page == "bedjet") Group(stringResource(R.string.settings_bedjet)) {
@@ -411,6 +422,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             }
         }
 
+        if (page == "night") SettingsCard { PlatformSettingsSection(model.graph) }
         if (page == "night") Group(stringResource(R.string.short_test_title)) {
             ShortTestControls(model)
         }
@@ -422,7 +434,6 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             SetupFlow(model)
         }
 
-        if (page == "night") SettingsCard { PlatformSettingsSection(model.graph) }
         if (page == "health") SettingsCard { PlatformSettingsSection(model.graph, healthOnly = true) }
 
         if (page == "backups") Group(stringResource(R.string.settings_backups), Modifier.bringIntoViewRequester(backups)) {

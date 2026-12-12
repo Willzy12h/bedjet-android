@@ -124,7 +124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val result = try { repo.recordMorningCheckIn(nightId, comfort, bedding, expectedFeedback) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
-            _messages.tryEmit(getApplication<Application>().getString(if (result == null) R.string.checkin_no_longer_available
+            postMessage(getApplication<Application>().getString(if (result == null) R.string.checkin_no_longer_available
                 else R.string.checkin_saved_message))
             onResult(result)
         }
@@ -135,7 +135,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val applied = try { repo.acceptMorningSuggestion(suggestion) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
-            _messages.tryEmit(getApplication<Application>().getString(if (applied) R.string.checkin_applied_message else R.string.checkin_stale_message))
+            postMessage(getApplication<Application>().getString(if (applied) R.string.checkin_applied_message else R.string.checkin_stale_message))
             onResult(applied)
         }
     }
@@ -246,8 +246,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
     /** What the command owner is running now and how many requests wait behind it, from any origin (U07). */
     val commandBusy: StateFlow<io.github.willzy12h.nocturne.night.BusyState> = graph.actions.busy
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val messages: SharedFlow<String> = _messages
+    // A confirmed result is true for the night (or idle state) in which it was received.
+    // The UI can retire it on a transition without parsing localised text or discarding warnings.
+    internal data class Notice(val text: String, val confirmed: Boolean,
+        val night: io.github.willzy12h.nocturne.core.night.NightIdentity?, val shownOnTonight: Boolean = false)
+    private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 8)
+    internal val screenNotices: SharedFlow<Notice> = _notices
+    val messages = screenNotices.map { it.text }
+
+    private fun postMessage(text: String, confirmed: Boolean = false) {
+        _notices.tryEmit(Notice(text, confirmed, if (confirmed) activeNight.value?.identity else null))
+    }
     private val tapHaptics = Haptics()
     /** Only the collecting view's own admitted APP taps, followed by their matching confirmed outcomes. */
     val haptics = tapHaptics.feedback
@@ -300,7 +309,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         while (shownOutcomes.size > 32) shownOutcomes.removeFirst()
         if (outcome.kind == OutcomeKind.LOCAL && outcome.origin == CommandOrigin.SETTINGS) return
         if (!outcome.announceInApp && (outcome.kind == OutcomeKind.CONFIRMED || outcome.origin == CommandOrigin.ALARM)) return
-        _messages.tryEmit(outcome.message)
+        if (outcome.kind == OutcomeKind.CONFIRMED && outcome.shownOnTonight != null) {
+            _notices.tryEmit(Notice(outcome.message, true, outcome.shownOnTonight, shownOnTonight = true))
+        } else postMessage(outcome.message, confirmed = outcome.kind == OutcomeKind.CONFIRMED)
     }
     /** Set when a widget's setup asks to edit the quick presets; Tonight opens its editor and clears it. */
     internal val presetSheetRequest = MutableStateFlow<PresetSheetRequest?>(null)
@@ -331,14 +342,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Built-in profiles back as they ship, keeping their nights; own profiles stay. A snapshot is saved first. */
     fun restoreBuiltInProfiles() = save {
         repo.restoreBuiltInProfiles()
-        _messages.tryEmit(text(R.string.reset_profiles_done))
+        postMessage(text(R.string.reset_profiles_done))
     }
 
     /** Boost, the Remote's quick settings and snooze or extend back to their defaults. A snapshot is saved first. */
     fun resetControls() = save {
         repo.snapshotBeforeReset()
         val outcome = graph.actions.updateSettings(Settings::withDefaultControls)
-        if (outcome.succeeded) _messages.tryEmit(text(R.string.reset_controls_done))
+        if (outcome.succeeded) postMessage(text(R.string.reset_controls_done))
         else withContext(Dispatchers.Main) { report(outcome) }
     }
 
@@ -427,7 +438,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Reading Android is complete even when the subsequent BedJet operation waits or times out.
         _alarmCheck.value = text(R.string.alarm_recheck_last, Format.clock(now()), message)
         if (activeNight.value == null) {
-            _messages.tryEmit(message)
+            postMessage(message)
         } else {
             val request = graph.actions.capture(NightActions.Command.RETIME).copy(origin = CommandOrigin.APP)
             act(deferBluetoothCheck = true) {
@@ -549,7 +560,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Only the positive dialog callback enters this synchronous capture scope. */
     fun withConfirmedNight(expected: io.github.willzy12h.nocturne.core.night.NightIdentity, action: () -> Unit) {
         if (activeNight.value?.identity != expected) {
-            _messages.tryEmit(getApplication<Application>().getString(io.github.willzy12h.nocturne.R.string.runtime_stale))
+            postMessage(getApplication<Application>().getString(io.github.willzy12h.nocturne.R.string.runtime_stale))
             return
         }
         confirmedNight = expected
@@ -722,7 +733,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         save {
             try {
                 if (!repo.answerCooldownOffer(expected, expectedSessionRevision))
-                    _messages.tryEmit(text(R.string.cooldown_offer_changed))
+                    postMessage(text(R.string.cooldown_offer_changed))
             } finally {
                 _cooldownOfferSaving.value = false
             }
@@ -735,7 +746,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** "Next night": saved for later nights only; the running night keeps its snapshot, and the person is told so (U10). */
     fun saveProfileForNextNight(profile: Profile) = save {
         repo.saveProfile(profile)
-        _messages.tryEmit(getApplication<Application>().getString(R.string.next_night_saved))
+        postMessage(getApplication<Application>().getString(R.string.next_night_saved))
     }
     fun deleteProfile(id: String) = save { repo.deleteProfile(id) }
     fun reorderProfiles(ids: List<String>, onFinished: () -> Unit = {}) = save {
@@ -762,8 +773,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Save tasks enter lastSave immediately, so a following Start waits for the most recent drag. */
     internal val stageFans = StageFanEdits(viewModelScope, { action -> save(action) },
-        savePlanned = { profile, target, signature, values ->
-            val outcome = graph.actions.savePlannedStageFans(profile, target, signature, values)
+        savePlanned = { profile, target, signature, values, temperatures ->
+            val outcome = graph.actions.savePlannedStageFans(profile, target, signature, values, temperatures)
             if (!outcome.succeeded) withContext(Dispatchers.Main) { report(outcome) }
         }, send = { change, finished ->
             var updated: io.github.willzy12h.nocturne.core.night.ActiveNight? = null
@@ -860,7 +871,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         repo.updateSettings { it.copy(unnamedAlarms = choice) }
         if (activeNight.value != null) recheckAlarm() else refreshAlarm()
     }
-    fun snapshotNow(label: String) = save { repo.snapshotNow(label); _messages.tryEmit(text(R.string.runtime_snapshot_saved)) }
+    fun snapshotNow(label: String) = save { repo.snapshotNow(label); postMessage(text(R.string.runtime_snapshot_saved)) }
     fun deleteSnapshot(id: String) = save { repo.deleteSnapshot(id) }
     fun clearNotices() = save { repo.clearNotices() }
     fun setHistoryKeepDays(days: Int) = save { repo.setHistoryKeepDays(days) }
@@ -883,11 +894,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val preview = read()
                 if (generation != importGeneration || sessionRevision != repo.sessionRevision.value) return@save
                 _importPreview.value = preview
-                _messages.tryEmit(text(if (preview == null) R.string.runtime_snapshot_unreadable else R.string.import_review_ready))
+                postMessage(text(if (preview == null) R.string.runtime_snapshot_unreadable else R.string.import_review_ready))
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
                 if (generation == importGeneration && sessionRevision == repo.sessionRevision.value)
-                    _messages.tryEmit(importError(e))
+                    postMessage(importError(e))
             }
         }
     }
@@ -901,7 +912,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmImport(preview: ImportPreview) {
         if (_importPreview.value !== preview || importSessionRevision != repo.sessionRevision.value) {
             cancelImport()
-            _messages.tryEmit(text(R.string.import_preview_changed))
+            postMessage(text(R.string.import_preview_changed))
             return
         }
         if (_importApplying.value || !preview.canApply) return
@@ -910,12 +921,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 repo.applyImport(preview)
                 _importPreview.value = null
-                _messages.tryEmit(text(if (preview.profilesOnly) R.string.parity_profiles_imported else R.string.runtime_backup_restored))
+                postMessage(text(if (preview.profilesOnly) R.string.parity_profiles_imported else R.string.runtime_backup_restored))
                 if (!preview.profilesOnly && _restoreOffer.value) dismissRestoreOffer()
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
                 if (e is BackupException && e.failure == BackupFailure.CHANGED) _importPreview.value = null
-                _messages.tryEmit(importError(e))
+                postMessage(importError(e))
             } finally { _importApplying.value = false }
         }
     }
@@ -936,9 +947,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun export(uri: android.net.Uri) {
         graph.scope.launch {
             runCatching { repo.exportTo(uri) }
-                .onSuccess { _messages.tryEmit(text(R.string.runtime_backup_saved)) }
+                .onSuccess { postMessage(text(R.string.runtime_backup_saved)) }
                 .onFailure { if (it is CancellationException) throw it
-                    _messages.tryEmit(if (it is BackupException) text(R.string.backup_unrestorable_library)
+                    postMessage(if (it is BackupException) text(R.string.backup_unrestorable_library)
                         else text(R.string.runtime_backup_save_failed, it.message.toString())) }
         }
     }
@@ -948,9 +959,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal fun shareProfile(uri: android.net.Uri, request: io.github.willzy12h.nocturne.data.ProfileShareRequest) {
         graph.scope.launch {
             runCatching { repo.exportProfileTo(uri, request) }
-                .onSuccess { _messages.tryEmit(text(R.string.parity_profile_shared)) }
+                .onSuccess { postMessage(text(R.string.parity_profile_shared)) }
                 .onFailure { if (it is CancellationException) throw it
-                    _messages.tryEmit(text(R.string.runtime_backup_save_failed, it.message.toString())) }
+                    postMessage(text(R.string.runtime_backup_save_failed, it.message.toString())) }
         }
     }
 
@@ -959,7 +970,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        _messages.tryEmit(text(R.string.diagnostics_preview_failed))
+        postMessage(text(R.string.diagnostics_preview_failed))
         null
     }
 
@@ -977,9 +988,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         graph.scope.launch {
             runCatching { write() }
-                .onSuccess { _messages.tryEmit(app.getString(R.string.settings_diagnostics_saved)) }
+                .onSuccess { postMessage(app.getString(R.string.settings_diagnostics_saved)) }
                 .onFailure { if (it is CancellationException) throw it
-                    _messages.tryEmit(app.getString(R.string.settings_diagnostics_failed, it.message.orEmpty())) }
+                    postMessage(app.getString(R.string.settings_diagnostics_failed, it.message.orEmpty())) }
         }
     }
 
@@ -998,7 +1009,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _messages.tryEmit(text(R.string.runtime_save_failed, e.message ?: text(R.string.runtime_something_wrong_lower)))
+                postMessage(text(R.string.runtime_save_failed, e.message ?: text(R.string.runtime_something_wrong_lower)))
             }
         }
     }
@@ -1009,7 +1020,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun discoverBedJets() {
         if (repo.settings.value.demoMode) {
-            _messages.tryEmit(text(R.string.gpt12_demo_pair_help))
+            postMessage(text(R.string.gpt12_demo_pair_help))
             return
         }
         if (discoveryJob?.isActive == true) return
@@ -1018,7 +1029,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _foundBedJets.value = emptyList()
             try { _foundBedJets.value = graph.bleLink.discover(10_000) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { _messages.tryEmit(e.message ?: text(R.string.runtime_discover_failed)) }
+            catch (e: Exception) { postMessage(e.message ?: text(R.string.runtime_discover_failed)) }
             finally { _discovering.value = false }
         }
     }
