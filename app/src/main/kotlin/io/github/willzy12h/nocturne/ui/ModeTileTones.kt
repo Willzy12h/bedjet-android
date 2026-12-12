@@ -20,7 +20,7 @@ internal fun PaletteTokens.modeTileInk(mode: Mode?): Color {
         Mode.HEAT -> Color(0xFFFFAB87)
         Mode.EXTENDED_HEAT -> Color(0xFFECC3A0)
         Mode.COOL -> Color(0xFF91D3FF)
-        Mode.DRY -> Color(0xFFE9CD76)
+        Mode.DRY -> Color(0xFF78DEC9)
         Mode.STANDBY, Mode.WAIT -> Color(0xFFB2BDCE)
         null -> Color(0xFFF6A9B8)
     }

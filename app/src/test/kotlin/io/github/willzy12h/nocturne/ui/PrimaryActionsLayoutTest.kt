@@ -149,6 +149,8 @@ class PrimaryActionsLayoutTest(look: FixtureLook) {
         withAndWithoutFeedback {
             listOf(R.string.mode_cool, R.string.mode_heat, R.string.mode_long_heat,
                 R.string.mode_turbo, R.string.mode_dry, R.string.mode_off).forEach { ui.control(ui.s(it)) }
+            ui.checkControl(ui.compose.onNodeWithTag("remote-boost-details"), "Boost details").assertHasClickAction()
+            ui.compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
             ui.control(ui.s(R.string.minutes_short, 30))
             listOf(15, 45).forEach {
                 ui.compose.onAllNodes(hasText(ui.s(R.string.minutes_short, it)) and hasClickAction()).assertCountEquals(0)
@@ -157,9 +159,11 @@ class PrimaryActionsLayoutTest(look: FixtureLook) {
             listOf(4, 8).forEach {
                 ui.compose.onAllNodes(hasText(ui.s(R.string.duration_hours, it)) and hasClickAction()).assertCountEquals(0)
             }
-            ui.checkControl(ui.compose.onNodeWithTag("remote-boost-details"), "Boost details").assertHasClickAction()
+            ui.compose.onNodeWithTag("timer-cancel").performScrollTo().performClick()
         }
+        ui.compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
         ui.control(ui.s(R.string.minutes_short, 30)).performClick()
+        ui.compose.onNodeWithTag("timer-confirm").performScrollTo().assertIsEnabled().performClick()
         ui.waitUntil {
             val report = graph.link.latestSourcedStatus()?.status
             !ui.model.busy.value && report?.mode == Mode.HEAT && report.remainingSeconds in 30 * 60 - 5..30 * 60

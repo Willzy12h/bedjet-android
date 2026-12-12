@@ -598,8 +598,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         requireNotNull(captureQuickAction(graph, graph.actions.capture(command, requireIdentity = true)))
 
     internal fun remoteCaptured(label: String, request: io.github.willzy12h.nocturne.night.CommandRequest,
-        mode: io.github.willzy12h.nocturne.core.protocol.Mode) {
-        act(tap = connectingCommand(request, label)) { graph.actions.selectRemoteMode(label, request, mode) }
+        mode: io.github.willzy12h.nocturne.core.protocol.Mode,
+        idleCool: io.github.willzy12h.nocturne.core.store.ActionPreset? = null) {
+        act(tap = connectingCommand(request, label)) { graph.actions.selectRemoteMode(label, request, mode, idleCool) }
     }
 
     internal fun adjustRemoteControl(label: String, mode: io.github.willzy12h.nocturne.core.protocol.Mode, device: String,

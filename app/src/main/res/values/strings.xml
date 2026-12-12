@@ -112,11 +112,8 @@
     </plurals>
 
     <!-- P8 Settings navigation -->
-    <string name="settings_group_bedside">Bedside</string>
-    <string name="settings_group_night_planning">Night planning</string>
-    <string name="settings_group_app_data">App &amp; data</string>
     <string name="settings_nav_bedjet">BedJet 3</string>
-    <string name="settings_nav_night">Night and wake-up</string>
+    <string name="settings_nav_night">Wake &amp; reminders</string>
     <string name="settings_nav_appearance">Appearance</string>
     <string name="settings_nav_permissions">Permissions</string>
     <string name="settings_nav_backups">Profiles and backups</string>

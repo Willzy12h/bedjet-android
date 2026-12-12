@@ -56,7 +56,9 @@ fun BedJetPicker(model: AppViewModel, compact: Boolean = false) {
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
         .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val demoHint = compact && settings.demoMode
+        Column(Modifier.padding(horizontal = 16.dp, vertical = if (demoHint) 8.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (demoHint) 4.dp else 10.dp)) {
           ProvideTextStyle(TextStyle(color = tokens.ink2, fontSize = 14.sp, lineHeight = 20.sp)) {
             Text(stringResource(R.string.setup_choose_title), color = tokens.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (!compact) Text(stringResource(R.string.setup_choose_help), style = MaterialTheme.typography.bodySmall)

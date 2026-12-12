@@ -176,11 +176,11 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
     var alarmDetails by rememberSaveable { mutableStateOf(false) }
     val settingsScroll = if (page == "home") homeScroll else key(page) { rememberScrollState() }
     var settingsViewportHeight by remember { mutableIntStateOf(0) }
-    Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(16.dp).padding(bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (page == "home") {
-            Text(stringResource(R.string.settings_title), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
+            Text(stringResource(R.string.settings_title), color = paletteTokens.ink, style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp),
                 modifier = Modifier.semantics { heading() })
-            SettingsHome(model) { page = it }
+            SettingsHome(model) { if (it == "setup") model.openSetupChecklist() else page = it }
         } else Column {
             AccentLink("‹ " + stringResource(R.string.settings_nav_back), { page = "home" }, Modifier.testTag("settings-back"), fontSize = 15.sp)
             Text(stringResource(pageTitle(page)), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
@@ -197,6 +197,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             }
         }
         if (page == "wake-protection") WakeProtectionSettings(model, settings)
+        if (page == "widgets") LakeWidgetPreview(settings.demoMode, standalone = true)
         if (page == "permissions") OutlinedButton(onClick = model::openSetupChecklist, modifier = Modifier.testTag("open-setup-checklist")) {
             Text(stringResource(R.string.uat_setup_title))
         }
@@ -594,18 +595,9 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
     val allowed = checks.count { it.ok }
     val health = settings.platform.healthSleepOverlay
     val groups = listOf(
-        R.string.settings_group_bedside to listOf(
-            SettingsDestination("bedjet", name?.let { stringResource(R.string.parity_settings_bedjet_named, it) } ?: stringResource(R.string.settings_nav_bedjet),
-                stringResource(R.string.parity_settings_slot, bedjetState, slot), R.drawable.ic_nc_bt),
-            SettingsDestination("appearance", stringResource(R.string.settings_nav_appearance),
-                "${stringResource(themeName(settings.themeMode))} · $palettes", R.drawable.ic_nc_sun),
-            SettingsDestination("notifications", stringResource(R.string.settings_nav_notifications),
-                if (notices.isEmpty()) stringResource(R.string.parity_settings_no_notices)
-                else pluralStringResource(R.plurals.parity_settings_notices, notices.size, notices.size), R.drawable.ic_nc_bell),
-        ),
-        R.string.settings_group_night_planning to listOf(
+        R.string.studio_sleep to listOf(
             SettingsDestination("wake-protection", stringResource(R.string.wake_protection),
-                stringResource(R.string.wake_every_day), R.drawable.ic_nc_bell),
+                stringResource(if (settings.validWakeProtection() != null) R.string.wake_every_day else R.string.studio_profile_rules), R.drawable.ic_nc_bell),
             SettingsDestination("night", stringResource(R.string.settings_nav_night),
                 stringResource(R.string.parity_settings_night,
                     stringResource(if (settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE || settings.alarmPackages.isEmpty())
@@ -617,11 +609,22 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
             SettingsDestination("health", stringResource(R.string.settings_nav_health),
                 stringResource(if (health) R.string.parity_settings_on else R.string.parity_settings_off), R.drawable.ic_nc_heart),
         ),
-        R.string.settings_group_app_data to listOf(
+        R.string.studio_setup to listOf(
+            SettingsDestination("bedjet", name?.let { stringResource(R.string.parity_settings_bedjet_named, it) } ?: stringResource(R.string.settings_nav_bedjet),
+                stringResource(R.string.parity_settings_slot, bedjetState, slot), R.drawable.ic_nc_bt),
+            SettingsDestination("appearance", stringResource(R.string.settings_nav_appearance),
+                "${stringResource(themeName(settings.themeMode))} · $palettes", R.drawable.ic_nc_sun),
+            SettingsDestination("widgets", stringResource(R.string.studio_widgets), stringResource(R.string.studio_widgets_sub), R.drawable.ic_nc_box),
+            SettingsDestination("setup", stringResource(R.string.studio_setup_link), stringResource(R.string.studio_setup_sub), R.drawable.ic_nc_list),
+            SettingsDestination("notifications", stringResource(R.string.settings_nav_notifications),
+                if (notices.isEmpty()) stringResource(R.string.parity_settings_no_notices)
+                else pluralStringResource(R.plurals.parity_settings_notices, notices.size, notices.size), R.drawable.ic_nc_bell),
             SettingsDestination("permissions", stringResource(R.string.settings_nav_permissions),
                 if (allowed == checks.size) pluralStringResource(R.plurals.parity_settings_all_allowed, checks.size, checks.size)
                 else pluralStringResource(R.plurals.parity_settings_some_allowed, allowed, allowed, checks.size),
                 R.drawable.ic_nc_shield, if (allowed == checks.size) tokens.connected else tokens.warn),
+        ),
+        R.string.studio_support to listOf(
             SettingsDestination("backups", stringResource(R.string.settings_nav_backups), stringResource(R.string.parity_settings_backups), R.drawable.ic_nc_box),
             SettingsDestination("about", stringResource(R.string.settings_nav_about),
                 stringResource(R.string.parity_settings_about, model.version), R.drawable.ic_nc_info),
@@ -631,19 +634,17 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
     val compactRows = configuration.screenWidthDp <= 360 && configuration.fontScale >= 1.5f
     val shape = RoundedCornerShape(18.dp)
     groups.forEach { (title, destinations) ->
-        Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(title), color = tokens.ink, style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() })
-            Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, tokens.outline, shape)) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(title), color = tokens.readableText(tokens.accent, tokens.ground),
+                style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Column(Modifier.fillMaxWidth().clip(shape).lakeSurface().border(1.dp, tokens.outline, shape)) {
                 destinations.forEachIndexed { index, destination ->
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.hairline)
                     Row(Modifier.fillMaxWidth().testTag("settings-page-${destination.id}").nocturneFocusRing(inside = true)
                         .clickable(role = Role.Button) { open(destination.id) }
-                        .heightIn(min = 61.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                        .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (!compactRows) Box(Modifier.size(40.dp).testTag("settings-icon-${destination.id}")
-                            .background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),
+                        if (!compactRows) Box(Modifier.size(22.dp).testTag("settings-icon-${destination.id}"),
                             contentAlignment = Alignment.Center) {
                             Icon(painterResource(destination.icon), null, Modifier.size(22.dp),
                                 tint = tokens.visible(destination.iconColor ?: tokens.accent, tokens.surface.compositeOver(tokens.ground)))
@@ -726,6 +727,7 @@ private fun DayNightBar(darkFrom: Int, lightFrom: Int) {
 
 @StringRes
 private fun pageTitle(page: String) = when (page) {
+    "widgets" -> R.string.studio_widgets
     "bedjet" -> R.string.settings_nav_bedjet
     "wake-protection" -> R.string.wake_protection
     "night" -> R.string.settings_nav_night

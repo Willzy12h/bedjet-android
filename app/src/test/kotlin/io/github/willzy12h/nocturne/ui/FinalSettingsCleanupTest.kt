@@ -19,6 +19,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w320dp-h891dp-notnight-xhdpi")
 class FinalSettingsCleanupTest {
     private val ui = LargeTextActivityFixture(FixtureLook.SIMPLE_MIDNIGHT)
@@ -28,7 +29,7 @@ class FinalSettingsCleanupTest {
 
     @Test fun longSettingsRowsAndVisibleTabLabelsFitAtTwoHundredPercent() {
         settings()
-        listOf("Night and wake-up", "Profiles and backups", "Night history").forEach { label ->
+        listOf("Wake & reminders", "Profiles and backups", "Night history").forEach { label ->
             ui.checkLayout(ui.compose.onNodeWithText(label, useUnmergedTree = true), label)
         }
         val summary = ui.s(R.string.parity_settings_no_notices)

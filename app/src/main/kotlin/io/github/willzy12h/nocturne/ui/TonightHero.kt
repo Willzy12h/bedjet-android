@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -42,17 +43,34 @@ internal fun morningRecord(records: List<NightRecord>, now: ZonedDateTime, targe
 }
 
 @Composable
-internal fun LakePanel(modifier: Modifier = Modifier, dawn: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun Modifier.lakeSurface(): Modifier {
+    val tokens = paletteTokens
+    val surface = tokens.surface.compositeOver(tokens.ground)
+    return background(Brush.linearGradient(listOf(
+        if (tokens.dark) tokens.accent.copy(alpha = .055f).compositeOver(surface) else surface,
+        if (tokens.dark) tokens.ground.copy(alpha = .42f).compositeOver(surface) else surface
+    )))
+}
+
+@Composable
+internal fun LakeBackdrop(modifier: Modifier = Modifier, dawn: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(20.dp)
     val shade = if (tokens.dark) Color(0xFF191B30) else tokens.ground
     Box(modifier.fillMaxWidth().clip(shape).background(shade).then(if (dawn) Modifier.border(1.dp, tokens.outline, shape) else Modifier)
-        .testTag(if (dawn) "morning-hero" else "tonight-hero")) {
+    ) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
-            Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.CenterEnd)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(shade.copy(alpha = .96f),
-            shade.copy(alpha = .86f), shade.copy(alpha = if (tokens.dark) .48f else .77f)))))
-        Column(Modifier.fillMaxWidth().padding(if (compact) 12.dp else 20.dp),
+            shade.copy(alpha = .82f), shade.copy(alpha = if (tokens.dark) .24f else .80f)))))
+        content()
+    }
+}
+
+@Composable
+internal fun LakePanel(modifier: Modifier = Modifier, dawn: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    LakeBackdrop(modifier.testTag(if (dawn) "morning-hero" else "tonight-hero"), dawn) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 15.dp else 20.dp, vertical = if (compact) 10.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp), content = content)
     }
 }
@@ -93,28 +111,32 @@ internal fun MorningRecap(model: AppViewModel, record: NightRecord, now: ZonedDa
 /** Compact routes preserve the same History/recap click handlers and take a full, labelled touch row. */
 @Composable
 internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, dawn: Boolean = false,
-    expanded: Boolean = false, detail: String? = null, onClick: () -> Unit) {
+    expanded: Boolean = false, detail: String? = null, weekly: Boolean = false, onClick: () -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(24.dp)
-    val fill = if (tokens.dark) Color(0xFF252336) else tokens.surface
-    val arrow = if (expanded) "⌃" else "⌄"
+    val fill = if (!tokens.dark) tokens.surface else if (weekly) Color(0xFF192942) else Color(0xFF1B1B34)
     val state = stringResource(if (expanded) R.string.weekly_expanded else R.string.weekly_collapsed)
     Box(modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, tokens.outline, shape)
         .semantics { stateDescription = state }.clickable(role = Role.Button, onClick = onClick)) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
             Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
-            fill, fill.copy(alpha = .95f), fill.copy(alpha = if (tokens.dark) .62f else .88f),
+            fill, fill.copy(alpha = .86f), fill.copy(alpha = if (tokens.dark) .46f else .88f),
         ))))
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else R.drawable.ic_nc_moon),
-                null, Modifier.size(17.dp), tint = tokens.ink2)
+            androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else if (weekly) R.drawable.ic_nc_list else R.drawable.ic_nc_moon),
+                null, Modifier.size(20.dp), tint = tokens.visible(when {
+                    dawn -> tokens.warn
+                    weekly -> tokens.cool
+                    else -> tokens.ink
+                }, fill))
             Column(Modifier.weight(1f)) {
                 Text(title, color = tokens.ink, style = MaterialTheme.typography.labelLarge)
                 if (detail != null) Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodySmall)
             }
-            Text(arrow, color = tokens.ink2)
+            androidx.compose.material3.Icon(painterResource(if (expanded) R.drawable.ic_nc_chevron_down else R.drawable.ic_nc_chevron_next),
+                null, Modifier.size(17.dp), tint = tokens.ink)
         }
     }
 }

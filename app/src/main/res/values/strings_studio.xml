@@ -1,0 +1,26 @@
+<resources>
+    <string name="studio_mode_settings">%1$s settings</string>
+    <string name="studio_live">Adjust live</string>
+    <string name="studio_ready">Ready to start</string>
+    <string name="studio_start_cool">Start Cool</string>
+    <string name="studio_mode_first">Preview only. BedJet limits apply at start.</string>
+    <string name="studio_manage">Manage</string>
+    <string name="studio_device_timer">BedJet timer</string>
+    <string name="studio_sleep">Sleep &amp; alarms</string>
+    <string name="studio_setup">Your setup</string>
+    <string name="studio_support">Data &amp; support</string>
+    <string name="studio_stage_editor">Edit stages</string>
+    <string name="studio_wake_day">%1$s · Wake</string>
+    <string name="studio_widgets">Widgets</string>
+    <string name="studio_widgets_sub">Layout, colours and shortcuts</string>
+    <string name="studio_setup_link">First night setup</string>
+    <string name="studio_setup_sub">Review your choices</string>
+    <string name="studio_edit_profile">Edit profile</string>
+    <string name="studio_profile_rules">Programme rules</string>
+    <string name="studio_cool_timer">Timer · Cool</string>
+    <string name="studio_off_at">Off %1$s</string>
+    <string name="studio_adjust">Adjust night</string>
+    <string name="studio_timer_change">Change timer</string>
+    <string name="studio_timer_mode">%1$s · %2$s</string>
+    <string name="studio_timer_limit">Maximum %1$s at these settings</string>
+</resources>

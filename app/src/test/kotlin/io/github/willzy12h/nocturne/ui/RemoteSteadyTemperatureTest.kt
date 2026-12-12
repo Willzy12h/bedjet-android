@@ -103,8 +103,10 @@ class RemoteSteadyTemperatureTest {
 
     @Test fun runForOffersTheMaximumAndTheStatusSaysWhenTheRunEnds() {
         compose.openRemote()
+        compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("remote-run-max").performScrollTo()
-            .assertTextEquals(s(R.string.remote_run_max, Format.duration(720, Format.Words { id, args -> s(id, *args) })))
+            .assertTextEquals(s(R.string.remote_run_max, Format.duration(719, Format.Words { id, args -> s(id, *args) })))
+        compose.onNodeWithTag("timer-cancel").performScrollTo().performClick()
         compose.onNodeWithTag("header-readings").performClick()
         compose.onNodeWithTag("remote-details-status").assertTextContains("until 22:40", substring = true)
     }

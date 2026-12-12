@@ -20,8 +20,8 @@ class SettingsNavigationTest {
     private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f)
     @get:Rule val rules = ui.rules
     private val rows = listOf(
-        "bedjet" to "BedJet", "wake-protection" to "Wake protection", "night" to "Night and wake-up", "appearance" to "Appearance",
-        "permissions" to "Permissions", "backups" to "Profiles and backups", "notifications" to "Notifications",
+        "bedjet" to "BedJet", "wake-protection" to "Wake protection", "night" to "Wake & reminders", "appearance" to "Appearance",
+        "widgets" to "Widgets", "permissions" to "Permissions", "backups" to "Profiles and backups", "notifications" to "Notifications",
         "sleep" to "Night history", "health" to "Health Connect", "about" to "Help and about",
     )
     private fun settings() = ui.compose.onNode(hasText(ui.s(R.string.tab_settings)) and hasClickAction()).performClick()
@@ -34,7 +34,7 @@ class SettingsNavigationTest {
             "night" to R.string.settings_nav_night,
             "wake-protection" to R.string.wake_protection,
             "appearance" to R.string.settings_nav_appearance,
-            "permissions" to R.string.settings_nav_permissions,
+            "widgets" to R.string.studio_widgets, "permissions" to R.string.settings_nav_permissions,
             "backups" to R.string.settings_nav_backups,
             "notifications" to R.string.settings_nav_notifications,
             "sleep" to R.string.history_title,
@@ -61,9 +61,9 @@ class SettingsNavigationTest {
     @Test fun settingsGroupsHaveOneFullRowPerDestinationAndEqualInsets() {
         settings()
         val sections = listOf(
-            "Bedside" to listOf("bedjet", "appearance", "notifications"),
-            "Night planning" to listOf("wake-protection", "night", "sleep", "health"),
-            "App & data" to listOf("permissions", "backups", "about"),
+            "Sleep & alarms" to listOf("wake-protection", "night", "sleep", "health"),
+            "Your setup" to listOf("bedjet", "appearance", "widgets", "setup", "notifications", "permissions"),
+            "Data & support" to listOf("backups", "about"),
         )
         // Use unclipped geometry so scrolling to later cards cannot hide a broken group order.
         var previousBottom = 0.dp

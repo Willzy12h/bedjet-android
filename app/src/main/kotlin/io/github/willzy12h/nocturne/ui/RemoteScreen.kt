@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.sp
+import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +33,8 @@ import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.protocol.remoteTemperatureRange
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.core.store.manualFor
+import io.github.willzy12h.nocturne.core.store.ActionPreset
+import io.github.willzy12h.nocturne.core.store.QuickDefaults
 import io.github.willzy12h.nocturne.night.NightActions.Command
 
 private val REMOTE_MODES = listOf(Mode.TURBO, Mode.HEAT, Mode.EXTENDED_HEAT, Mode.COOL, Mode.DRY, Mode.STANDBY)
@@ -50,7 +55,10 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
         val recent by model.readingFresh.collectAsStateWithLifecycle()
         val busy by model.busy.collectAsStateWithLifecycle()
         val night by model.activeNight.collectAsStateWithLifecycle()
-        val confirmed = remoteReportIsCurrent(state, live, settings.demoMode, recent)
+        val released by model.graph.sessions.released.collectAsStateWithLifecycle()
+        val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
+        val confirmed = (settings.demoMode || (!released && !bluetoothOff)) &&
+            remoteReportIsCurrent(state, live, settings.demoMode, recent)
         val canControl = confirmed && !busy
         val canRequest = canRequestBedJet(model)
         val guard = rememberNightGuard(model)
@@ -60,62 +68,132 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
             val request = model.graph.actions.capture(Command.OFF, requireIdentity = true).copy(deviceId = device)
             guard.confirm(offLabel) { model.runCaptured(request.copy(replacementConfirmed = request.expected != null)) }
         }
-        RemoteLayout(modifier, header = {
-            Text(stringResource(R.string.remote_title), modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
-        }) {
-            BluetoothBanner(model)
-            val running = night?.takeUnless { it.trackingManual }
+        val s = status
+        val connection = headerConnection(settings.demoMode, device != null, released, bluetoothOff, state, confirmed && s != null)
+        val running = night?.takeUnless { it.trackingManual }
+        val small = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 820
+        Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 15.dp)
+            .padding(top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (small) 6.dp else 9.dp)) {
             if (device == null) {
-                SavedPresets(model, settings, null, guard, false)
+                Text(stringResource(R.string.remote_title), Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, color = paletteTokens.ink)
+                BluetoothBanner(model)
                 SetupFlow(model, compact = true)
-                return@RemoteLayout
+                SavedPresets(model, settings, null, guard, false)
+                return@Column
             }
-            if (running != null) RemoteProgrammeStatus(model, settings, running)
-            val s = status
-            RemoteCard(stringResource(R.string.remote_operating_mode), action = {
-                SavedPresets(model, settings, s.takeIf { confirmed }, guard, canRequest && !busy)
-            }) {
-                BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
-                    val scaled = maxWidth / LocalDensity.current.fontScale
-                    val columns = when {
-                        scaled >= 296.dp -> 3
-                        scaled >= 144.dp -> 2
-                        else -> 1
+            RemoteBanner(model, s.takeIf { confirmed }, connection, settings.fahrenheit, running != null)
+            BluetoothBanner(model)
+            @Composable fun modeTap(mode: Mode): () -> Unit {
+                val name = modeName(mode)
+                val what = stringResource(R.string.guard_switch_to, name)
+                return {
+                    if (mode == Mode.STANDBY) off() else {
+                        val captured = captureRemoteTemporary(model.graph, mode, s.takeIf { confirmed })
+                        if (captured.request.deviceId == device) guard.confirm(what, captured) {
+                            model.remoteCaptured(name, captured.request, mode)
+                        }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        REMOTE_MODES.chunked(columns).forEach { row ->
-                            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                row.forEach { mode ->
-                                    val name = modeName(mode)
-                                    val what = stringResource(R.string.guard_switch_to, name)
-                                    RemoteModeTile(mode, confirmed && s?.mode == mode, canRequest && (!busy || mode == Mode.STANDBY), settings.fahrenheit,
-                                        Modifier.weight(1f).fillMaxHeight(),
-                                        rememberedMinutes = settings.manualFor(device, mode)?.minutes,
-                                        liveCoolMax = s?.takeIf { it.mode == Mode.COOL }
-                                            ?.remoteTemperatureRange(confirmed)?.last) {
-                                        if (mode == Mode.STANDBY) off() else {
-                                            val captured = captureRemoteTemporary(model.graph, mode, s.takeIf { confirmed })
-                                            if (captured.request.deviceId == device) guard.confirm(what, captured) {
-                                                model.remoteCaptured(name, captured.request, mode)
-                                            }
-                                        }
-                                    }
-                                }
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+                val scaled = maxWidth / LocalDensity.current.fontScale
+                val columns = when {
+                    scaled >= 296.dp -> 3
+                    scaled >= 144.dp -> 2
+                    else -> 1
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    REMOTE_MODES.chunked(columns).forEach { row ->
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { mode ->
+                                RemoteModeTile(mode, confirmed && s?.mode == mode, canRequest && (!busy || mode == Mode.STANDBY), settings.fahrenheit,
+                                    Modifier.weight(1f).fillMaxHeight(),
+                                    rememberedMinutes = settings.manualFor(device, mode)?.minutes,
+                                    liveCoolMax = s?.takeIf { it.mode == Mode.COOL }
+                                        ?.remoteTemperatureRange(confirmed)?.last, onClick = modeTap(mode))
                             }
                         }
                     }
                 }
-                HorizontalDivider(color = tokens.outline)
-                RemoteBoost(model, settings, guard, canRequest && !busy)
             }
-            if (s == null || running != null) return@RemoteLayout
-            RemoteCard(stringResource(R.string.remote_fine_adjustments)) {
-                if (!confirmed) Text(stringResource(R.string.remote_stale_controls), color = tokens.ink2,
-                    style = MaterialTheme.typography.bodyMedium)
-                RemoteAdjustments(model, s, device, night?.identity, settings.fahrenheit, canControl && (night?.trackingManual != false), current = confirmed)
+            val idle = s?.mode == Mode.STANDBY && confirmed && night == null
+            val saved = settings.manualFor(device, Mode.COOL)
+            val defaults = QuickDefaults.resolve(settings, Mode.COOL)
+            var draft by remember(idle, saved, defaults) { mutableStateOf(defaults.copy(
+                temperature = saved?.temperature ?: defaults.temperature,
+                fanPercent = saved?.fanStep?.let { (it + 1) * 5 } ?: defaults.fanPercent,
+                minutes = saved?.minutes ?: defaults.minutes)) }
+            var draftTimer by remember(idle) { mutableStateOf<CapturedDuration?>(null) }
+            val canDraft = idle && canRequest && !busy
+            if (canDraft) draftTimer?.let { captured ->
+                CustomRunDuration(captured, model::now, onDismiss = { draftTimer = null }) {
+                    draft = draft.copy(minutes = requireNotNull(it.request.actionPreset).minutes)
+                    draftTimer = null
+                }
             }
-            RemoteRunDuration(model, s, device, canControl, guard)
+            var timerOpen by remember(s?.mode, running?.identity, confirmed) { mutableStateOf(false) }
+            val manual = s != null && s.isRunning && running == null
+            val editable = manual && s?.mode != Mode.TURBO && canControl
+            @Composable fun timer(mod: Modifier) {
+                RemoteTimerButton(mod, s.takeIf { manual && confirmed }, editable || canDraft, timerOpen, draft.takeIf { idle }) {
+                    if (canDraft) draftTimer = CapturedDuration(model.graph.actions.captureTemporary(draft),
+                        QuickDefaults.maximumMinutes(draft))
+                    else if (editable) timerOpen = !timerOpen
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (maxWidth / LocalDensity.current.fontScale >= 308.dp) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RemoteBoost(model, settings, guard, canRequest && !busy, Modifier.weight(1f).fillMaxHeight())
+                        timer(Modifier.weight(2f).fillMaxHeight())
+                    }
+                } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RemoteBoost(model, settings, guard, canRequest && !busy, Modifier.fillMaxWidth())
+                    timer(Modifier.fillMaxWidth())
+                }
+            }
+            if (!settings.demoMode && connection == HeaderConnection.DISCONNECTED && !busy) {
+                // Reconnect never replays a command or silently takes back a unit released for another phone.
+                if (released) {
+                    RemoteCard(stringResource(R.string.runtime_take_back)) {
+                        io.github.willzy12h.nocturne.ui.features.PhoneHandoverMenuItems(
+                            model.graph, onOutcome = model::report, asSettings = true) {}
+                    }
+                } else if (canRequest) {
+                    NocturneOutlinedButton(model::reconnect, Modifier.fillMaxWidth().testTag("remote-reconnect")) {
+                        Text(stringResource(R.string.widget_reconnect))
+                    }
+                }
+            }
+            if (running != null) RemoteProgrammeStatus(model, settings, running)
+            else if (s != null) {
+                if (s.mode == Mode.TURBO || timerOpen) RemoteRunDuration(model, s, device, canControl, guard) { timerOpen = false }
+                val title = when {
+                    idle -> stringResource(R.string.studio_mode_settings, modeName(Mode.COOL))
+                    manual && confirmed -> stringResource(R.string.studio_mode_settings, modeName(s.mode))
+                    else -> stringResource(R.string.remote_fine_adjustments)
+                }
+                RemoteCard(title, action = {
+                    if (idle) NocturneButton({
+                        val captured = model.graph.actions.capture(Command.COOL, requireIdentity = true)
+                        if (captured.deviceId == device && captured.expected == null)
+                            model.remoteCaptured(title, captured, Mode.COOL, draft)
+                    }, enabled = canDraft && QuickDefaults.valid(draft),
+                        modifier = Modifier.testTag("remote-start-cool"), contentPadding = PaddingValues(horizontal = 14.dp)) {
+                        Text(stringResource(R.string.studio_start_cool))
+                    } else if (manual && confirmed) Text(stringResource(R.string.studio_live), color = tokens.ink2,
+                        style = MaterialTheme.typography.bodyMedium)
+                }) {
+                    if (!confirmed) Text(stringResource(R.string.remote_stale_controls), color = tokens.ink2,
+                        style = MaterialTheme.typography.bodyMedium)
+                    if (idle) CoolDraft(draft, settings.fahrenheit, canDraft) { draft = it }
+                    else RemoteAdjustments(model, s, device, night?.identity, settings.fahrenheit, canControl, current = confirmed)
+                }
+            }
+            SavedPresets(model, settings, s.takeIf { confirmed }, guard, canRequest && !busy)
+            if (s == null) return@Column
             if (s.extra?.notification == 1) {
                 val label = stringResource(R.string.remote_reminder_cleared)
                 FilledTonalButton({ model.remote(label, confirms = { it.extra?.notification == 0 }) { it.acknowledge() } },
@@ -129,11 +207,60 @@ internal fun remoteReportIsCurrent(state: LinkState, live: Boolean, demo: Boolea
     state == LinkState.READY && live && (demo || recent)
 
 @Composable
-private fun RemoteLayout(modifier: Modifier, header: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
-        .padding(top = 8.dp, bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        header()
-        content()
+private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: HeaderConnection, f: Boolean, programme: Boolean) {
+    val tokens = paletteTokens
+    val title = when {
+        s == null -> stringResource(if (connection == HeaderConnection.DEMO || connection == HeaderConnection.CONNECTED)
+            R.string.tonight_refresh_checking else connection.text)
+        s.mode == Mode.STANDBY -> stringResource(R.string.shortcut_off)
+        else -> listOfNotNull(modeName(s.mode), if (s.mode.usesTemperature) tempText(s.targetTemperature, f) else null,
+            if (s.mode.usesFan) stringResource(R.string.remote_percent_tick, s.fanPercent) else null).joinToString(" · ")
+    }
+    val detail = when {
+        s == null -> stringResource(R.string.remote_connect)
+        programme -> stringResource(R.string.remote_last_reported)
+        s.isRunning && s.remainingSeconds > 0 -> stringResource(R.string.quick_sequence_until,
+            Format.clock(model.now().plusSeconds(s.remainingSeconds.toLong())))
+        s.mode == Mode.STANDBY -> stringResource(connection.text) + " · " + stringResource(R.string.studio_ready)
+        else -> stringResource(connection.text)
+    }
+    LakeBackdrop(Modifier.testTag("remote-landscape")) {
+        val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 820
+        Column(Modifier.fillMaxWidth().heightIn(min = if (short) 86.dp else 98.dp)
+            .padding(horizontal = 16.dp, vertical = if (short) 6.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+            Text(stringResource(R.string.remote_title), Modifier.semantics { heading() },
+                color = tokens.ink2, style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp,
+                fontWeight = FontWeight.Bold)
+            Text(title, color = tokens.ink, style = MaterialTheme.typography.headlineSmall)
+            Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun RemoteTimerButton(modifier: Modifier, status: DeviceStatus?, enabled: Boolean, open: Boolean, draft: ActionPreset?, change: () -> Unit) {
+    val p = paletteTokens
+    Row(modifier.heightIn(min = 48.dp).modeTileSurface(p, p.ink3, false, RoundedCornerShape(16.dp))
+        .nocturneFocusRing(16.dp, inside = true).testTag("remote-timer")
+        .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = change) else Modifier)
+        .padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_nc_alarm), null, Modifier.size(19.dp), tint = p.ink2)
+        Text(stringResource(when {
+            draft != null -> R.string.studio_cool_timer
+            status != null -> R.string.remote_run_duration
+            else -> R.string.studio_device_timer
+        }),
+            color = p.ink2, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f, fill = false))
+        val minutes = draft?.minutes ?: status?.remainingSeconds?.takeIf { it > 0 }?.let { (it + 59) / 60 }
+        if (minutes != null) {
+            val duration = durationText(minutes)
+            Text(if (open) stringResource(R.string.remote_reported_remaining, duration) else duration,
+                style = MaterialTheme.typography.titleSmall, color = p.ink)
+        }
+        if (enabled) Icon(painterResource(R.drawable.ic_nc_chevron_next),
+            null, Modifier.size(16.dp), tint = p.ink2)
     }
 }
 
@@ -142,7 +269,7 @@ private fun RemoteLayout(modifier: Modifier, header: @Composable () -> Unit, con
 internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape)
+    Column(Modifier.fillMaxWidth().clip(shape).lakeSurface().border(1.dp, tokens.outline, shape)
         .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, Modifier.align(Alignment.CenterVertically).semantics { heading() },
@@ -158,17 +285,36 @@ internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fah
     val tokens = paletteTokens
     val colour = tokens.modeTileInk(mode)
     val alpha = if (enabled) 1f else .6f
+    if (!editor) {
+        val tone = if (mode == Mode.STANDBY) tokens.bad else colour
+        val max = if (mode == Mode.COOL) liveCoolMax else mode.temperatureRange.last
+        val scaled = LocalDensity.current.fontScale
+        Row(modifier.heightIn(min = 57.dp).nocturneFocusRing(corner = 16.dp)
+            .modeTileSurface(tokens, tone, selected, RoundedCornerShape(16.dp))
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .testTag("remote-mode-${mode.name}").padding(horizontal = 3.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(modeIcon(mode)), null, Modifier.size(if (scaled > 1.15f) 18.dp else 20.dp),
+                tint = tokens.visible(tone).copy(alpha = alpha))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(modeName(mode), color = if (selected) tokens.readableText(tone, tokens.surface) else tokens.ink.copy(alpha = alpha),
+                    style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                if (rememberedMinutes != null)
+                    Text(durationText(rememberedMinutes), style = MaterialTheme.typography.labelMedium, color = tokens.ink)
+                else if (mode.usesFan && max != null)
+                    Text(stringResource(R.string.ux_mode_max, tempText(max, fahrenheit)), style = MaterialTheme.typography.labelSmall,
+                        color = tokens.ink2, textAlign = TextAlign.Center)
+            }
+        }
+        return
+    }
     Column(modifier.heightIn(min = 72.dp).nocturneFocusRing(corner = 14.dp).modeTileSurface(tokens, colour, selected, RoundedCornerShape(14.dp))
         .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-        .testTag(if (editor) "custom-mode-${mode.name}" else "remote-mode-${mode.name}").padding(horizontal = 5.dp, vertical = 6.dp),
+        .testTag("custom-mode-${mode.name}").padding(horizontal = 5.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         Icon(painterResource(modeIcon(mode)), null, Modifier.size(24.dp), tint = tokens.visible(colour).copy(alpha = alpha))
-        Text(if (editor) quickStepName(mode) else modeName(mode), color = tokens.ink.copy(alpha = alpha), style = MaterialTheme.typography.labelLarge,
+        Text(quickStepName(mode), color = tokens.ink.copy(alpha = alpha), style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-        if (!editor && rememberedMinutes != null)
-            Text(durationText(rememberedMinutes), style = MaterialTheme.typography.labelMedium, color = tokens.ink)
-        val maximum = if (mode == Mode.COOL) liveCoolMax else mode.temperatureRange.last
-        if (!editor && mode.usesFan && maximum != null) Text(stringResource(R.string.ux_mode_max, tempText(maximum, fahrenheit)),
-            style = MaterialTheme.typography.labelSmall, color = tokens.ink2.copy(alpha = alpha), textAlign = TextAlign.Center)
     }
 }

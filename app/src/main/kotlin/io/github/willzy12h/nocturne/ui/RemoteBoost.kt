@@ -21,7 +21,6 @@ import io.github.willzy12h.nocturne.core.plan.PlanCompiler
 import io.github.willzy12h.nocturne.core.plan.PlanException
 import io.github.willzy12h.nocturne.core.plan.ProfileLimits
 import io.github.willzy12h.nocturne.core.plan.TurboChain
-import io.github.willzy12h.nocturne.core.protocol.Limits
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.ActionPreset
 import io.github.willzy12h.nocturne.core.store.Settings
@@ -29,25 +28,20 @@ import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.NightActions.Command
 
 @Composable
-internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGuard, canRequest: Boolean) {
+internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGuard, canRequest: Boolean, modifier: Modifier = Modifier) {
     val tokens = paletteTokens
     val context = LocalContext.current
     var reviewed by remember { mutableStateOf<CapturedQuickAction?>(null) }
     var edit by remember { mutableStateOf(false) }
-    val turbo = minOf(settings.boostMinutes, Limits.TURBO_MINUTES)
-    val heat = settings.boostMinutes - turbo
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("remote-boost-details")
+    Row(modifier.heightIn(min = 48.dp).testTag("remote-boost-details").nocturneFocusRing(16.dp)
+        .modeTileSurface(tokens, tokens.accent, false, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.remote_boost_details)) {
             reviewed = model.quickAction(Command.BOOST).takeIf { it.end.deviceId == settings.deviceId() }
-        }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(R.drawable.ic_nc_ramp), null, Modifier.size(24.dp), tint = tokens.visible(tokens.modeTileInk(null)))
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.shortcut_boost), color = tokens.ink, style = MaterialTheme.typography.titleMedium)
-            Text(if (heat > 0) stringResource(R.string.remote_boost_then_heat, durationText(turbo), durationText(heat))
-                else stringResource(R.string.remote_boost_then_off, durationText(turbo)),
-                color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
-        }
-        Text(stringResource(R.string.remote_details), color = tokens.readableText(tokens.accent, tokens.surface))
+        }.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_nc_ramp), null, Modifier.size(20.dp), tint = tokens.visible(tokens.accent))
+        Text(stringResource(R.string.shortcut_boost), color = tokens.readableText(tokens.accent, tokens.surface),
+            style = MaterialTheme.typography.labelLarge)
     }
     if (edit) BoostEditor(model, settings) { edit = false }
     reviewed?.let { captured ->

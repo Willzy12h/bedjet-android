@@ -36,11 +36,15 @@ class MidnightRemoteTest {
         val initial = ui.model.status.value!!
         val strip = ui.compose.onNodeWithTag("header-readings")
         val headerTop = strip.fetchSemanticsNode().boundsInRoot.top
-        val decrease = ui.s(R.string.remote_decrease, ui.s(R.string.remote_target_temperature), ui.s(R.string.remote_step_c))
-        ui.compose.onNodeWithContentDescription(decrease).performScrollTo().assertIsEnabled().performClick()
+        ui.compose.onNodeWithContentDescription(ui.s(R.string.slider_temp)).performScrollTo().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) {
+                it(initial.targetTemperature - 1f)
+            }
         ui.waitUntil { !ui.model.busy.value && ui.model.status.value?.targetTemperature == initial.targetTemperature - 1 }
-        val increase = ui.s(R.string.remote_increase, ui.s(R.string.slider_fan), ui.s(R.string.remote_percent_tick, 5))
-        ui.compose.onNodeWithContentDescription(increase).performScrollTo().assertIsEnabled().performClick()
+        ui.compose.onNodeWithContentDescription(ui.s(R.string.slider_fan)).performScrollTo().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) {
+                it(initial.fanPercent + 5f)
+            }
         ui.waitUntil { !ui.model.busy.value && ui.model.status.value?.fanStep == initial.fanStep + 1 }
         strip.assertIsDisplayed()
         assertEquals(headerTop, strip.fetchSemanticsNode().boundsInRoot.top, 1f)
