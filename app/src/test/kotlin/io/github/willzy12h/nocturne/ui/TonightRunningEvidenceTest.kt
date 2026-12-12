@@ -37,6 +37,19 @@ class TonightRunningEvidenceTest {
     private val reported = DeviceStatus(3000, 45, 44, Mode.COOL, 7, 719, 38, 86, 46, 0,
         DeviceStatus.Extra(true, false, 1, 0))
 
+    @Test fun pauseRequiresAReportedWaitOnTheMatchingUnitAndStep() {
+        val waitStep = plan.steps.first().copy(step = cool.copy(mode = Mode.WAIT))
+        val pause = night.copy(applied = AppliedProgram.from(plan.copy(steps = listOf(waitStep) + plan.steps.drop(1))))
+        val wait = reported.copy(mode = Mode.WAIT)
+        fun verified(reading: DeviceStatus?, device: String = target) =
+            tonightRunningEvidence(pause, Confidence.CONFIRMED, device, reading, now).confirmedPause
+        assertEquals(true, verified(wait))
+        assertEquals(false, verified(null))
+        assertEquals(false, verified(reported))
+        assertEquals(false, verified(wait, "ble:11:22:33:44:55:66"))
+        assertEquals(false, verified(wait.copy(extra = wait.extra?.copy(programStep = 2))))
+    }
+
     @Test fun aFreshMatchingReceiptCanPlaceTheCurrentMarker() {
         val evidence = tonightRunningEvidence(night, Confidence.CONFIRMED, target, reported, now)
         assertEquals(0, evidence.stepIndex)

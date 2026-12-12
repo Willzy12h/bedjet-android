@@ -74,6 +74,7 @@ class ImportedPresetRoleSettingsTest(private val role: PresetRole) {
         val history = ui.graph.repository.history.value
         ui.compose.onNode(hasText(ui.s(R.string.tab_settings)) and hasClickAction()).performClick()
         ui.compose.openSettingsPage("notifications")
+        ui.compose.onNodeWithTag("wake-edit-presets").performScrollTo().performClick()
         val summary = ui.s(R.string.settings_preset_summary, ui.s(role.title), ui.s(R.string.mode_turbo), 100, 10)
         val failures = mutableListOf<String>()
         if (ui.compose.onAllNodesWithText(summary).fetchSemanticsNodes().isEmpty()) {

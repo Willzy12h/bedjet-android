@@ -40,11 +40,11 @@ internal fun morningRecord(records: List<NightRecord>, now: ZonedDateTime, targe
 }
 
 @Composable
-internal fun LakePanel(dawn: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun LakePanel(modifier: Modifier = Modifier, dawn: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(20.dp)
     val shade = if (tokens.dark) Color(0xFF191B30) else tokens.ground
-    Box(Modifier.fillMaxWidth().clip(shape).background(shade).then(if (dawn) Modifier.border(1.dp, tokens.outline, shape) else Modifier)
+    Box(modifier.fillMaxWidth().clip(shape).background(shade).then(if (dawn) Modifier.border(1.dp, tokens.outline, shape) else Modifier)
         .testTag(if (dawn) "morning-hero" else "tonight-hero")) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
             Modifier.matchParentSize(), contentScale = ContentScale.Crop)

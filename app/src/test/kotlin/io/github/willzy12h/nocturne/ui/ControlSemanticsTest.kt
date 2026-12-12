@@ -156,6 +156,8 @@ internal class ControlSemanticsTest(look: FixtureLook) {
         fixture.tab(s(R.string.tab_settings))
         fixture.snackbar()
         compose.openSettingsPage("notifications")
+        compose.onAllNodes(adjustable, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("wake-edit-presets").performScrollTo().performClick()
         for (useFahrenheit in listOf(false, true)) {
             fahrenheit(useFahrenheit)
             data class Preset(val title: Int, val rawTemperature: Float, val celsius: String, val fahrenheit: String,

@@ -58,6 +58,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.getValue
@@ -311,16 +313,41 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                     )
                 }
             }
+        }
+        if (page == "notifications") Group(stringResource(R.string.alert_overnight)) {
             SwitchRow(stringResource(R.string.allow_locked_off), stringResource(R.string.allow_locked_off_help), settings.allowLockedOff) { enabled ->
                 model.updateSettings { it.copy(allowLockedOff = enabled) }
             }
             SwitchRow(stringResource(R.string.settings_quiet_title), stringResource(R.string.settings_quiet_help), settings.quietNightNotification) { on ->
                 model.updateSettings { it.copy(quietNightNotification = on) }
             }
-            PresetEditor(stringResource(R.string.settings_preset_snooze_warm), settings.snoozeWarm, f) { p -> model.updateSettings { it.copy(snoozeWarm = p) } }
-            PresetEditor(stringResource(R.string.settings_preset_snooze_cool), settings.snoozeCool, f) { p -> model.updateSettings { it.copy(snoozeCool = p) } }
-            PresetEditor(stringResource(R.string.settings_preset_extend_warm), settings.extendWarm, f, quickCommand = Command.WARM) { p -> model.updateSettings { it.copy(extendWarm = p) } }
-            PresetEditor(stringResource(R.string.settings_preset_extend_cool), settings.extendCool, f, quickCommand = Command.COOL) { p -> model.updateSettings { it.copy(extendCool = p) } }
+        }
+        if (page == "notifications") Group(stringResource(R.string.alert_actions)) {
+            // A repaired import stays open until its owner closes it.
+            var expanded by rememberSaveable { mutableStateOf(listOf(settings.snoozeWarm, settings.snoozeCool,
+                settings.extendWarm, settings.extendCool).any { timedPresetRefusal(context, it) != null }) }
+            val state = stringResource(if (expanded) R.string.weekly_expanded else R.string.weekly_collapsed)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("wake-edit-presets")
+                .semantics { stateDescription = state }.clickable(role = Role.Button) { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.alert_presets), color = paletteTokens.ink, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.alert_preset_hint), color = paletteTokens.ink2)
+                }
+                Icon(painterResource(if (expanded) R.drawable.ic_nc_chevron_down else R.drawable.ic_nc_chevron_next),
+                    null, Modifier.size(20.dp), tint = paletteTokens.ink2)
+            }
+            val motion = rememberMotionAllowed()
+            AnimatedVisibility(expanded,
+                enter = if (motion) androidx.compose.animation.expandVertically() else androidx.compose.animation.EnterTransition.None,
+                exit = if (motion) androidx.compose.animation.shrinkVertically() else androidx.compose.animation.ExitTransition.None) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PresetEditor(stringResource(R.string.settings_preset_snooze_warm), settings.snoozeWarm, f) { p -> model.updateSettings { it.copy(snoozeWarm = p) } }
+                    PresetEditor(stringResource(R.string.settings_preset_snooze_cool), settings.snoozeCool, f) { p -> model.updateSettings { it.copy(snoozeCool = p) } }
+                    PresetEditor(stringResource(R.string.settings_preset_extend_warm), settings.extendWarm, f, quickCommand = Command.WARM) { p -> model.updateSettings { it.copy(extendWarm = p) } }
+                    PresetEditor(stringResource(R.string.settings_preset_extend_cool), settings.extendCool, f, quickCommand = Command.COOL) { p -> model.updateSettings { it.copy(extendCool = p) } }
+                }
+            }
             // Boost has one editor, the same one Home and Quick presets open.
             var editingBoost by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = stringResource(R.string.settings_boost_edit)) { editingBoost = true }

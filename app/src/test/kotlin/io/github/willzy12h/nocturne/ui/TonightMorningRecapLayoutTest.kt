@@ -9,6 +9,9 @@ import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.core.store.deviceId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import androidx.compose.ui.semantics.SemanticsActions
+import io.github.willzy12h.nocturne.core.plan.WakeProtection
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +41,18 @@ class TonightMorningRecapLayoutTest {
         }
     }
     @get:Rule val rules = ui.rules
+
+    @Test fun pinnedStartStillAsksBeforeUsingAnUnconfirmedWake() {
+        val policy = WakeProtection.fromUsualWake(16 * 60)
+        ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.clearWakeOverride().copy(wakeProtection = policy) } } }
+        ui.compose.onNodeWithTag("tonight-pinned").assertDoesNotExist()
+        ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap)).performScrollTo().performClick()
+        ui.compose.onNodeWithTag("tonight-content").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5000f) }
+        ui.compose.onNodeWithTag("pinned-start").assertIsDisplayed().assertHasClickAction().performClick()
+        ui.compose.onNode(hasText(ui.s(R.string.tonight_start_now)) and hasAnyAncestor(isDialog())).assertExists()
+        assertNull(ui.graph.repository.activeNight.value)
+        assertNull(ui.graph.repository.settings.value.tonightOverride)
+    }
 
     @Test fun thePlanAndStartPrecedeTheRecapAndItsChoiceIsRemembered() {
         val plan = ui.compose.onNodeWithTag("tonight-card")
