@@ -33,6 +33,7 @@ import io.github.willzy12h.nocturne.core.night.WakeOrigin
 import io.github.willzy12h.nocturne.core.plan.Block
 import io.github.willzy12h.nocturne.core.plan.Plan
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
+import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.NightStatus
@@ -44,7 +45,10 @@ internal data class TonightRunningEvidence(
     val stepIndex: Int? = null,
     val currentReading: DeviceStatus? = null,
     val markerAt: ZonedDateTime? = null,
-)
+) {
+    val confirmedPause: Boolean get() = currentReading?.mode == Mode.WAIT &&
+        stepIndex?.let { confirmedPlan?.steps?.getOrNull(it)?.step?.mode } == Mode.WAIT
+}
 
 /** Only a matching live report can place the current step on a previously confirmed programme. */
 internal fun tonightRunningEvidence(night: ActiveNight?, confidence: Confidence?, target: String?,
@@ -109,14 +113,17 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
     val confidence = (status.confidence ?: night.confidence).takeIf { sameTarget } ?: Confidence.UNKNOWN
     val pendingWake = pendingTonightWakeChange(night, status, runtime, settings.deviceId(), phoneAlarm)
     val pendingStart = confidence == Confidence.PENDING && night.pending?.kind == ChangeKind.START
+    val pendingResume = confidence == Confidence.PENDING && night.pending?.kind == ChangeKind.RESUME
     val current = evidence.currentReading
     val headline = when {
         pendingStart -> R.string.tonight_running_start_pending
+        pendingResume -> R.string.tonight_resume_checking
         pendingWake?.isPhoneAlarm == true -> R.string.tonight_running_alarm_pending
         pendingWake != null -> R.string.tonight_running_wake_pending
         refreshState == TonightRefreshState.UNAVAILABLE -> R.string.tonight_refresh_unavailable
         refreshState == TonightRefreshState.CHECKING -> R.string.tonight_refresh_checking
         refreshState == TonightRefreshState.HOLDING -> R.string.midnight_night_programme
+        evidence.confirmedPause -> R.string.tonight_pause_confirmed
         current != null -> R.string.tonight_running_confirmed
         confidence == Confidence.PENDING -> R.string.tonight_state_pending
         confidence == Confidence.FAILED -> R.string.tonight_state_failed

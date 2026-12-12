@@ -102,7 +102,12 @@ fun stopTracking(night: ActiveNight, reason: String, at: ZonedDateTime, commandV
         when {
             !end.isAfter(at) -> null
             s.mode == Mode.TURBO && !start.isAfter(at) -> null
-            start.isBefore(at) -> s.copy(startsAt = at.toString(), minutes = Duration.between(at, end).toMinutes().toInt())
+            start.isBefore(at) -> {
+                // Steps use whole minutes. Drop only complete elapsed minutes so the
+                // stored end still meets the next step, even for a mid-minute stop.
+                val elapsed = Duration.between(start, at).toMinutes()
+                s.copy(startsAt = start.plusMinutes(elapsed).toString(), minutes = s.minutes - elapsed.toInt())
+            }
             else -> s
         }
     }.filter { it.minutes > 0 }

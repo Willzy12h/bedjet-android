@@ -23,4 +23,12 @@
     <string name="tonight_running_night_ended">Night ended</string>
     <string name="tonight_running_bedjet_off">The BedJet confirmed it is off.</string>
     <string name="tonight_running_back">Back to Tonight</string>
+    <string name="tonight_planned_pause">Planned pause</string>
+    <string name="tonight_pause_confirmed">Pause confirmed by BedJet</string>
+    <string name="tonight_resume_checking">Checking Resume with BedJet…</string>
+    <string name="tonight_pin_start">Start night</string>
+    <string name="alert_overnight">Overnight and lock screen</string>
+    <string name="alert_actions">Quick actions</string>
+    <string name="alert_presets">Snooze and Extend</string>
+    <string name="alert_preset_hint">Edit time, temperature and fan speed</string>
 </resources>

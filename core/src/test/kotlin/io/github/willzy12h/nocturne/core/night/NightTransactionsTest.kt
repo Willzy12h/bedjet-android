@@ -278,4 +278,32 @@ class NightTransactionsTest {
         assertEquals(wake,change.plan.end)
     }
 
+    @Test fun `stopping between minute ticks preserves stage boundaries through persisted resume`() = runTest {
+        val night = start()
+        val original = requireNotNull(night.applied.plan())
+        for (second in listOf(0L, 1L, 35L, 59L)) {
+            val at = now.plusMinutes(3).plusSeconds(second)
+            val offer = requireNotNull(stopTracking(night, "Off", at, 7).resumeOffer)
+            val json = BackupCodec.json
+            val persisted = json.decodeFromString(ResumeOffer.serializer(), json.encodeToString(ResumeOffer.serializer(), offer))
+            val resumed = ready(runner.resume(persisted, at.plusMinutes(1), 7)).plan
+            assertEquals(original.steps.first().endsAt, resumed.steps.first().endsAt)
+            assertEquals(original.steps.drop(1).map { it.startsAt }, resumed.steps.drop(1).map { it.startsAt })
+            assertEquals(original.wake, resumed.wake)
+            assertEquals(at.toString(), persisted.stoppedAt)
+            assertEquals(at.plusMinutes(15).toString(), persisted.expiresAt)
+            assertTrue(runner.resume(persisted, at.plusMinutes(15), 7) is Preparation.Refused)
+        }
+    }
+
+    @Test fun `a last partial minute cannot replay the old step after its boundary`() = runTest {
+        val night = start()
+        val boundary = requireNotNull(night.applied.plan()).steps.first().endsAt
+        val at = boundary.minusSeconds(1)
+        val offer = requireNotNull(stopTracking(night, "Off", at, 2).resumeOffer)
+        val resumed = ready(runner.resume(offer, boundary, 2)).plan
+        assertEquals(Mode.COOL, resumed.steps.first().step.mode)
+        assertEquals(boundary, resumed.steps.first().startsAt)
+        assertEquals(wake, resumed.wake)
+    }
 }

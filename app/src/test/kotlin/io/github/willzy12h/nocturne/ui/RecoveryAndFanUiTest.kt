@@ -44,6 +44,21 @@ class RecoveryAndFanUiTest {
         assertNull(ui.graph.repository.runtime.value.resumeOffer)
     }
 
+    @Test fun pinnedEndStillNeedsConfirmationAndWaitsForStandby() {
+        val original = requireNotNull(ui.graph.repository.activeNight.value).identity
+        ui.compose.onNodeWithTag("pinned-end").assertDoesNotExist()
+        ui.compose.openTonightDetail()
+        ui.compose.onNodeWithTag("tonight-content").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5000f) }
+        ui.compose.onNodeWithTag("pinned-end").assertIsDisplayed().performClick()
+        val dialog = hasAnyAncestor(isDialog())
+        ui.compose.onNode(hasText("Stop night?") and dialog).assertExists()
+        assertEquals(original, ui.graph.repository.activeNight.value?.identity)
+        assertEquals(Mode.HEAT, ui.graph.link.status.value?.mode)
+        ui.compose.onNode(hasText("Stop night") and hasClickAction() and dialog).performClick()
+        ui.waitUntil { !ui.model.busy.value && ui.graph.repository.activeNight.value == null }
+        assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+    }
+
     @Test fun stopNightKeepsItsConfirmationAndOnlyAcceptanceEndsTheProgramme() {
         val original = ui.graph.repository.activeNight.value!!.identity
         ui.compose.onNodeWithTag("tonight-end-night").performScrollTo().performClick()
