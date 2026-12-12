@@ -34,11 +34,12 @@ class TonightLayoutTest {
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
     private fun saved() = json.encodeToString(Settings.serializer(), ui.graph.repository.settings.value)
 
-    @Test fun quickNapFollowsTheProgrammeAndPresetControlsBelongToRemote() {
+    @Test fun quickNapSitsBetweenWakeAndProgrammeAndPresetsBelongToRemote() {
         ui.compose.onNodeWithTag("quick-controls").assertDoesNotExist()
         val nap = ui.compose.onNodeWithTag("quick-nap-start").performScrollTo().assertIsDisplayed()
         val card = ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot()
-        assertTrue(card.bottom < nap.getUnclippedBoundsInRoot().top)
+        assertTrue(ui.compose.onNodeWithTag("tonight-hero").getUnclippedBoundsInRoot().bottom < nap.getUnclippedBoundsInRoot().top)
+        assertTrue(nap.getUnclippedBoundsInRoot().bottom < card.top)
         tab(R.string.tab_remote)
         ui.compose.onNodeWithTag("remote-saved-presets").performScrollTo().assertIsDisplayed()
         tab(R.string.tab_tonight)
@@ -112,8 +113,8 @@ class TonightLayoutTest {
         ui.compose.onNodeWithTag("tonight-content").performTouchInput { swipeUp(); swipeDown() }
         assertEquals(before, ui.graph.repository.settings.value.tonightSectionOrder)
         tab(R.string.tab_settings); tab(R.string.tab_tonight)
-        assertTrue(ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot().bottom <
-            ui.compose.onNodeWithTag("quick-nap-start").getUnclippedBoundsInRoot().top)
+        assertTrue(ui.compose.onNodeWithTag("quick-nap-start").getUnclippedBoundsInRoot().bottom <
+            ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot().top)
     }
 
     @Test fun malformedLegacyOrderCannotDuplicateOrHideCurrentControls() {
@@ -125,8 +126,8 @@ class TonightLayoutTest {
         ui.compose.onAllNodesWithTag("tonight-card").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("tonight-fixed-wake").assertCountEquals(1)
         ui.compose.onAllNodesWithTag("quick-nap-start").assertCountEquals(1)
-        assertTrue(ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot().bottom <
-            ui.compose.onNodeWithTag("quick-nap-start").getUnclippedBoundsInRoot().top)
+        assertTrue(ui.compose.onNodeWithTag("quick-nap-start").getUnclippedBoundsInRoot().bottom <
+            ui.compose.onNodeWithTag("tonight-card").getUnclippedBoundsInRoot().top)
     }
 
     @Test fun queuedWorkDoesNotMoveTheQuickControls() {

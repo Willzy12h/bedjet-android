@@ -553,7 +553,8 @@ class NightActions(private val graph: Graph) {
             })
         }
     }
-    suspend fun savePlannedStageFans(profile: Profile, target: String?, signature: String, values: Map<Int, Int>): CommandOutcome =
+    suspend fun savePlannedStageFans(profile: Profile, target: String?, signature: String, values: Map<Int, Int>,
+        temperatures: Map<Int, Int> = emptyMap()): CommandOutcome =
         owned(text(R.string.stage_fan_action), target) {
             if (repo.activeNight.value != null || repo.tonightsProfile() != profile) return@owned stale()
             val settings = repo.settings.value
@@ -561,10 +562,11 @@ class NightActions(private val graph: Graph) {
             val alarm = AlarmSource.describe(context, settings)
             val plan = NightPreview.forStartNow(profile, now, alarm?.time, settings.resolveWakeOverride(now),
                 settings, alarm?.creator).plan ?: return@owned stale()
-            if (TonightStageFans.signature(plan, profile, settings) != signature || values.keys.any { it !in plan.steps.indices })
+            if (TonightStageFans.signature(plan, profile, settings) != signature || (values.keys + temperatures.keys).any { it !in plan.steps.indices })
                 return@owned stale()
             val previous = settings.tonightStageFans?.takeIf { it.signature == signature }
-            val edits = TonightStageFans(signature, previous?.values.orEmpty() + values)
+            val edits = TonightStageFans(signature, previous?.values.orEmpty() + values,
+                previous?.temperatures.orEmpty() + temperatures)
             try { edits.applyTo(plan, profile, settings) }
             catch (e: PlanException) { return@owned CommandOutcome(OutcomeKind.REFUSED, e.message.orEmpty()) }
             repo.updateSettings { it.copy(tonightStageFans = edits) }
@@ -847,7 +849,9 @@ class NightActions(private val graph: Graph) {
                         if (temporaryShortened(change)) " " + text(R.string.runtime_temporary_shortened) else "")
                 if (change.request.kind == ChangeKind.START && n.wakeLocked && !n.isNap && !n.isTestRun)
                     repo.updateSettings { it.clearWakeOverride() }
-                CommandOutcome(OutcomeKind.CONFIRMED, programmeDetail(change, n, message))
+                CommandOutcome(OutcomeKind.CONFIRMED, programmeDetail(change, n, message),
+                    shownOnTonight = n.identity.takeIf { !n.isNap && !n.isQuickPreset && !n.isTestRun &&
+                        (message == R.string.runtime_started || message == R.string.runtime_resumed) })
             }
             is NightMutation.Failed -> {
                 if (result.nothingWritten && retimeExpired(change)) {
@@ -2524,17 +2528,41 @@ class NightActions(private val graph: Graph) {
                     sentAt = elapsedMs()
                     if (leaveProgramme) graph.controller().runManual(preset.mode, preset.temperature, (preset.fanPercent / 5) - 1, preset.minutes)
                     else graph.controller().setRuntime(preset.minutes)
-                }.let { if (it.kind == OutcomeKind.ACCEPTED) it.copy(kind = OutcomeKind.UNKNOWN) else it }
+                }.let { outcome ->
+                    // Only deliberate, confirmed relative timers on a manual run are reusable.
+                    // Absolute finishes, replacements and demo actions never seed a future start.
+                    val device = request.deviceId
+                    if (outcome.kind == OutcomeKind.CONFIRMED && finishAt == null && !leaveProgramme &&
+                        current.extra?.programStep == 0 && graph.link.latestStatusFrom(device)?.let {
+                            it.mode == preset.mode && it.extra?.programStep == 0
+                        } == true &&
+                        device != null && !DeviceId.isDemo(device) && preset.mode != Mode.TURBO) {
+                        repo.updateSettings { saved ->
+                            if (saved.demoMode || saved.deviceId() != device) saved
+                            else saved.rememberManual(ManualControls(device, preset.mode, minutes = preset.minutes))
+                        }
+                    }
+                    if (outcome.kind == OutcomeKind.ACCEPTED) outcome.copy(kind = OutcomeKind.UNKNOWN) else outcome
+                }
             }
         }
 
     suspend fun selectRemoteMode(label: String, request: CommandRequest, mode: Mode): CommandOutcome {
         var appliedFan: Int? = null
         var appliedTemperature: Int? = null
+        var timer: Int? = null
+        var sentAt = 0L
+        fun matches(status: DeviceStatus) = status.mode == mode && status.extra?.programStep == 0 &&
+            (appliedTemperature == null || status.targetTemperature == appliedTemperature) &&
+            (appliedFan == null || status.fanStep == appliedFan)
         return remote(label, endsNight = true, target = request.deviceId, expected = request.expected,
             confirms = { it.mode == mode && (request.expected == null || it.extra?.programStep == 0) &&
                 (appliedTemperature == null || it.targetTemperature == appliedTemperature) &&
-                (appliedFan == null || it.fanStep == appliedFan) }) { controller ->
+                (appliedFan == null || it.fanStep == appliedFan) &&
+                (timer?.let { minutes ->
+                    val seconds = minutes * 60L - (elapsedMs() - sentAt).coerceAtLeast(0) / 1000
+                    matches(it) && it.remainingSeconds.toLong() in (seconds - 5).coerceAtLeast(0)..seconds
+                } ?: true) }) { controller ->
             // Resolve after acquiring the command owner: an earlier slider may just have saved a new value.
             val memory = repo.settings.value.manualFor(request.deviceId, mode)
             appliedFan = memory?.fanStep
@@ -2557,17 +2585,35 @@ class NightActions(private val graph: Graph) {
                 // Lower the fan first when both values change to avoid a hotter, faster intermediate pair.
                 // The second write uses the unit's confirmed first setting when it enforces its runtime limit.
                 val both = appliedTemperature != null && memory.fanStep != null
-                if (both && fan < live.fanStep) {
-                    if (!sentAndConfirmed({ it.mode == mode && it.fanStep == fan }) { controller.setFan(fan) })
-                        throw BedJetError.Timeout()
-                    controller.setTemperature(temperature)
-                } else {
-                    if (both) {
-                        if (!sentAndConfirmed({ it.mode == mode && it.targetTemperature == temperature }) {
-                                controller.setTemperature(temperature)
-                            }) throw BedJetError.Timeout()
-                    } else appliedTemperature?.let { controller.setTemperature(it) }
-                    memory.fanStep?.let { controller.setFan(it) }
+                suspend fun adjust() {
+                    if (both && fan < live.fanStep) {
+                        if (!sentAndConfirmed({ it.mode == mode && it.fanStep == fan }) { controller.setFan(fan) })
+                            throw BedJetError.Timeout()
+                        controller.setTemperature(temperature)
+                    } else {
+                        if (both) {
+                            if (!sentAndConfirmed({ it.mode == mode && it.targetTemperature == temperature }) {
+                                    controller.setTemperature(temperature)
+                                }) throw BedJetError.Timeout()
+                        } else appliedTemperature?.let { controller.setTemperature(it) }
+                        memory.fanStep?.let { controller.setFan(it) }
+                    }
+                }
+                val minutes = memory.minutes
+                if (minutes == null) adjust() else {
+                    if (memory.temperature != null || memory.fanStep != null) {
+                        if (!sentAndConfirmed(::matches) { adjust() }) throw BedJetError.Timeout()
+                    }
+                    val updated = graph.link.latestStatusFrom(request.deviceId)?.takeIf(::matches)
+                        ?: throw BedJetError.NotConnected()
+                    if (minutes !in 1..manualRuntimeMaximum(updated)) throw BedJetError.ProgramTooLong()
+                    timer = minutes
+                    sentAt = elapsedMs()
+                    // The earlier mode change cannot serve as the timer receipt.
+                    if (!sentAndConfirmed({ report ->
+                        val left = minutes * 60L - (elapsedMs() - sentAt).coerceAtLeast(0) / 1000
+                        matches(report) && report.remainingSeconds.toLong() in (left - 5).coerceAtLeast(0)..left
+                    }) { controller.setRuntime(minutes) }) throw BedJetError.Timeout()
                 }
             }
         }
@@ -2579,7 +2625,7 @@ class NightActions(private val graph: Graph) {
         return remote(label, affectsProgramme = true, target = device, expected = request.expected,
             expectedMode = mode, confirms = { it.mode == mode && (temperature == null || it.targetTemperature == temperature) &&
                 (fanStep == null || it.fanStep == fanStep) },
-            remember = ManualControls(device, mode, temperature, fanStep), announceConfirmation = fanStep == null) { controller ->
+            remember = ManualControls(device, mode, temperature, fanStep), announceConfirmation = false) { controller ->
             temperature?.let { controller.setTemperature(it) }
             fanStep?.let { controller.setFan(it) }
         }

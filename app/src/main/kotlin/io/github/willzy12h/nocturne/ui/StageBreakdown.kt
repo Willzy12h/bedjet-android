@@ -28,8 +28,9 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, night: ActiveNight?,
-    evidence: TonightRunningEvidence, settings: Settings) {
+    evidence: TonightRunningEvidence, settings: Settings, editSaved: (() -> Unit)? = null) {
     val selected = if (night == null) profile else night.profile
+    val targetDraft by model.stageFans.targetDraft.collectAsStateWithLifecycle()
     val plannedDraft by model.stageFans.plannedDraft.collectAsStateWithLifecycle()
     val runDraft by model.stageFans.runningDraft.collectAsStateWithLifecycle()
     val flight by model.stageFans.flight.collectAsStateWithLifecycle()
@@ -46,6 +47,12 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
     val limits = selected?.limits ?: ProfileLimits()
     var invalid by remember(signature, night?.identity) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("stage-breakdown"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.lake_this_run), Modifier.weight(1f), color = paletteTokens.ink,
+                style = MaterialTheme.typography.titleSmall)
+            if (editSaved != null) androidx.compose.material3.TextButton(editSaved,
+                Modifier.heightIn(min = 48.dp).testTag("lake-edit-saved")) { Text(stringResource(R.string.lake_saved)) }
+        }
         StageWidthOptions(model, settings)
         val message = when {
             invalid -> R.string.stage_fan_limit
@@ -81,6 +88,41 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
                 Text(description, color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge)
             }
             if (adjustable) {
+                val low = maxOf(original.mode.temperatureRange.first, limits.minTemp)
+                val high = minOf(original.mode.temperatureRange.last, limits.maxTemp)
+                if (original.mode.usesTemperature && value > 0 && high > low) {
+                    val currentTarget = if (entry.step.mode.usesTemperature) entry.step.temperature else original.temperature
+                    var preview by remember(signature, night?.identity, index, currentTarget) { mutableStateOf<Int?>(null) }
+                    val pending = if (night == null) targetDraft?.takeIf { it.first == signature }?.second?.get(index)
+                        else runDraft?.takeIf { it.expected == night.identity && it.deviceId == settings.deviceId() }?.temperatures?.get(index)
+                    val shown = preview ?: pending ?: currentTarget
+                    val title = stringResource(R.string.parity_temperature)
+                    val tempTextForSpeech = spokenTemp(shown, settings.fahrenheit)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NocturneSlider(shown.coerceIn(low, high).toFloat(), { preview = it.roundToInt().coerceIn(low, high) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("stage-temp-$number")
+                                .semantics { contentDescription = "$number. $title"; stateDescription = tempTextForSpeech },
+                            enabled = !busy || owned != null, valueRange = low.toFloat()..high.toFloat(), steps = high - low - 1,
+                            colors = sliderColors(paletteTokens.stepColor(original.mode, shown)),
+                            onValueChangeFinished = {
+                                val target = preview
+                                preview = null
+                                if (target != null && target != currentTarget) {
+                                    invalid = runCatching { entry.withStageValues(value, target, limits) }.isFailure
+                                    if (!invalid) {
+                                        if (night != null && editableFrom != null)
+                                            model.stageFans.running(StageFanChange(night.identity, night.deviceId, editableFrom,
+                                                emptyMap(), mapOf(index to target)))
+                                        else if (profile != null && signature != null)
+                                            model.stageFans.planned(profile, settings.deviceId(), signature, index, target, true)
+                                    }
+                                }
+                            })
+                        Text(tempText(shown, settings.fahrenheit), Modifier.widthIn(min = 56.dp), color = paletteTokens.ink,
+                            style = MaterialTheme.typography.labelLarge)
+                    }
+                }
                 val maximum = (limits.maxFan.coerceIn(5, 100) / 5) * 5
                 NocturneSlider(value.toFloat(), onValueChange = { raw ->
                     val rounded = (raw / 5).roundToInt() * 5

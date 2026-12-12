@@ -159,6 +159,15 @@ class DiagnosticsDisclosureTest {
         ui.waitUntil { ui.compose.onAllNodesWithTag(marker).fetchSemanticsNodes().isNotEmpty() }
         val reviewed = ui.compose.onNodeWithTag(marker).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         assertTrue("alarmAt" !in Json.parseToJsonElement(reviewed).jsonObject.getValue("alarm").jsonObject)
+        ui.compose.onNodeWithTag("diagnostics-short").performScrollTo().performClick()
+        val brief = ui.compose.onNodeWithTag(marker).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        assertEquals(supportSummary(reviewed), brief)
+        assertTrue(listOf("creatorPackage", "deviceModel", "lastCrash", "alarmAt", "wakeAt", "phone").none { it in brief })
+        ui.compose.onNodeWithTag("diagnostics-save").assertDoesNotExist()
+        ui.compose.onNodeWithTag("diagnostics-copy").performClick()
+        val copied = ui.compose.activity.getSystemService(ClipboardManager::class.java)
+        ui.compose.runOnIdle { assertEquals(brief, copied.primaryClip?.getItemAt(0)?.text.toString()) }
+        ui.compose.onNodeWithTag("diagnostics-short").performScrollTo().performClick()
         ui.compose.onNodeWithTag("diagnostics-copy").performClick()
         val clipboard = ui.compose.activity.getSystemService(ClipboardManager::class.java)
         ui.compose.runOnIdle {

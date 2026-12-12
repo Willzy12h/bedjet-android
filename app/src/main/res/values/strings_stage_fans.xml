@@ -7,14 +7,14 @@
     <string name="stage_equal_width">Equal steps</string>
     <string name="stage_duration_width">By duration</string>
     <string name="stage_off">Off</string>
-    <string name="stage_fan_action">Update stage fans</string>
+    <string name="stage_fan_action">Adjust stages</string>
     <string name="stage_fan_check">Waiting for a matching BedJet report.</string>
     <string name="stage_fan_updated">Stage changes applied to %1$s.</string>
-    <string name="stage_fan_saved">Step fan changes saved for tonight.</string>
+    <string name="stage_fan_saved">Stage changes saved for tonight.</string>
     <string name="stage_fan_off_hint">0% turns airflow off for this step.</string>
     <string name="stage_fan_slider">Step %1$d %2$s fan speed</string>
     <string name="stage_fan_off_value">0 percent, off</string>
-    <string name="stage_fan_updating">Updating stage fans…</string>
+    <string name="stage_fan_updating">Updating this programme…</string>
     <string name="stage_fan_limit">Outside the limits for this step.</string>
     <string name="stage_fan_unavailable">The running programme cannot be edited here.</string>
 </resources>

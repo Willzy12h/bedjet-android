@@ -15,10 +15,26 @@ data class AutoStartSettings(
     val profileId: String? = null,
     val deviceId: String? = null,
     val onlyIfCharging: Boolean = false,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val fixedByDay: Map<String, Int> = emptyMap(),
 ) {
+    /** The day is the local start date, distinct from the morning's wake-protection day.
+     * Recompute tomorrow's rule if today's time has passed, including clock changes. */
+    fun nextFixedStart(after: java.time.ZonedDateTime): java.time.ZonedDateTime {
+        val minute = fixedByDay[after.dayOfWeek.name] ?: fixedMinute
+        val candidate = io.github.willzy12h.nocturne.core.plan.WakeResolver.nextOccurrence(minute, after)
+        if (candidate.toLocalDate() == after.toLocalDate()) return candidate
+        val tomorrow = after.toLocalDate().plusDays(1).atStartOfDay(after.zone)
+        return io.github.willzy12h.nocturne.core.plan.WakeResolver.nextOccurrence(
+            fixedByDay[tomorrow.dayOfWeek.name] ?: fixedMinute, tomorrow)
+    }
+
     /** Diagnostic codes; the Android UI supplies the resource-backed explanation. */
     fun validationErrors(): List<String> = buildList {
-        if (fixedMinute !in 0..1439) add("AUTO_START_TIME")
+        if (fixedMinute !in 0..1439 || fixedByDay.any { (day, minute) ->
+                minute !in 0..1439 || java.time.DayOfWeek.entries.none { it.name == day }
+            }) add("AUTO_START_TIME")
         if (minutesBeforeWake !in 60..1080) add("AUTO_START_OFFSET")
         if ((enabled && profileId == null) || profileId?.let { it.isBlank() || it.length > 128 } == true)
             add("AUTO_START_PROFILE")

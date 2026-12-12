@@ -2,9 +2,6 @@ package io.github.willzy12h.nocturne.ui
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -554,7 +551,7 @@ private fun Labelled(label: String, content: @Composable () -> Unit) {
     Column { Text(label, style = MaterialTheme.typography.bodyMedium); content() }
 }
 
-/** "AT 23:10 − 32° +": an adjustable temperature, so screen readers can still set it directly. */
+/** The slider is the adjustable control. Keep the value as plain text beside the fine adjustments. */
 @Composable
 internal fun TempStepper(mode: Mode, value: Int, caption: String, label: String, fahrenheit: Boolean, tag: String,
     modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
@@ -564,17 +561,17 @@ internal fun TempStepper(mode: Mode, value: Int, caption: String, label: String,
     val spoken = spokenTemp(shown, fahrenheit)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(caption.uppercase(), color = tokens.ink2, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        if (range.last > range.first) NocturneSlider(shown.toFloat(),
+            { onChange(it.roundToInt().coerceIn(range)) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tag-slider")
+                .semantics { contentDescription = label; stateDescription = spoken },
+            valueRange = range.first.toFloat()..range.last.toFloat(), steps = range.last - range.first - 1,
+            colors = sliderColors(tokens.stepColor(mode, shown)))
         StepperLayout(
             down = { RoundStep("−", stringResource(R.string.parity_cooler), 40, shown > range.first, "$tag-down") { onChange(shown - 1) } },
             up = { RoundStep("+", stringResource(R.string.parity_warmer), 40, shown < range.last, "$tag-up") { onChange(shown + 1) } }) { valueModifier ->
             Text(tempText(shown, fahrenheit), color = tokens.readableText(tokens.stepColor(mode, shown), tokens.sheet, minimumContrast = 3f), fontSize = 34.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center, modifier = valueModifier.testTag(tag).semantics {
-                    contentDescription = label
-                    stateDescription = spoken
-                    progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), range.first.toFloat()..range.last.toFloat(),
-                        (range.last - range.first - 1).coerceAtLeast(0))
-                    setProgress { target -> onChange(target.roundToInt().coerceIn(range)); true }
-                })
+                textAlign = TextAlign.Center, modifier = valueModifier.testTag(tag))
         }
     }
 }

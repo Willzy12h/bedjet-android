@@ -79,6 +79,24 @@ class AutoStartExecutionTest : PlatformGraphFixture() {
         assertFalse(destination.hasExtra("command"))
     }
 
+    @Test fun changingMondayStartInvalidatesTheCapturedTicketWithoutChangingTheAutomaticProfile() = runBlocking {
+        val graph = setup()
+        val now = graph.now()
+        val first = requireNotNull(AutoStartSchedule.next(graph, now.minusMinutes(1)))
+        graph.repository.updateSettings { saved ->
+            val fixed = requireNotNull(saved.platform.autoStart)
+            saved.copy(platform = saved.platform.copy(autoStart = fixed.copy(fixedByDay = mapOf("MONDAY" to 1395))))
+        }
+        val next = requireNotNull(AutoStartSchedule.next(graph))
+        assertEquals(23, next.startAt.hour)
+        assertEquals(15, next.startAt.minute)
+        assertEquals(first.profile, next.profile)
+        assertNull(AutoStartSchedule.due(graph, first.ticket()))
+        assertNull(graph.repository.activeNight.value)
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(45))
+        assertEquals(next, AutoStartSchedule.due(graph, next.ticket()))
+    }
+
     @Test fun aFixedOccurrenceRemainsScheduledDuringItsDeliveryWindow() = runBlocking {
         val graph = setup()
         val expected = AutoStartSchedule.nextScheduled(graph)!!

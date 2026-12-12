@@ -771,6 +771,28 @@ class SendConfirmationTest {
         assertEquals(Mode.COOL, graph.link.latestSourcedStatus()?.status?.mode)
     }
 
+    @Test fun remoteTimerHasToBeConfirmedAndIsAppliedOnceOnlyInItsOwnMode() = runBlocking {
+        useRealHistory()
+        suspend fun select(mode: Mode) = graph.actions.selectRemoteMode(mode.name,
+            graph.actions.capture(NightActions.Command.OFF, requireIdentity = true), mode)
+        suspend fun set(minutes: Int) = graph.actions.remoteDuration("Timer",
+            io.github.willzy12h.nocturne.ui.captureDuration(graph, requireNotNull(graph.link.latestSourcedStatus()).status, minutes).request)
+        assertEquals(OutcomeKind.CONFIRMED, select(Mode.COOL).kind)
+        assertEquals(OutcomeKind.CONFIRMED, set(90).kind)
+        assertEquals(90, graph.repository.settings.value.manualFor(target, Mode.COOL)?.minutes)
+        swallow = { it.contentEquals(Codec.setRuntime(30)) }
+        assertNotEquals(OutcomeKind.CONFIRMED, set(30).kind)
+        assertEquals(90, graph.repository.settings.value.manualFor(target, Mode.COOL)?.minutes)
+        swallow = { false }
+        val sentAt = sent.size
+        assertEquals(OutcomeKind.CONFIRMED, select(Mode.HEAT).kind)
+        assertFalse(sent.drop(sentAt).any { it.contentEquals(Codec.setRuntime(90)) })
+        assertEquals(OutcomeKind.CONFIRMED, select(Mode.COOL).kind)
+        assertEquals(1, sent.drop(sentAt).count { it.contentEquals(Codec.setRuntime(90)) })
+        assertEquals(5400, graph.link.latestSourcedStatus()?.status?.remainingSeconds)
+        assertNull(graph.repository.settings.value.manualFor(target, Mode.HEAT))
+    }
+
     @Test fun externalStartCannotUseAnEditedProfileAfterConsent() = runBlocking {
         val profile = graph.repository.tonightsProfile()!!
         val request = graph.actions.capture(NightActions.Command.START_NIGHT, profile.id, requireIdentity = true)

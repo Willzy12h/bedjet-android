@@ -31,4 +31,10 @@
     <string name="alert_actions">Quick actions</string>
     <string name="alert_presets">Snooze and Extend</string>
     <string name="alert_preset_hint">Edit time, temperature and fan speed</string>
+    <string name="lake_running">Running</string>
+    <string name="lake_starting">Starting…</string>
+    <string name="lake_resuming">Resuming…</string>
+    <string name="lake_stopped">Night stopped</string>
+    <string name="lake_start_failed">Start failed</string>
+    <string name="lake_resume_failed">Couldn’t resume</string>
 </resources>

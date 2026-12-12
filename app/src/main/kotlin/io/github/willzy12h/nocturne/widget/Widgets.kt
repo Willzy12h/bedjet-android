@@ -362,6 +362,11 @@ private fun Tile(context: Context, control: Control, widthDp: Float, heightDp: F
             verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically) {
             Image(ImageProvider(R.drawable.ic_nc_moon), null, GlanceModifier.size(16.dp),
                 colorFilter = ColorFilter.tint(widgetColor(settings, at) { if (control.asleep) it.ink3 else it.ink2 }))
+        } else if (!marked && !control.asleep && !wraps &&
+            maxOf(labelWidthDp(context, label), detail?.let { labelWidthDp(context, it, bold = false) } ?: 0f) + 24f <= room
+        ) Column(GlanceModifier.fillMaxHeight().padding(top = if (tall) 10.dp else 0.dp, end = 6.dp),
+            verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically) {
+            Image(ImageProvider(control.icon), null, GlanceModifier.size(18.dp), colorFilter = ColorFilter.tint(stripe))
         } else if (dot != null) Column(GlanceModifier.fillMaxHeight().padding(top = if (tall) 12.dp else 0.dp, end = 8.dp),
             verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically) { Dot(dot, 10.dp) }
     }

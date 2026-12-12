@@ -206,6 +206,8 @@ object BackupValidator {
         settings.tonightStageFans?.let { edits ->
             if (!edits.signature.matches(Regex("[0-9a-f]{64}")) || edits.values.any { (index, fan) ->
                     index !in 0 until Limits.STEPS_PER_PROGRAM || fan !in 0..100 || fan % 5 != 0
+                } || edits.temperatures.any { (index, target) ->
+                    index !in 0 until Limits.STEPS_PER_PROGRAM || target !in 38..80
                 }) invalid("settings.tonightStageFans")
         }
         settings.selectedProfileId?.let { bounded(it, "settings.selectedProfileId", MAX_ID) }

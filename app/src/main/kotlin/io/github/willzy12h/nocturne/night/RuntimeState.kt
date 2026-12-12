@@ -89,7 +89,9 @@ data class CommandOutcome(val kind: OutcomeKind, val message: String,
     /** The known entry point or command owner supplies attribution before delivery. */
     val origin: CommandOrigin = CommandOrigin.UNSPECIFIED,
     /** Controls may already show a confirmed value. Failure and uncertainty remain separately reportable. */
-    val announceInApp: Boolean = true) {
+    val announceInApp: Boolean = true,
+    /** Only the exact confirmed Start or Resume already presented by Tonight. No string matching. */
+    val shownOnTonight: NightIdentity? = null) {
     val succeeded: Boolean get() = kind in setOf(OutcomeKind.CONFIRMED, OutcomeKind.ACCEPTED, OutcomeKind.LOCAL)
 }
 data class BusyState(val runningLabel: String? = null, val queuedCount: Int = 0)

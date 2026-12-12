@@ -10,7 +10,10 @@ import kotlinx.serialization.Serializable
 /** A Tonight override is tied to a dated wake, the selected device, the saved profile and
  * the compiled step sequence. Clock ticks may resize the Middle without changing its steps. */
 @Serializable
-data class TonightStageFans(val signature: String, val values: Map<Int, Int>) {
+data class TonightStageFans(val signature: String, val values: Map<Int, Int>,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val temperatures: Map<Int, Int> = emptyMap()) {
     companion object {
         fun signature(plan: Plan, profile: Profile, settings: Settings): String {
             val identity = buildString {
@@ -29,21 +32,31 @@ data class TonightStageFans(val signature: String, val values: Map<Int, Int>) {
     fun applyTo(plan: Plan, profile: Profile, settings: Settings): Plan {
         if (signature != signature(plan, profile, settings)) return plan
         return plan.copy(steps = plan.steps.mapIndexed { i, entry ->
-            values[i]?.let { entry.withFan(it, profile.limits) } ?: entry
+            entry.withStageValues(values[i], temperatures[i], profile.limits, planning = true)
         })
     }
 }
 
-fun PlannedStep.withFan(percent: Int, limits: ProfileLimits): PlannedStep {
+fun PlannedStep.withFan(percent: Int, limits: ProfileLimits): PlannedStep = withStageValues(percent, null, limits)
+
+/** Keep the planning fingerprint anchored to the unedited source. In a running programme
+ * the last applied setpoint must survive a fan-only pause and subsequent unpause. */
+fun PlannedStep.withStageValues(fan: Int?, target: Int?, limits: ProfileLimits, planning: Boolean = false): PlannedStep {
+    if (fan == null && target == null) return this
+    val percent = fan ?: if (step.mode.usesFan) 5 * (step.fanStep + 1) else 0
     val source = fanSource ?: step
     if (!source.mode.usesFan || percent !in 0..100 || percent % 5 != 0 ||
         (percent != 0 && percent !in limits.minFan..limits.maxFan))
         throw PlanException("Outside the fan limits for this step.")
-    if (percent > 0 && PlanCompiler.temperatureFor(source.mode, source.temperature, limits) != source.temperature)
+    val temperature = target ?: if (step.mode.usesTemperature) step.temperature else source.temperature
+    if ((target != null && !source.mode.usesTemperature) ||
+        (percent > 0 || target != null) && PlanCompiler.temperatureFor(source.mode, temperature, limits) != temperature)
         throw PlanException("Outside the temperature limits for this step.")
     val changed = if (percent == 0) step.copy(mode = Mode.WAIT, temperature = 80, fanStep = 0)
-        else step.copy(mode = source.mode, temperature = source.temperature, fanStep = percent / 5 - 1)
+        else step.copy(mode = source.mode, temperature = temperature, fanStep = percent / 5 - 1)
     if (minutes > changed.longestMinutes || !changed.fitsUnitLimits)
         throw PlanException("This step is too long for that fan speed.")
-    return copy(step = changed, fanSource = source)
+    val restorable = if (planning) source else source.copy(temperature = temperature)
+    if (!restorable.fitsUnitLimits) throw PlanException("This temperature would exceed the step limits.")
+    return copy(step = changed, fanSource = restorable)
 }

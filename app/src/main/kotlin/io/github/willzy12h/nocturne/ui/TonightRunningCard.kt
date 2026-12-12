@@ -74,6 +74,21 @@ internal fun rememberTonightRunningEvidence(model: AppViewModel, night: ActiveNi
     return tonightRunningEvidence(night, status.confidence, settings.deviceId(), current, if (current != null) model.now() else now)
 }
 
+/** The mode is only supplied by the matching report or its bounded, display-only hold. */
+internal fun tonightHeroTitle(mode: Mode?, confidence: Confidence, change: ChangeKind?,
+    refresh: TonightRefreshState?): Int = when {
+    confidence == Confidence.PENDING && change == ChangeKind.START -> R.string.lake_starting
+    confidence == Confidence.PENDING && change == ChangeKind.RESUME -> R.string.lake_resuming
+    confidence == Confidence.FAILED && change == ChangeKind.START -> R.string.lake_start_failed
+    confidence == Confidence.FAILED && change == ChangeKind.RESUME -> R.string.lake_resume_failed
+    confidence == Confidence.UNKNOWN || confidence == Confidence.FAILED ||
+        refresh == TonightRefreshState.UNAVAILABLE -> R.string.tonight_refresh_unavailable
+    confidence == Confidence.PENDING || refresh == TonightRefreshState.CHECKING -> R.string.tonight_refresh_checking
+    mode == Mode.WAIT -> R.string.tonight_planned_pause
+    mode?.usesFan == true -> R.string.lake_running
+    else -> R.string.tonight_refresh_unavailable
+}
+
 internal data class TonightPendingWakeChange(
     val requestedWake: ZonedDateTime?,
     val isPhoneAlarm: Boolean,
@@ -215,8 +230,22 @@ private fun TonightRunningFact(label: Int, value: String, modifier: Modifier = M
 }
 
 @Composable
-internal fun TonightOffConfirmed(onDismiss: () -> Unit) {
+internal fun TonightOffConfirmed(resumable: Boolean, onDismiss: () -> Unit) {
     val tokens = paletteTokens
+    // "Night ended" contradicts a valid Resume action. Keep the actual Off receipt separate.
+    if (resumable) {
+        Row(Modifier.fillMaxWidth().testTag("tonight-off-confirmed"), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dot(tokens.visible(tokens.accent, tokens.surface), sizeDp = 8)
+            Text(stringResource(R.string.tonight_running_off_confirmed),
+                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                color = tokens.ink, style = MaterialTheme.typography.labelLarge)
+            NocturneTextButton(onClick = onDismiss, modifier = Modifier.testTag("dismiss-off-receipt")) {
+                Text(stringResource(R.string.snackbar_dismiss))
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().testTag("tonight-off-confirmed"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {

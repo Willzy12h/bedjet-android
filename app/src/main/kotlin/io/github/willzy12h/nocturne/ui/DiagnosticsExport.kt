@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.*
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +35,7 @@ internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = fal
     var preparing by remember { mutableStateOf(false) }
     // Android may recreate the activity while its document picker is in front.
     var reviewedReport by rememberSaveable { mutableStateOf<String?>(null) }
+    var summary by rememberSaveable { mutableStateOf(false) }
     var choosingFile by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(CreateExportDocument(if (statusPreview) "text/plain" else "application/json")) { uri ->
@@ -48,18 +52,29 @@ internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = fal
     NocturneOutlinedButton(onClick = {
         preparing = true
         scope.launch {
-            try { reviewedReport = model.diagnosticsPreview(includeAlarmTimes) }
+            try { summary = false; reviewedReport = model.diagnosticsPreview(includeAlarmTimes) }
             finally { preparing = false }
         }
     }, enabled = !preparing) {
         Text(stringResource(if (preparing) R.string.diagnostics_preparing else R.string.settings_diagnostics_export))
     }
 
-    reviewedReport?.takeUnless { choosingFile }?.let { report ->
+    reviewedReport?.takeUnless { choosingFile }?.let { full ->
+        val short = remember(full) { if (statusPreview) supportSummary(full) else null }
+        val report = if (summary && short != null) short else full
         AlertDialog(onDismissRequest = { reviewedReport = null },
             title = { Text(stringResource(R.string.diagnostics_preview)) },
-            text = { Text(report, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("diagnostics-preview-content"),
-                style = MaterialTheme.typography.bodySmall) },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.lake_privacy), style = MaterialTheme.typography.bodySmall)
+                    if (short != null) NocturneTextButton({ summary = !summary },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("diagnostics-short")) {
+                        Text(stringResource(if (summary) R.string.lake_full_report else R.string.lake_short_report))
+                    }
+                    Text(report, Modifier.fillMaxWidth().testTag("diagnostics-preview-content"),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            },
             confirmButton = {
                 Column {
                     if (statusPreview) NocturneTextButton(onClick = {
@@ -71,7 +86,7 @@ internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = fal
                     }, modifier = Modifier.testTag("diagnostics-copy")) {
                         Text(stringResource(R.string.diagnostics_copy_clipboard))
                     }
-                    NocturneTextButton(onClick = {
+                    if (!summary) NocturneTextButton(onClick = {
                         choosingFile = true
                         val extension = if (statusPreview) "txt" else "json"
                         picker.launch("nocturne-diagnostics-${model.now().toLocalDate()}.$extension")
@@ -83,3 +98,24 @@ internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = fal
             dismissButton = { NocturneTextButton(onClick = { reviewedReport = null }) { Text(stringResource(R.string.feature_cancel)) } })
     }
 }
+
+/** Derive from the frozen review only. Never truncate arbitrary JSON or copy an unreviewed suffix. */
+internal fun supportSummary(snapshot: String): String? = runCatching {
+    val data = Json.parseToJsonElement(snapshot).jsonObject
+    val alarm = data.getValue("alarm").jsonObject
+    buildJsonObject {
+        for (key in listOf("version", "linkState", "nightConfidence", "hasRuntimeReason"))
+            data[key]?.let { put(key, it.jsonPrimitive) }
+        putJsonObject("alarm") {
+            for (key in listOf("reason", "wakeState", "wakeOrigin", "sourceAccepted", "matchesSavedWake"))
+                alarm[key]?.let { put(key, it.jsonPrimitive) }
+        }
+        putJsonArray("events") {
+            data.getValue("events").jsonArray.take(5).forEach { event ->
+                add(buildJsonObject {
+                    for (key in listOf("kind", "minutesAgo")) event.jsonObject[key]?.let { put(key, it.jsonPrimitive) }
+                })
+            }
+        }
+    }.toString()
+}.getOrNull()

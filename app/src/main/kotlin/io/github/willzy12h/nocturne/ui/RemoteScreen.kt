@@ -29,6 +29,7 @@ import io.github.willzy12h.nocturne.core.link.LinkState
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.protocol.remoteTemperatureRange
 import io.github.willzy12h.nocturne.core.store.deviceId
+import io.github.willzy12h.nocturne.core.store.manualFor
 import io.github.willzy12h.nocturne.night.NightActions.Command
 
 private val REMOTE_MODES = listOf(Mode.TURBO, Mode.HEAT, Mode.EXTENDED_HEAT, Mode.COOL, Mode.DRY, Mode.STANDBY)
@@ -90,6 +91,7 @@ fun RemoteScreen(model: AppViewModel, modifier: Modifier) {
                                     val what = stringResource(R.string.guard_switch_to, name)
                                     RemoteModeTile(mode, confirmed && s?.mode == mode, canRequest && (!busy || mode == Mode.STANDBY), settings.fahrenheit,
                                         Modifier.weight(1f).fillMaxHeight(),
+                                        rememberedMinutes = settings.manualFor(device, mode)?.minutes,
                                         liveCoolMax = s?.takeIf { it.mode == Mode.COOL }
                                             ?.remoteTemperatureRange(confirmed)?.last) {
                                         if (mode == Mode.STANDBY) off() else {
@@ -129,7 +131,7 @@ internal fun remoteReportIsCurrent(state: LinkState, live: Boolean, demo: Boolea
 @Composable
 private fun RemoteLayout(modifier: Modifier, header: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
-        .padding(top = 18.dp, bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        .padding(top = 8.dp, bottom = FeedbackClearance), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         header()
         content()
     }
@@ -141,7 +143,7 @@ internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null,
     val tokens = paletteTokens
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().background(tokens.surface, shape).border(1.dp, tokens.outline, shape)
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        .padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, Modifier.align(Alignment.CenterVertically).semantics { heading() },
                 color = tokens.ink, style = MaterialTheme.typography.titleLarge)
@@ -152,17 +154,19 @@ internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null,
 }
 
 @Composable
-internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fahrenheit: Boolean, modifier: Modifier, editor: Boolean = false, liveCoolMax: Int? = null, onClick: () -> Unit) {
+internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fahrenheit: Boolean, modifier: Modifier, editor: Boolean = false, liveCoolMax: Int? = null, rememberedMinutes: Int? = null, onClick: () -> Unit) {
     val tokens = paletteTokens
     val colour = tokens.modeTileInk(mode)
     val alpha = if (enabled) 1f else .6f
-    Column(modifier.heightIn(min = 84.dp).nocturneFocusRing(corner = 14.dp).modeTileSurface(tokens, colour, selected, RoundedCornerShape(14.dp))
+    Column(modifier.heightIn(min = 72.dp).nocturneFocusRing(corner = 14.dp).modeTileSurface(tokens, colour, selected, RoundedCornerShape(14.dp))
         .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-        .testTag(if (editor) "custom-mode-${mode.name}" else "remote-mode-${mode.name}").padding(12.dp),
+        .testTag(if (editor) "custom-mode-${mode.name}" else "remote-mode-${mode.name}").padding(horizontal = 5.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         Icon(painterResource(modeIcon(mode)), null, Modifier.size(24.dp), tint = tokens.visible(colour).copy(alpha = alpha))
         Text(if (editor) quickStepName(mode) else modeName(mode), color = tokens.ink.copy(alpha = alpha), style = MaterialTheme.typography.labelLarge,
             textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        if (!editor && rememberedMinutes != null)
+            Text(durationText(rememberedMinutes), style = MaterialTheme.typography.labelMedium, color = tokens.ink)
         val maximum = if (mode == Mode.COOL) liveCoolMax else mode.temperatureRange.last
         if (!editor && mode.usesFan && maximum != null) Text(stringResource(R.string.ux_mode_max, tempText(maximum, fahrenheit)),
             style = MaterialTheme.typography.labelSmall, color = tokens.ink2.copy(alpha = alpha), textAlign = TextAlign.Center)

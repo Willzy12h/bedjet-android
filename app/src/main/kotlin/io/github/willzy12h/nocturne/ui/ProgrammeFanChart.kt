@@ -13,6 +13,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
@@ -65,15 +70,7 @@ internal fun NightBar(plan: Plan, activeStep: Int?, modifier: Modifier = Modifie
     val weights = bars.map { if (byDuration) it.minutes.toFloat() else 1f }
     val total = weights.sum()
     val caption = androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size)
-    val labels = bars.map { bar ->
-        val step = bar.planned
-        val number = plan.firstStageNumber + bar.index
-        val label = stringResource(R.string.stage_chart_number, number, blockName(step.block))
-        stringResource(R.string.midnight_chart_step,
-            if (bar.index == activeStep) stringResource(R.string.midnight_active_phase, label) else label,
-            if (step.step.mode.usesFan) stepText(step.step, fahrenheit) else stringResource(R.string.stage_off),
-            bar.fanPercent, Format.clock(step.startsAt), Format.clock(step.endsAt))
-    }
+    val labels = spokenStages(plan, bars, activeStep, fahrenheit)
     val description = labels.joinToString(". ")
     Column(modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         if (!mini) Text(caption, color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
@@ -135,6 +132,85 @@ internal fun NightBar(plan: Plan, activeStep: Int?, modifier: Modifier = Modifie
                         color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun spokenStages(plan: Plan, bars: List<BarSegment>, activeStep: Int?, fahrenheit: Boolean) =
+    bars.map { bar ->
+        val step = bar.planned
+        val number = plan.firstStageNumber + bar.index
+        val label = stringResource(R.string.stage_chart_number, number, blockName(step.block))
+        stringResource(R.string.midnight_chart_step,
+            if (bar.index == activeStep) stringResource(R.string.midnight_active_phase, label) else label,
+            if (step.step.mode.usesFan) stepText(step.step, fahrenheit) else stringResource(R.string.stage_off),
+            bar.fanPercent, Format.clock(step.startsAt), Format.clock(step.endsAt))
+    }
+
+/** Tonight only. Respect proportional charts and fall back to the full legend if any cell would wrap. */
+@Composable
+internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boolean, byDuration: Boolean) {
+    val tokens = paletteTokens
+    val bars = remember(plan, tokens) { tonightBarSegments(plan, tokens) }
+    if (byDuration || bars.size !in 1..7 || LocalDensity.current.fontScale > 1.2f) {
+        NightBar(plan, activeStep, fahrenheit = fahrenheit, byDuration = byDuration)
+        return
+    }
+    val labels = spokenStages(plan, bars, activeStep, fahrenheit)
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp,
+        fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold)
+    val values = bars.map { bar ->
+        val step = bar.planned.step
+        listOf(Format.clock(bar.planned.startsAt), modeName(step.mode),
+            when {
+                step.mode.usesTemperature -> tempText(step.temperature, fahrenheit)
+                !step.mode.usesFan -> stringResource(R.string.stage_off)
+                else -> durationText(bar.planned.minutes)
+            },
+            if (step.mode.usesFan) stringResource(R.string.midnight_fan_percent, bar.fanPercent)
+            else durationText(bar.planned.minutes))
+    }
+    val measurer = rememberTextMeasurer(cacheSize = 32)
+    val widest = remember(values, style, measurer) {
+        values.flatten().distinct().maxOf { measurer.measure(it, style, maxLines = 1).size.width }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (widest + with(LocalDensity.current) { 4.dp.roundToPx() } > constraints.maxWidth / bars.size) {
+            NightBar(plan, activeStep, fahrenheit = fahrenheit)
+            return@BoxWithConstraints
+        }
+        Column(Modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth().testTag("tonight-stage-values")) {
+                bars.forEachIndexed { i, bar ->
+                    val active = bar.index == activeStep
+                    val tone = bar.colour
+                    val (start, mode, target, fan) = values[i]
+                    Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = labels[i] }
+                        .then(if (active) Modifier.border(1.dp, tokens.ink, RoundedCornerShape(8.dp)) else Modifier)
+                        .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(start, style = style, color = tokens.ink2)
+                        Canvas(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp).height(46.dp)) {
+                            val line = 1.dp.toPx()
+                            for (level in 0..4) {
+                                val y = (size.height - line) * level / 4 + line / 2
+                                drawLine(tokens.outline.copy(alpha = .45f), Offset(0f, y), Offset(size.width, y), line)
+                            }
+                            if (bar.fanPercent > 0) {
+                                val h = size.height * bar.heightFraction
+                                val r = minOf(5.dp.toPx(), h / 2)
+                                drawRoundRect(Brush.verticalGradient(listOf(tone, tone.copy(alpha = .55f)),
+                                    startY = size.height - h), Offset(0f, size.height - h), Size(size.width, h), CornerRadius(r))
+                            }
+                        }
+                        Text(mode, style = style, color = tokens.readableText(tone, tokens.surface))
+                        Text(target, style = style, color = tokens.ink)
+                        Text(fan, style = style, color = tokens.ink2)
+                    }
+                }
+            }
+            Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
+                style = MaterialTheme.typography.labelMedium, color = tokens.ink2)
         }
     }
 }

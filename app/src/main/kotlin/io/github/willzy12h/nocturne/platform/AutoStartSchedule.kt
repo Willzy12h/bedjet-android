@@ -115,7 +115,7 @@ object AutoStartSchedule {
         val alarmPolicy = AlarmPolicy(saved)
         val guarded = alarmPolicy.requiresWakeConfirmation(profile)
         if (config.mode == AutoStartMode.FIXED) {
-            val at = WakeResolver.nextOccurrence(config.fixedMinute, after)
+            val at = config.nextFixedStart(after)
             val fixedWake = if (guarded) WakeResolver.resolve(profile, at, null, alarmPolicy).time else null
             return AutoStartPlan(config, profile, at, fixedWake, fixedWake?.let { AutoStartWakeSource.PROFILE }, saved.workingSlot)
         }
@@ -186,7 +186,7 @@ object AutoStartSchedule {
             if (candidate.key !in blocked) return candidate
             // A skip belongs to a local date, including both instances of a repeated wall-clock time.
             // Relative starts are keyed by their wake date, which may differ from their start date.
-            val wake = candidate.wakeAt
+            val wake = candidate.wakeAt.takeUnless { candidate.settings.mode == AutoStartMode.FIXED }
             val nextDate = (wake ?: candidate.startAt).toLocalDate().plusDays(1).atStartOfDay(after.zone)
             after = if (wake == null) nextDate else nextDate.minusMinutes(candidate.settings.minutesBeforeWake.toLong())
         }

@@ -1,6 +1,7 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.ui.test.*
+import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.core.store.SLEEP_SECTIONS
 import kotlinx.coroutines.runBlocking
@@ -152,6 +153,8 @@ class SleepPageTest {
         card.assertHasClickAction()
         ui.compose.onNodeWithTag("last-night-week", useUnmergedTree = true).assertDoesNotExist()
         card.performClick()
+        ui.compose.onNodeWithText(ui.s(R.string.lake_week)).assertExists()
+        ui.compose.onNodeWithTag("lake-history-open").performScrollTo().performClick()
         ui.compose.onNodeWithTag("sleep-range").assertExists()
     }
 

@@ -1,6 +1,10 @@
 package io.github.willzy12h.nocturne.ui.features
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.willzy12h.nocturne.ui.LakeDisclosure
+import io.github.willzy12h.nocturne.ui.weekdayName
+import io.github.willzy12h.nocturne.ui.WakeTimePicker
+import androidx.compose.ui.platform.testTag
 import io.github.willzy12h.nocturne.ui.nocturneRadioColors
 import io.github.willzy12h.nocturne.ui.NocturneSlider
 import io.github.willzy12h.nocturne.ui.amountSliderColors
@@ -132,6 +136,34 @@ import kotlin.math.roundToInt
         if (config.mode == AutoStartMode.FIXED) {
             if (editable) TimeRow(stringResource(R.string.auto_start_time), config.fixedMinute) { minute -> save { it.copy(fixedMinute = minute) } }
             else Text(stringResource(R.string.auto_start_time_value, Format.clockOfDay(config.fixedMinute)))
+            var expanded by remember { mutableStateOf(false) }
+            var changing by remember(config, saved.targetDevice) { mutableStateOf<java.time.DayOfWeek?>(null) }
+            TextButton({ expanded = !expanded }, Modifier.testTag("daily-start-times").heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.lake_by_day, config.fixedByDay.size))
+            }
+            LakeDisclosure(expanded) {
+                Column {
+                    Text(stringResource(R.string.lake_start_day_help), style = MaterialTheme.typography.bodySmall)
+                    for (day in java.time.DayOfWeek.entries) {
+                        val chosen = config.fixedByDay[day.name]
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ changing = day }, Modifier.weight(1f).heightIn(min = 48.dp)
+                                .testTag("fixed-day-${day.value}"), enabled = editable) {
+                                Text(weekdayName(day) + " · " + Format.clockOfDay(chosen ?: config.fixedMinute))
+                            }
+                            if (chosen != null) TextButton({ save(config, saved.targetDevice) {
+                                it.copy(fixedByDay = it.fixedByDay - day.name)
+                            } }, enabled = editable) { Text(stringResource(R.string.wake_use_default_action)) }
+                        }
+                    }
+                }
+            }
+            changing?.takeIf { editable }?.let { day ->
+                WakeTimePicker(weekdayName(day), config.fixedByDay[day.name] ?: config.fixedMinute, { changing = null }) { minute ->
+                    changing = null
+                    save(config, saved.targetDevice) { it.copy(fixedByDay = it.fixedByDay + (day.name to minute)) }
+                }
+            }
         } else {
             var offset by remember(config.minutesBeforeWake) { mutableFloatStateOf(config.minutesBeforeWake.toFloat()) }
             val duration = stringResource(R.string.auto_start_relative_value, offset.roundToInt() / 60, offset.roundToInt() % 60)
