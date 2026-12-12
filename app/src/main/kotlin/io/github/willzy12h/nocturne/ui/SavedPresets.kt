@@ -1,6 +1,11 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -50,7 +55,46 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
             model.presetSheetRequest.compareAndSet(request, null)
         }
     }
-    NocturneTextButton({ reviewId = null; open = true }, Modifier.testTag("remote-saved-presets")) { Text(stringResource(R.string.quick_sequences)) }
+    val tokens = paletteTokens
+    if (!open) Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.quick_sequences), Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge, color = tokens.ink)
+            NocturneTextButton({ reviewId = null; open = true }, Modifier.testTag("remote-saved-presets")) {
+                Text(stringResource(R.string.studio_manage), color = tokens.readableText(tokens.accent, tokens.ground))
+            }
+        }
+        if (settings.customPresets.isEmpty()) {
+            NocturneOutlinedButton({
+                reviewId = null
+                initial = QuickPreset(UUID.randomUUID().toString(), "", listOf(QuickPreset.defaultStep(Mode.COOL))).encoded()
+                open = true
+            }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Text(stringResource(R.string.quick_sequence_new))
+            }
+        } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val slot = ((maxWidth - 16.dp) / 3).coerceIn(100.dp, 138.dp)
+            val small = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 820
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                settings.customPresets.forEach { preset ->
+                    val mode = preset.steps.firstOrNull()?.mode
+                    val ink = tokens.modeTileInk(mode)
+                    Column(Modifier.widthIn(min = slot, max = 210.dp).heightIn(min = if (small) 58.dp else 67.dp)
+                        .modeTileSurface(tokens, ink, false, RoundedCornerShape(16.dp))
+                        .nocturneFocusRing(16.dp, inside = true).testTag("rail-preset-${preset.id}")
+                        .clickable(role = Role.Button) { reviewId = preset.id; open = true }.padding(horizontal = 5.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(preset.name, style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+                        if (mode != null && preset.problem() == null) Text(
+                            durationText(preset.steps.sumOf { it.minutes }) + " · " + quickStepName(mode),
+                            style = MaterialTheme.typography.bodySmall, color = tokens.readableText(ink, tokens.surface))
+                    }
+                }
+            }
+        }
+    }
     if (!open) return
     val draft = initial
     if (draft != null) {
@@ -154,7 +198,7 @@ internal fun RemoteProgrammeStatus(model: AppViewModel, settings: Settings, nigh
     RemoteCard(label) {
         val index = evidence.stepIndex
         val step = index?.let { evidence.confirmedPlan?.steps?.getOrNull(it) }
-        if (step == null || index == null) Text(stringResource(R.string.quick_sequence_unknown)) else {
+        if (step == null) Text(stringResource(R.string.quick_sequence_unknown)) else {
             Text(stringResource(R.string.quick_sequence_live_step, evidence.confirmedPlan!!.firstStageNumber + index,
                 evidence.confirmedPlan.firstStageNumber + evidence.confirmedPlan.steps.lastIndex, quickStepName(step.step.mode)))
             val until = stringResource(R.string.quick_sequence_until, Format.clock(step.endsAt))

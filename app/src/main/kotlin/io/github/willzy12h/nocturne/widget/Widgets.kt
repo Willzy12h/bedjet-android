@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.widget
 
+import io.github.willzy12h.nocturne.ui.modeTileInk
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
@@ -58,6 +59,7 @@ import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.ActionPreset
+import io.github.willzy12h.nocturne.core.store.Palette
 import io.github.willzy12h.nocturne.core.store.QuickDefaults
 import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.ThemeMode
@@ -196,13 +198,19 @@ internal fun widgetClock(context: Context, atMs: Long): String {
         else context.getString(R.string.widget_read_day_time, io.github.willzy12h.nocturne.ui.Format.shortDay(local), clock)
 }
 
+/** Keep the launcher and the inert Settings sample on the same theme and mode palette. */
+internal fun studioWidgetInk(tokens: PaletteTokens, command: Command?, preset: ActionPreset?): Color =
+    when (command) {
+        Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING -> tokens.bad
+        Command.BOOST -> if (tokens.dark) Color(0xFFFFBE80) else BoostColor
+        else -> preset?.let {
+            if (tokens == Palette.MIDNIGHT_INK.tokens) tokens.modeTileInk(it.mode)
+            else tokens.stepColor(it.mode, it.temperature)
+        } ?: tokens.accent
+    }
+
 private fun stripeOf(tokens: PaletteTokens, action: WidgetAction, request: CommandRequest): Color =
-    (request.actionPreset ?: action.preset)?.takeIf { action.command != Command.BOOST }?.let { tokens.stepColor(it.mode, it.temperature) }
-        ?: when (action.command) {
-            Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING -> tokens.off
-            Command.BOOST -> BoostColor
-            else -> tokens.accent
-        }
+    studioWidgetInk(tokens, action.command, request.actionPreset ?: action.preset)
 
 private fun iconOf(action: WidgetAction, request: CommandRequest): Int = when (action.command) {
     Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING -> R.drawable.ic_nc_off

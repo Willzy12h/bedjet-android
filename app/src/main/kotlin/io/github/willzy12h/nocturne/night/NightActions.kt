@@ -2547,7 +2547,11 @@ class NightActions(private val graph: Graph) {
             }
         }
 
-    suspend fun selectRemoteMode(label: String, request: CommandRequest, mode: Mode): CommandOutcome {
+    suspend fun selectRemoteMode(label: String, request: CommandRequest, mode: Mode,
+        idleCool: ActionPreset? = null): CommandOutcome {
+        // Only Start Cool can supply this unsaved draft. Never apply it to a newly running night or mode.
+        if (idleCool != null && (request.expected != null || request.deviceId == null || mode != Mode.COOL ||
+            idleCool.mode != mode || !QuickDefaults.valid(idleCool))) return refused(R.string.remote_custom_changed)
         var appliedFan: Int? = null
         var appliedTemperature: Int? = null
         var timer: Int? = null
@@ -2556,6 +2560,9 @@ class NightActions(private val graph: Graph) {
             (appliedTemperature == null || status.targetTemperature == appliedTemperature) &&
             (appliedFan == null || status.fanStep == appliedFan)
         return remote(label, endsNight = true, target = request.deviceId, expected = request.expected,
+            // The live Remote banner already shows this confirmed selection. Never suppress failures.
+            announceConfirmation = request.expected != null,
+            expectedMode = if (idleCool != null) Mode.STANDBY else null,
             confirms = { it.mode == mode && (request.expected == null || it.extra?.programStep == 0) &&
                 (appliedTemperature == null || it.targetTemperature == appliedTemperature) &&
                 (appliedFan == null || it.fanStep == appliedFan) &&
@@ -2564,7 +2571,9 @@ class NightActions(private val graph: Graph) {
                     matches(it) && it.remainingSeconds.toLong() in (seconds - 5).coerceAtLeast(0)..seconds
                 } ?: true) }) { controller ->
             // Resolve after acquiring the command owner: an earlier slider may just have saved a new value.
-            val memory = repo.settings.value.manualFor(request.deviceId, mode)
+            val memory = if (idleCool == null) repo.settings.value.manualFor(request.deviceId, mode)
+                else ManualControls(requireNotNull(request.deviceId), mode, idleCool.temperature,
+                    idleCool.fanPercent / 5 - 1, idleCool.minutes)
             appliedFan = memory?.fanStep
             if (memory == null) controller.setMode(mode)
             else {

@@ -82,6 +82,7 @@ class RemoteRuntimeLimitsTest {
 
     @Test fun heatDoesNotOfferAnEightHourTimerWhenTheUnitReportsFourHours() {
         openRemote()
+        ui.compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
         assertEquals(Mode.HEAT, ui.model.status.value?.mode)
         assertEquals(240, ui.model.status.value?.maxRuntimeMinutes)
         ui.control(duration(240)).assertIsEnabled()
@@ -89,6 +90,7 @@ class RemoteRuntimeLimitsTest {
     }
 
     private fun custom(hours: String, minutes: String) {
+        ui.compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
         ui.control("Custom…").performClick()
         ui.compose.onNodeWithText("Hours").performTextReplacement(hours)
         ui.compose.onNodeWithText("Minutes").performTextReplacement(minutes)

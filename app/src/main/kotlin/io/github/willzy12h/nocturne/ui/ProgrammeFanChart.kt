@@ -150,11 +150,11 @@ private fun spokenStages(plan: Plan, bars: List<BarSegment>, activeStep: Int?, f
 
 /** Tonight only. Respect proportional charts and fall back to the full legend if any cell would wrap. */
 @Composable
-internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boolean, byDuration: Boolean) {
+internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boolean, byDuration: Boolean, profileCard: Boolean = false) {
     val tokens = paletteTokens
     val bars = remember(plan, tokens) { tonightBarSegments(plan, tokens) }
     if (byDuration || bars.size !in 1..7 || LocalDensity.current.fontScale > 1.2f) {
-        NightBar(plan, activeStep, fahrenheit = fahrenheit, byDuration = byDuration)
+        NightBar(plan, activeStep, fahrenheit = fahrenheit, byDuration = byDuration, mini = profileCard)
         return
     }
     val labels = spokenStages(plan, bars, activeStep, fahrenheit)
@@ -172,25 +172,30 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
             else durationText(bar.planned.minutes))
     }
     val measurer = rememberTextMeasurer(cacheSize = 32)
-    val widest = remember(values, style, measurer) {
-        values.flatten().distinct().maxOf { measurer.measure(it, style, maxLines = 1).size.width }
-    }
+    val targetStyle = style.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (widest + with(LocalDensity.current) { 4.dp.roundToPx() } > constraints.maxWidth / bars.size) {
-            NightBar(plan, activeStep, fahrenheit = fahrenheit)
+        val room = constraints.maxWidth / bars.size - with(LocalDensity.current) { 4.dp.roundToPx() }
+        fun fits(text: String, target: Boolean = false) =
+            measurer.measure(text, if (target) targetStyle else style, maxLines = 1).size.width <= room
+        val wrapModes = values.any { !fits(it[1]) }
+        if (values.any { (start, mode, target, fan) ->
+                !fits(start) || !fits(target, true) || !fits(fan) || mode.split(' ').any { !fits(it) }
+            }) {
+            NightBar(plan, activeStep, fahrenheit = fahrenheit, mini = profileCard)
             return@BoxWithConstraints
         }
         Column(Modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth().testTag("tonight-stage-values")) {
                 bars.forEachIndexed { i, bar ->
                     val active = bar.index == activeStep
-                    val tone = bar.colour
+                    val tone = if (tokens.dark && bar.planned.step.mode.usesFan)
+                        tokens.modeTileInk(bar.planned.step.mode) else bar.colour
                     val (start, mode, target, fan) = values[i]
                     Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = labels[i] }
                         .then(if (active) Modifier.border(1.dp, tokens.ink, RoundedCornerShape(8.dp)) else Modifier)
                         .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(start, style = style, color = tokens.ink2)
-                        Canvas(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp).height(46.dp)) {
+                        Canvas(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp).height(if (profileCard) 76.dp else 54.dp)) {
                             val line = 1.dp.toPx()
                             for (level in 0..4) {
                                 val y = (size.height - line) * level / 4 + line / 2
@@ -199,17 +204,18 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
                             if (bar.fanPercent > 0) {
                                 val h = size.height * bar.heightFraction
                                 val r = minOf(5.dp.toPx(), h / 2)
-                                drawRoundRect(Brush.verticalGradient(listOf(tone, tone.copy(alpha = .55f)),
+                                drawRoundRect(Brush.verticalGradient(listOf(tone, bar.colour.copy(alpha = .76f)),
                                     startY = size.height - h), Offset(0f, size.height - h), Size(size.width, h), CornerRadius(r))
                             }
                         }
-                        Text(mode, style = style, color = tokens.readableText(tone, tokens.surface))
-                        Text(target, style = style, color = tokens.ink)
+                        Text(mode, style = style, color = tokens.readableText(tone, tokens.surface),
+                            minLines = if (wrapModes) 2 else 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(target, style = targetStyle, color = tokens.ink)
                         Text(fan, style = style, color = tokens.ink2)
                     }
                 }
             }
-            Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
+            if (!profileCard) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
                 style = MaterialTheme.typography.labelMedium, color = tokens.ink2)
         }
     }

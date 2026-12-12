@@ -32,6 +32,6 @@ class HomeLayoutTest {
         ui.compose.onNodeWithTag("tonight-hero-wake").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
             it(wakeLayouts)
         }
-        assertEquals(36f, wakeLayouts.single().layoutInput.style.fontSize.value, .01f)
+        assertEquals(41f, wakeLayouts.single().layoutInput.style.fontSize.value, .01f)
     }
 }

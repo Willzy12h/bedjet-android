@@ -858,7 +858,7 @@ internal fun lastNight(days: List<SleepDay>, today: LocalDate): SleepDay? {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boolean) {
+internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boolean, nested: Boolean = false) {
     val data = rememberSleepDays(model, SleepInsights.RECENT_NIGHTS + 1)
     val now = model.now()
     val today = now.toLocalDate()
@@ -873,16 +873,27 @@ internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boo
         TonightHistoryAction(stringResource(R.string.history_title), detail = stringResource(R.string.last_night_duration, asleep),
             expanded = expanded, modifier = Modifier.testTag("last-night")) { expanded = !expanded }
         LakeDisclosure(expanded) {
+            LastNightCard(model, onOpen, compact = false, nested = true)
+            NocturneOutlinedButton(onClick = {
+                model.selectedSleepSession.value = day.selectionId
+                onOpen()
+            }, modifier = Modifier.fillMaxWidth().testTag("lake-history-open")) {
+                Text(stringResource(R.string.lake_more_history))
+            }
+        }
+        var weekOpen by remember(day.selectionId) { mutableStateOf(false) }
+        TonightHistoryAction(stringResource(R.string.lake_week), expanded = weekOpen, weekly = true,
+            modifier = Modifier.testTag("weekly-recap-toggle")) { weekOpen = !weekOpen }
+        LakeDisclosure(weekOpen) {
             val recent = remember(data.days, today) { SleepInsights.inRange(data.days, today, 7) }
             var selected by remember(day.selectionId) { mutableStateOf(day.selectionId) }
             val picked = recent.firstOrNull { it.selectionId == selected } ?: day
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.lake_week), color = tokens.ink, fontWeight = FontWeight.Bold)
                 SleepTrendCard(recent, today, 7, picked, zone) { selected = it.selectionId }
                 NocturneOutlinedButton(onClick = {
                     model.selectedSleepSession.value = picked.selectionId
                     onOpen()
-                }, modifier = Modifier.fillMaxWidth().testTag("lake-history-open")) {
+                }, modifier = Modifier.fillMaxWidth().testTag("lake-week-open")) {
                     Text(stringResource(R.string.lake_more_history))
                 }
             }
@@ -893,7 +904,7 @@ internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boo
     val average = remember(week, zone) { SleepInsights.averages(week, zone) }
     val description = stringResource(R.string.last_night_accessibility, asleep)
     val stageLabels = (0..7).associateWith { stringResource(stageName(it)) }
-    Column(Modifier.sleepCard(tokens).testTag("last-night")
+    Column(Modifier.sleepCard(tokens).testTag(if (nested) "last-night-overview" else "last-night")
         .clickable(role = Role.Button) { model.selectedSleepSession.value = day.selectionId; onOpen() }
         .clearAndSetSemantics { contentDescription = description },
         verticalArrangement = Arrangement.spacedBy(10.dp)) {

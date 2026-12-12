@@ -54,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -232,6 +233,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         }
     }
     val snackbar = remember { SnackbarHostState() }
+    var noticeHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     LaunchedEffect(model) {
         model.screenNotices.collect { notice ->
@@ -319,7 +321,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         },
         snackbarHost = {
             // Feedback floats over the screen as a small bubble; the content underneath never moves.
-            SnackbarHost(snackbar) { data ->
+            SnackbarHost(snackbar, Modifier.onSizeChanged { noticeHeight = it.height }) { data ->
                 val tokens = paletteTokens
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                     val style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
@@ -405,6 +407,9 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
       // Phones use the full width; on tablets and in landscape the content stays a readable column.
       Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
         val modifier = Modifier.widthIn(max = MaxContentWidth)
+        // Keep the top and navigation fixed. A scroll-to request must reveal the whole
+        // target above even a multi-line accessibility notice, not underneath its dismiss action.
+        val unobscured = modifier.padding(bottom = with(density) { noticeHeight.toDp() })
         val scheduleOrigin = scheduleFrom
         if (scheduleOrigin != null) WeeklyScheduleScreen(model, modifier, weeklyScroll,
             backLabel = stringResource(scheduleOrigin.label), picker = weeklyPicker, selectedId = weeklySelection,
@@ -419,8 +424,8 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
                 onOpenAlarmSettings = { tab = Tab.SETTINGS; backupsRequest = 0; sleepRequest = 0; alarmsRequest++ },
                 onOpenSleep = { tab = Tab.SETTINGS; backupsRequest = 0; alarmsRequest = 0; sleepRequest++ })
             Tab.PROFILES -> ProfilesScreen(model, modifier, onEdit = edit, onOpenSchedule = openSchedule)
-            Tab.REMOTE -> RemoteScreen(model, modifier)
-            Tab.SETTINGS -> SettingsScreen(model, modifier, backupsRequest, alarmsRequest, settingsHomeRequest,
+            Tab.REMOTE -> RemoteScreen(model, unobscured)
+            Tab.SETTINGS -> SettingsScreen(model, unobscured, backupsRequest, alarmsRequest, settingsHomeRequest,
                 onBackupsRequestHandled = { if (backupsRequest == it) backupsRequest = 0 },
                 onAlarmsRequestHandled = { if (alarmsRequest == it) alarmsRequest = 0 },
                 sleepRequest = sleepRequest, onSleepRequestHandled = { if (sleepRequest == it) sleepRequest = 0 })

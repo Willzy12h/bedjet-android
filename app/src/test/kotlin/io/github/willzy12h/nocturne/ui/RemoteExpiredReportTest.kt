@@ -67,6 +67,7 @@ class RemoteExpiredReportTest {
     @Test fun aReadyLinkWithAnExpiredSensorReadingRevokesTheOpenPickerAndStillOffersOff() {
         compose.openRemote()
         compose.runOnUiThread { raw.value = SourcedStatus(target, data, measuredAtElapsedMs = SystemClock.elapsedRealtime()) }
+        compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
         val before = writes.get()
         compose.onNodeWithText("Custom…").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithText("Set duration").assertIsEnabled()
@@ -76,7 +77,9 @@ class RemoteExpiredReportTest {
         compose.waitForIdle()
         compose.onNodeWithText("Set duration").assertDoesNotExist()
         compose.onNodeWithContentDescription("Fan").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("Custom…").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Custom…").assertDoesNotExist()
+        compose.onNodeWithTag("mode-timer-dialog").assertDoesNotExist()
+        compose.onNodeWithTag("remote-timer").performScrollTo().assertHasNoClickAction()
         compose.onNodeWithTag("remote-mode-HEAT").assertIsNotSelected()
         compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo().assertIsEnabled()
         assertEquals("Review and expiry must not send any device command", before, writes.get())

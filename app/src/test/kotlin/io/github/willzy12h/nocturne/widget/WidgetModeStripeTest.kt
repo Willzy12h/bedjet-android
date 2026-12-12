@@ -24,6 +24,7 @@ import io.github.willzy12h.nocturne.core.store.ThemeMode
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.platform.PlatformGraphFixture
 import io.github.willzy12h.nocturne.ui.tokens
+import io.github.willzy12h.nocturne.ui.modeTileInk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -106,7 +107,12 @@ class WidgetModeStripeTest : PlatformGraphFixture() {
                         SingleActionWidget.KEY_LABEL to label), label, legacyTemperature),
                 )
                 for ((widget, state, shown, temperature) in placements) {
-                    val expected = palette.tokens.stepColor(typedMode, temperature).toArgb()
+                    val stripe = when {
+                        typedMode == Mode.STANDBY -> palette.tokens.bad
+                        palette == Palette.MIDNIGHT_INK -> palette.tokens.modeTileInk(typedMode)
+                        else -> palette.tokens.stepColor(typedMode, temperature)
+                    }
+                    val expected = stripe.toArgb()
                     val root = widget.compose(context, size = size, state = state).apply(context, FrameLayout(context))
                     val density = context.resources.displayMetrics.density
                     root.measure(View.MeasureSpec.makeMeasureSpec((size.width.value * density).toInt(), View.MeasureSpec.EXACTLY),
@@ -117,7 +123,6 @@ class WidgetModeStripeTest : PlatformGraphFixture() {
                     assertTrue("$shown must retain its action description", widgetDescription(action).isNotBlank())
                     val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
                     root.draw(Canvas(bitmap))
-                    val stripe = palette.tokens.stepColor(typedMode, temperature)
                     val tint = palette.tokens.tint(stripe).compositeOver(
                         palette.tokens.surface.compositeOver(palette.tokens.ground)).toArgb()
                     val width = (4 * density).toInt()

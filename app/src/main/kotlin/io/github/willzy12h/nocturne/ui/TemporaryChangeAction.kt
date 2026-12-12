@@ -25,7 +25,7 @@ import io.github.willzy12h.nocturne.night.CommandRequest
 
 /** Entry shared by Tonight and Remote. A preview captures the unit and night and has no hardware effect. */
 @Composable
-internal fun TemporaryChangeAction(model: AppViewModel) {
+internal fun TemporaryChangeAction(model: AppViewModel, compact: Boolean = false) {
     val night by model.activeNight.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
     val busy by model.busy.collectAsStateWithLifecycle()
@@ -35,11 +35,17 @@ internal fun TemporaryChangeAction(model: AppViewModel) {
     var mode by remember(captures) { mutableStateOf(Mode.COOL) }
     var minutes by remember(captures) { mutableIntStateOf(15) }
     var reviewing by remember(captures) { mutableStateOf(false) }
-    NocturneOutlinedButton(enabled = !busy, modifier = Modifier.testTag("temporary-change-open"), onClick = {
+    val open: () -> Unit = {
         captures = listOf(Mode.COOL, Mode.HEAT).associateWith {
             model.graph.actions.captureTemporary(QuickDefaults.resolve(settings, it))
         }
-    }) { Text(stringResource(R.string.temporary_change_heading)) }
+    }
+    val button = Modifier.testTag("temporary-change-open")
+    if (compact) NocturneTextButton(enabled = !busy, modifier = button, onClick = open) {
+        Text(stringResource(R.string.studio_adjust))
+    } else NocturneOutlinedButton(enabled = !busy, modifier = button, onClick = open) {
+        Text(stringResource(R.string.temporary_change_heading))
+    }
     val captured = captures?.get(mode) ?: return
     val request = captured.copy(actionPreset = requireNotNull(captured.actionPreset).copy(minutes = minutes))
     val preview = model.graph.actions.previewTemporary(request)

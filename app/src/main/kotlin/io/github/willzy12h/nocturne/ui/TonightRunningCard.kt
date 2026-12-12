@@ -123,7 +123,7 @@ private fun String?.parsedTime(): ZonedDateTime? = this?.let { runCatching { Zon
 @Composable
 internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runtime: RuntimeState, settings: Settings,
     profileName: String, phoneAlarm: ZonedDateTime?, evidence: TonightRunningEvidence, now: ZonedDateTime, showReading: Boolean = true,
-    refreshState: TonightRefreshState? = null) {
+    refreshState: TonightRefreshState? = null, heroShowsStatus: Boolean = false) {
     val sameTarget = DeviceId.same(night.deviceId, settings.deviceId())
     val confidence = (status.confidence ?: night.confidence).takeIf { sameTarget } ?: Confidence.UNKNOWN
     val pendingWake = pendingTonightWakeChange(night, status, runtime, settings.deviceId(), phoneAlarm)
@@ -148,7 +148,7 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
         else -> R.string.tonight_running_awaiting_status
     }
     val tokens = paletteTokens
-    Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
+    if (!heroShowsStatus || headline != R.string.tonight_running_confirmed) Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Dot(tokens.visible(if (current != null) tokens.accent else tokens.warn, tokens.surface), sizeDp = 8)
         Text(stringResource(headline), Modifier.testTag("tonight-running-state"), color = tokens.ink,

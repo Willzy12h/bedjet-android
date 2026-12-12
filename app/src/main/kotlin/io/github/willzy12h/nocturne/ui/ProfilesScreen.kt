@@ -149,18 +149,37 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     val activeStep = rememberTonightRunningEvidence(model, active, nightStatus, settings, now).stepIndex
     val schedule = settings.effectiveWeeklySchedule(profiles)
     Column(modifier.fillMaxSize()) {
-        Text(stringResource(R.string.profiles_title), Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp)
-            .semantics { heading() }, style = MaterialTheme.typography.headlineLarge, color = tokens.ink)
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Pill(stringResource(R.string.weekly_schedule), tokens.surface2, tokens.ink, R.drawable.ic_nc_alarm,
-                tag = "profiles-weekly-schedule", onClick = onOpenSchedule)
-            Pill(stringResource(R.string.parity_import), tokens.surface2, tokens.ink, R.drawable.ic_nc_import,
-                enabled = !settings.demoMode && !importApplying, tag = "profiles-import") {
-                importer.launch(arrayOf("application/json", "*/*"))
+        Text(stringResource(R.string.profiles_title), Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)
+            .semantics { heading() }, style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp), color = tokens.ink)
+        val onImport = { importer.launch(arrayOf("application/json", "*/*")) }
+        if (LocalConfiguration.current.screenWidthDp >= 345 && LocalDensity.current.fontScale <= 1.15f) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onOpenSchedule, Modifier.weight(1.45f).testTag("profiles-weekly-schedule"),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.weekly_schedule), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.titleSmall)
+                }
+                TextButton(onImport, Modifier.weight(1f).testTag("profiles-import"), enabled = !settings.demoMode && !importApplying) {
+                    Text(stringResource(R.string.parity_import), style = MaterialTheme.typography.titleSmall)
+                }
+                TextButton({ adding = true }, Modifier.weight(1f).testTag("profiles-new")
+                    .semantics { contentDescription = context.getString(R.string.profiles_new) }) {
+                    Text(stringResource(R.string.parity_new), color = tokens.readableText(tokens.accent, tokens.ground))
+                }
             }
-            Pill(stringResource(R.string.parity_new), tokens.primary, tokens.onPrimary, tag = "profiles-new",
-                description = stringResource(R.string.profiles_new)) { adding = true }
+        } else {
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Pill(stringResource(R.string.weekly_schedule), tokens.surface2, tokens.ink, R.drawable.ic_nc_alarm,
+                    tag = "profiles-weekly-schedule", onClick = onOpenSchedule)
+                Pill(stringResource(R.string.parity_import), tokens.surface2, tokens.ink, R.drawable.ic_nc_import,
+                    enabled = !settings.demoMode && !importApplying, tag = "profiles-import") {
+                    importer.launch(arrayOf("application/json", "*/*"))
+                }
+                Pill(stringResource(R.string.parity_new), tokens.primary, tokens.onPrimary, tag = "profiles-new",
+                    description = stringResource(R.string.profiles_new)) { adding = true }
+            }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = FeedbackClearance),
@@ -214,7 +233,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             if (position < shown.lastIndex) CustomAccessibilityAction(moveDown) { model.moveProfile(profile.id, 1); true } else null,
                         )
                     }) {
-                Column(Modifier.fillMaxWidth().testTag("profile-open-${profile.id}").clip(shape).background(tokens.surface)
+                Column(Modifier.fillMaxWidth().testTag("profile-open-${profile.id}").clip(shape).lakeSurface()
                     .drawBehind {
                         drawRect(Brush.horizontalGradient(listOf(stripe.copy(alpha = .09f), Color.Transparent), endX = size.width * .8f))
                         drawRect(stripe, size = Size(3.dp.toPx(), size.height))
@@ -225,8 +244,8 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         else -> Modifier.border(1.dp, tokens.outline, shape)
                     })
                     .nocturneFocusRing(18.dp, inside = true).clickable(role = Role.Button) { if (reorder.dragging == null) onEdit(profile) }
-                    .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    .padding(start = 15.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val actions: @Composable () -> Unit = {
                         if (selected) Pill(stringResource(when {
                             current && activeStep != null -> R.string.bedside_running_now
@@ -237,10 +256,11 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                             tag = "profile-tonight-${profile.id}", compact = true, onClick = null)
                         Box {
                             val moreLabel = stringResource(R.string.recovery_more)
-                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { if (reorder.dragging == null) more = true }
+                            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { if (reorder.dragging == null) more = true }
                                 .semantics { contentDescription = moreLabel }.testTag("profile-more-${profile.id}"),
                                 contentAlignment = Alignment.Center) {
-                                Text("⋯", color = tokens.ink2, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.studio_manage), Modifier.padding(horizontal = 6.dp),
+                                    color = tokens.readableText(tokens.accent, tokens.surface), style = MaterialTheme.typography.titleSmall)
                             }
                             DropdownMenu(expanded = more, onDismissRequest = { more = false },
                                 modifier = Modifier.testTag("profile-menu"), shape = RoundedCornerShape(16.dp),
@@ -282,7 +302,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                                     Modifier.size(20.dp), tint = tokens.accent)
                             else Icon(painterResource(modeIcon(profile.middle.mode)), null, Modifier.size(20.dp),
                                 tint = tokens.visible(stripe, tokens.surface))
-                            Text(profile.name, Modifier.weight(1f), color = tokens.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(profile.name, Modifier.weight(1f), color = tokens.ink, style = MaterialTheme.typography.titleLarge)
                             if (!largeText) actions()
                         }
                         if (largeText) FlowRow(Modifier.fillMaxWidth(),
@@ -293,24 +313,32 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     val description = profileSummary(profile)
                     val displayedWake = if (wake.fromAlarm) Format.alarmDisplayTime(wake.time) else wake.time
                     val wakeDescription = stringResource(R.string.wake_time) + " " + Format.dayClock(displayedWake)
+                    val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.dayClock(displayedWake))
+                    val wakeText = if (wake.fromAlarm) stringResource(R.string.profiles_wake_alarm, Format.alarmClock(wake.time))
+                        else stringResource(R.string.profiles_wake_default, Format.clock(wake.time), Format.clockOfDay(profile.wakeSource.defaultWakeMinute))
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                        Text(times, Modifier.semantics { contentDescription = "$times. $wakeText" },
+                            color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                    }
                     model.previewPlan(profile).getOrNull()?.let {
-                        NightBar(it, null, Modifier.testTag("profile-timeline-${profile.id}")
-                            .semantics { contentDescription = "$description. $wakeDescription" }, fahrenheit = settings.fahrenheit,
-                            byDuration = settings.stageBarsByDuration, mini = true)
+                        Column(Modifier.testTag("profile-timeline-${profile.id}")
+                            .semantics { contentDescription = "$description. $wakeDescription" }) {
+                            TonightProgrammeBar(it, null, settings.fahrenheit, settings.stageBarsByDuration, profileCard = true)
+                        }
                     }
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val times = stringResource(R.string.parity_profile_times, Format.clockOfDay(profile.bedtimeMinute), Format.dayClock(displayedWake))
-                        val wakeText = if (wake.fromAlarm) stringResource(R.string.profiles_wake_alarm, Format.alarmClock(wake.time))
-                            else stringResource(R.string.profiles_wake_default, Format.clock(wake.time), Format.clockOfDay(profile.wakeSource.defaultWakeMinute))
-                        Text(times, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp).semantics { contentDescription = "$times. $wakeText" },
-                            color = tokens.ink2, fontSize = 15.sp)
-                        if (upcoming != profile.id) AccentLink(stringResource(if (active == null)
-                            R.string.profiles_use_tonight else R.string.bedside_use_next_night), {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (upcoming != profile.id) OutlinedButton({
                             if (reorder.dragging == null) model.updateSettings { it.chooseTonight(profile.id, nextWindow) }
-                        }, Modifier.testTag("profile-use-${profile.id}"))
+                        }, Modifier.weight(1f).testTag("profile-use-${profile.id}"),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) {
+                            Text(stringResource(if (active == null) R.string.profiles_use_tonight else R.string.bedside_use_next_night))
+                        }
+                        TextButton({ if (reorder.dragging == null) onEdit(profile) },
+                            Modifier.weight(1f).testTag("profile-edit-${profile.id}")) {
+                            Text(stringResource(R.string.studio_edit_profile), color = tokens.readableText(tokens.accent, tokens.surface))
+                        }
                     }
-                    Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, fontSize = 13.sp)
                 }
                 }
             }

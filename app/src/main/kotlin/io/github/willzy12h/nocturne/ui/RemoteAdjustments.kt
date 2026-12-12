@@ -3,7 +3,6 @@ package io.github.willzy12h.nocturne.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -15,8 +14,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.willzy12h.nocturne.R
@@ -24,6 +21,7 @@ import io.github.willzy12h.nocturne.core.night.NightIdentity
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.protocol.remoteTemperatureRange
+import io.github.willzy12h.nocturne.core.store.ActionPreset
 import kotlin.math.roundToInt
 
 // Protocol quantities are half-degrees Celsius. Both temperature inputs use the same live limits.
@@ -72,8 +70,8 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
             }
         }
         val shown = if (turbo) mode.temperatureRange.first else temp.roundToInt().let { if (mode == Mode.COOL && allowed != null) it.coerceIn(allowed) else it }
-        val colour = if (usable || turbo) remoteTemperatureInk(shown) else tokens.ink3
-        val title = stringResource(R.string.remote_target_temperature)
+        val colour = if (usable || turbo) tokens.modeTileInk(mode) else tokens.ink3
+        val title = stringResource(R.string.slider_temp)
         ControlHeading(title, if (mode != Mode.COOL && (usable || turbo) || mode == Mode.COOL && allowed != null) tempText(shown, fahrenheit) else "—", colour)
         if (turbo) {
             Box(Modifier.fillMaxWidth().height(8.dp).background(tokens.visible(colour), CircleShape))
@@ -90,15 +88,12 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
             }
             ScaledSlider(temp.coerceIn(scale.first.toFloat(), scale.last.toFloat()),
                 { dragging = true; temp = it; limitedTo = null }, scale.first.toFloat()..scale.last.toFloat(),
-                steps = 0, enabled = adjustable,
+                steps = (scale.last - scale.first - 1).coerceAtLeast(0), enabled = adjustable,
                 modifier = Modifier.sliderSemantics(stringResource(R.string.slider_temp),
                     if (allowed != null) spokenTemp(shown, fahrenheit) else stringResource(R.string.remote_control_unavailable)),
                 ticks = temperatureTicks(scale, fahrenheit), tag = "temperature",
                 edgeLabels = allScaleEnds.map { tempText(it, fahrenheit) }, colors = sliderColors(colour),
                 trackBrush = track, onValueChangeFinished = { dragging = false; submitTemperature(temp.roundToInt()) })
-            FineButtons(title, stringResource(if (fahrenheit) R.string.remote_step_f else R.string.remote_step_c),
-                adjustable && shown > requireNotNull(allowed).first, adjustable && shown < requireNotNull(allowed).last,
-                { submitTemperature(shown - 1) }, { submitTemperature(shown + 1) })
             val reason = when {
                 !status.isRunning -> stringResource(R.string.remote_choose_mode_first)
                 !mode.usesTemperature -> stringResource(R.string.remote_temperature_unused, modeName(mode))
@@ -109,7 +104,6 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
             }
             reason?.let { Text(it, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium) }
         }
-        HorizontalDivider(color = tokens.outline)
         val usesFan = status.isRunning && mode.usesFan
         val fanEnabled = enabled && usesFan
         var fanDragging by remember { mutableStateOf(false) }
@@ -126,13 +120,11 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
         }
         val percent = ((fan / 5).roundToInt() * 5).coerceIn(5, 100)
         val fanTitle = stringResource(R.string.slider_fan)
-        ControlHeading(fanTitle, if (usesFan) stringResource(R.string.remote_percent_tick, percent) else "—", tokens.accent)
-        ScaledSlider(fan, { fanDragging = true; fan = it.coerceAtLeast(5f) }, range = 5f..100f, steps = 0,
+        ControlHeading(fanTitle, if (usesFan) stringResource(R.string.remote_percent_tick, percent) else "—", colour)
+        ScaledSlider(fan, { fanDragging = true; fan = it.coerceAtLeast(5f) }, range = 5f..100f, steps = 18,
             enabled = fanEnabled, modifier = Modifier.sliderSemantics(fanTitle, spokenPercent(percent)),
-            ticks = fanTicks(), tag = "fan", colors = amountSliderColors(),
+            ticks = fanTicks(), tag = "fan", colors = sliderColors(colour),
             onValueChangeFinished = { fanDragging = false; submitFan((fan / 5).roundToInt() * 5) })
-        FineButtons(fanTitle, stringResource(R.string.remote_percent_tick, 5), fanEnabled && percent > 5, fanEnabled && percent < 100,
-            { submitFan(percent - 5) }, { submitFan(percent + 5) })
     }
 }
 
@@ -145,17 +137,24 @@ private fun ControlHeading(title: String, value: String, colour: Color) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Local planning only. The selected unit supplies live limits after confirming Cool. */
 @Composable
-private fun FineButtons(label: String, step: String, canDecrease: Boolean, canIncrease: Boolean, decrease: () -> Unit, increase: () -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val down = stringResource(R.string.remote_decrease, label, step)
-        val up = stringResource(R.string.remote_increase, label, step)
-        NocturneOutlinedButton(decrease, Modifier.heightIn(min = 48.dp).semantics { contentDescription = down }, enabled = canDecrease) {
-            Text(stringResource(R.string.remote_step_down, step))
-        }
-        NocturneOutlinedButton(increase, Modifier.heightIn(min = 48.dp).semantics { contentDescription = up }, enabled = canIncrease) {
-            Text(stringResource(R.string.remote_step_up, step))
-        }
-    }
+internal fun CoolDraft(draft: ActionPreset, fahrenheit: Boolean, enabled: Boolean, update: (ActionPreset) -> Unit) {
+    val tone = paletteTokens.modeTileInk(Mode.COOL)
+    val scale = Mode.COOL.temperatureRange
+    val temperature = stringResource(R.string.slider_temp)
+    val fan = stringResource(R.string.slider_fan)
+    ControlHeading(temperature, tempText(draft.temperature, fahrenheit), tone)
+    NocturneSlider(draft.temperature.toFloat(), {
+        update(draft.copy(temperature = it.roundToInt().coerceIn(scale)))
+    }, Modifier.fillMaxWidth().testTag("draft-cool-temperature")
+        .sliderSemantics(temperature, spokenTemp(draft.temperature, fahrenheit)), enabled,
+        scale.first.toFloat()..scale.last.toFloat(), steps = scale.last - scale.first - 1, colors = sliderColors(tone))
+    ControlHeading(fan, stringResource(R.string.remote_percent_tick, draft.fanPercent), tone)
+    NocturneSlider(draft.fanPercent.toFloat(), {
+        update(draft.copy(fanPercent = ((it / 5).roundToInt() * 5).coerceIn(5, 100)))
+    }, Modifier.fillMaxWidth().testTag("draft-cool-fan")
+        .sliderSemantics(fan, spokenPercent(draft.fanPercent)), enabled,
+        5f..100f, steps = 18, colors = sliderColors(tone))
+    Text(stringResource(R.string.studio_mode_first), style = MaterialTheme.typography.labelSmall, color = paletteTokens.ink2)
 }
