@@ -1,11 +1,13 @@
 package io.github.willzy12h.nocturne.ui
 
 import android.Manifest
+import android.os.SystemClock
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import androidx.compose.ui.test.*
 import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.Graph
+import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.BedJetLink
 import io.github.willzy12h.nocturne.core.link.LinkState
 import io.github.willzy12h.nocturne.core.link.SourcedStatus
@@ -60,13 +62,63 @@ class RemediationStateSafetyTest {
     @Test fun unconfirmedNightDoesNotClaimToBeRunningInTheStatusLine() = assertConnectedWithoutProgrammeClaim()
     @Test fun manualTrackingDoesNotClaimTheNightProgrammeIsRunning() = assertConnectedWithoutProgrammeClaim()
 
+    private fun reportStatus() = ui.compose.onNode(hasTestTag("status-connection") and hasAnyAncestor(isDialog()))
+
     private fun assertConnectedWithoutProgrammeClaim() {
         ui.waitUntil { ui.model.hasLiveStatus.value }
+        ui.compose.runOnUiThread {
+            link.sourcedStatus.value = SourcedStatus(TARGET, requireNotNull(link.status.value),
+                measuredAtElapsedMs = SystemClock.elapsedRealtime())
+        }
+        ui.waitUntil { ui.model.readingFresh.value }
         assertEquals(LinkState.READY, ui.model.linkState.value)
         assertNotNull(ui.graph.repository.activeNight.value)
-        ui.compose.onNodeWithTag("status-connection").assertTextContains("connected", substring = true)
-        ui.compose.onNodeWithTag("status-connection").assertTextContains("AA:BB:CC:DD:EE:01", substring = true)
-        ui.compose.onAllNodes(hasTestTag("status-connection") and hasText("running", substring = true)).assertCountEquals(0)
+        ui.compose.onAllNodes(hasTestTag("tonight-hero-status") and hasText(ui.s(R.string.lake_running))).assertCountEquals(0)
+        ui.compose.onNodeWithTag("night-active-phase").assertDoesNotExist()
+        ui.compose.onNodeWithTag("header-readings").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,
+                ui.s(R.string.status_connected))).performClick()
+        reportStatus().assertIsDisplayed().assertTextEquals(ui.s(R.string.parity_status_line,
+            "AA:BB:CC:DD:EE:01", ui.s(R.string.parity_status_connected)))
+            .assertContentDescriptionEquals(ui.s(R.string.uat_connection_description,
+                "AA:BB:CC:DD:EE:01", ui.s(R.string.status_connected)))
+        ui.compose.onAllNodes(hasTestTag("status-connection") and hasText("running", substring = true,
+            ignoreCase = true)).assertCountEquals(0)
+        assertTrue(link.writes.isEmpty())
+    }
+
+    @Test fun aHeadWithoutASensorTimeCannotUpgradeCheckingToConnectedInTheReport() {
+        ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
+        assertFalse(ui.model.readingFresh.value)
+        ui.compose.onNodeWithTag("header-readings").assertContentDescriptionEquals(ui.s(R.string.uat_connecting))
+            .performClick()
+        reportStatus().assertIsDisplayed().assertTextEquals(ui.s(R.string.parity_status_line,
+            "AA:BB:CC:DD:EE:01", ui.s(R.string.parity_status_connecting)))
+        ui.compose.onNodeWithTag("remote-details-status").performScrollTo().assertTextEquals("Last seen: Heat")
+        assertTrue(link.writes.isEmpty())
+    }
+
+    @Test fun aReleasedUnitCannotShowLiveTemperaturesOrTargetDuringTheLastReadyFrame() {
+        val graph = ui.graph
+        ui.compose.runOnUiThread {
+            runBlocking { graph.repository.setActiveNight(null) }
+            link.sourcedStatus.value = SourcedStatus(TARGET, requireNotNull(link.status.value),
+                measuredAtElapsedMs = SystemClock.elapsedRealtime())
+        }
+        ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.readingFresh.value }
+        val readings = ui.compose.onNodeWithTag("header-readings")
+        readings.assertContentDescriptionEquals(ui.s(R.string.remote_air_room, Format.temp(50, false),
+            Format.temp(44, false)))
+        // The fake disconnect deliberately leaves the last packet and READY in place.
+        ui.compose.runOnIdle { graph.sessions.suspendAutoConnect(null) }
+        ui.waitUntil { graph.sessions.released.value }
+        assertEquals(LinkState.READY, ui.model.linkState.value)
+        assertTrue(ui.model.readingFresh.value)
+        readings.assertContentDescriptionEquals(ui.s(R.string.status_disconnected)).performClick()
+        ui.compose.onNodeWithTag("remote-details-status").performScrollTo().assertTextEquals("Last seen: Heat")
+        ui.compose.onNodeWithText(ui.s(R.string.remote_last_target, Format.temp(64, false))).performScrollTo().assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.remote_report_target, Format.temp(64, false))).assertDoesNotExist()
+        assertTrue(link.writes.isEmpty())
     }
 
     @Test fun quickPresetsWithoutAFreshReportOfferACancellableRequest() {

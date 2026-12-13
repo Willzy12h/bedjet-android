@@ -55,6 +55,9 @@ internal fun ScaledSlider(
     /** Labels the ends must have room for besides today's, so a different end label never resizes the bar. */
     edgeLabels: List<String> = emptyList(),
     trackBrush: Brush? = null,
+    // Keep the last confirmed colours while a command is in flight. Touch and accessibility
+    // are still gated by enabled, never by this paint-only hint.
+    retainColour: Boolean = false,
 ) {
     val style = MaterialTheme.typography.labelMedium
     if (!value.isFinite() || !range.start.isFinite() || !range.endInclusive.isFinite() ||
@@ -79,14 +82,18 @@ internal fun ScaledSlider(
     Column(Modifier.fillMaxWidth()) {
         NocturneSlider(value, onValueChange, modifier = modifier.fillMaxWidth().padding(horizontal = inset),
             valueRange = range, steps = steps, enabled = enabled, onValueChangeFinished = onValueChangeFinished, colors = colors,
-            trackBrush = trackBrush)
+            trackBrush = trackBrush, retainColour = retainColour)
+        // A range of two half-degree values has no separate midpoint. Keep each endpoint's tag.
+        val positions = ticks.indices.distinctBy { ticks[it].first }
         Layout(content = {
-            ticks.forEachIndexed { index, (_, text) -> Text(text, style = style, modifier = Modifier.testTag("$tag-tick-$index")) }
+            positions.forEach { index ->
+                Text(ticks[index].second, style = style, modifier = Modifier.testTag("$tag-tick-$index"))
+            }
         }, modifier = Modifier.fillMaxWidth()) { children, constraints ->
             val labels = children.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
             layout(constraints.maxWidth, labels.maxOf { it.height }) {
                 labels.forEachIndexed { index, label ->
-                    val fraction = ((ticks[index].first - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+                    val fraction = ((ticks[positions[index]].first - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
                     val centre = edge + fraction * (constraints.maxWidth - 2 * edge)
                     label.placeRelative((centre - label.width / 2f).roundToInt(), 0)
                 }
@@ -122,15 +129,19 @@ internal fun NocturneSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     colors: SliderColors = sliderColors(paletteTokens.accent),
     trackBrush: Brush? = null,
+    // Keep the last confirmed colours while a command is in flight. Touch and accessibility
+    // are still gated by enabled, never by this paint-only hint.
+    retainColour: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val paintActive = enabled || retainColour
     Slider(value, onValueChange, modifier, enabled = enabled, valueRange = valueRange, steps = steps,
         onValueChangeFinished = onValueChangeFinished, colors = colors, interactionSource = interaction,
-        thumb = { SliderThumb(if (enabled) colors.thumbColor else colors.disabledThumbColor) },
+        thumb = { SliderThumb(if (paintActive) colors.thumbColor else colors.disabledThumbColor) },
         track = { state ->
-            if (enabled && trackBrush != null) {
+            if (paintActive && trackBrush != null) {
                 Box(Modifier.fillMaxWidth().height(SLIDER_TRACK).background(trackBrush, CircleShape))
-            } else SliderDefaults.Track(state, Modifier.height(SLIDER_TRACK), enabled = enabled, colors = colors,
+            } else SliderDefaults.Track(state, Modifier.height(SLIDER_TRACK), enabled = paintActive, colors = colors,
                 drawStopIndicator = null, thumbTrackGapSize = 0.dp, trackInsideCornerSize = SLIDER_TRACK / 2)
         })
 }

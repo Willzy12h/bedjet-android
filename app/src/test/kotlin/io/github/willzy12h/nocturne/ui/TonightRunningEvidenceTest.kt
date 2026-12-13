@@ -136,6 +136,10 @@ class TonightRunningEvidenceTest {
         assertEquals(R.string.tonight_planned_pause, title(Mode.WAIT))
         assertEquals(R.string.lake_starting, title(null, Confidence.PENDING, ChangeKind.START))
         assertEquals(R.string.lake_resuming, title(null, Confidence.PENDING, ChangeKind.RESUME))
+        for (edit in listOf(ChangeKind.REAPPLY, ChangeKind.STAGE_FAN)) {
+            assertEquals(R.string.quiet_change_pending, title(null, Confidence.PENDING, edit))
+            assertEquals(R.string.tonight_refresh_unavailable, title(null, Confidence.UNKNOWN, edit))
+        }
         assertEquals(R.string.lake_start_failed, title(null, Confidence.FAILED, ChangeKind.START))
         assertEquals(R.string.tonight_refresh_unavailable, title(null, Confidence.UNKNOWN, ChangeKind.START))
         assertEquals(R.string.tonight_refresh_checking, title(state = TonightRefreshState.CHECKING))

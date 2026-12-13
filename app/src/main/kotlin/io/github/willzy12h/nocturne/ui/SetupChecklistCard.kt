@@ -93,6 +93,16 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
     val context = LocalContext.current
     val settings by model.settings.collectAsStateWithLifecycle()
     val forced by model.setupChecklistOpen.collectAsStateWithLifecycle()
+    val request by model.setupChecklistRequest.collectAsStateWithLifecycle()
+    var skippedHere by androidx.compose.runtime.saveable.rememberSaveable(forced, request) {
+        mutableStateOf(emptyList<String>())
+    }
+    val reviewed = if (forced) settings.copy(setupDismissedOptional = skippedHere.toSet()) else settings
+    fun skipOptional(item: SetupItem) {
+        if (item.required) return
+        if (forced && item.key !in skippedHere) skippedHere = skippedHere + item.key
+        model.updateSettings { it.copy(setupDismissedOptional = it.setupDismissedOptional + item.key) }
+    }
     val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
     var refresh by remember { mutableIntStateOf(0) }
     var healthGranted by remember { mutableStateOf(false) }
@@ -110,9 +120,14 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
         pairAfterAccess = false
     }
     val enableBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh++ }
-    val health = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { refresh++ }
-    LaunchedEffect(refresh, settings.demoMode, firstRun) {
-        healthGranted = if (!firstRun && !settings.demoMode && HealthConnectAccess.platformSupported) try {
+    val health = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { permissions ->
+        if (HealthPermission.getReadPermission(SleepSessionRecord::class) !in permissions) skipOptional(SetupItem.HEALTH)
+        refresh++
+    }
+    val checkHealth = !firstRun && !settings.demoMode && (forced || !settings.setupChecklistCompleted) &&
+        SetupItem.HEALTH.key !in reviewed.setupDismissedOptional
+    LaunchedEffect(refresh, checkHealth) {
+        healthGranted = if (checkHealth && HealthConnectAccess.platformSupported) try {
             val granted = HealthConnectAccess.client(context).permissionController.getGrantedPermissions()
             HealthPermission.getReadPermission(SleepSessionRecord::class) in granted
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false } else false
@@ -124,7 +139,7 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
         if (!settings.demoMode && snapshot.requiredComplete && !settings.setupChecklistCompleted)
             model.updateSettings { it.copy(setupChecklistCompleted = true) }
     }
-    val shown = snapshot.visible(settings, forced)
+    val shown = snapshot.visible(reviewed, forced)
     // The alarm choice stays on the card until the person makes it, even once the phone checks are done.
     val alarmPending = !settings.demoMode && !settings.alarmAppsChosen
     var wakeSetup by remember { mutableStateOf(false) }
@@ -241,7 +256,7 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
                 ) {
                     if (!item.required) {
                         val dismiss = stringResource(R.string.uat_setup_dismiss_item, title)
-                        TextButton(onClick = { model.updateSettings { it.copy(setupDismissedOptional = it.setupDismissedOptional + item.key) } },
+                        TextButton(onClick = { skipOptional(item) },
                             modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = dismiss }) {
                             Text(stringResource(R.string.uat_setup_skip))
                         }

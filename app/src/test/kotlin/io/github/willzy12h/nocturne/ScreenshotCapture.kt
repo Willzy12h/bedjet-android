@@ -445,6 +445,8 @@ class ScreenshotCapture {
         }
     }
 
+    private val smallGalleryTargets = mutableListOf<String>()
+
     /**
      * Every tab, page, sheet and dialog in the Midnight Ink palette, for the public screen gallery. Runs only with
      * SCREENSHOT_TAG=gallery: `SCREENSHOT_TAG=gallery ./gradlew :app:testDebugUnitTest --tests '*ScreenshotCapture.gallery'`.
@@ -597,6 +599,7 @@ class ScreenshotCapture {
         compose.navTab("Tonight"); top()
         page("First run", "Choosing a BedJet")
         assertTrue("The gallery must capture every page", count >= 20)
+        assertTrue("Visible targets below 48 dp: $smallGalleryTargets", smallGalleryTargets.isEmpty())
     }
 
     private fun openMorningCheckIn(recordId: String) {
@@ -767,6 +770,9 @@ class ScreenshotCapture {
         val live = if (roots.size > 1) roots.drop(1) else roots
         val out = mutableListOf<String>()
         fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\""
+        var complete = 0
+        var clipped = 0
+        var disabled = 0
         fun walk(node: androidx.compose.ui.semantics.SemanticsNode) {
             val config = node.config
             if (androidx.compose.ui.semantics.SemanticsActions.OnClick in config) {
@@ -782,6 +788,20 @@ class ScreenshotCapture {
                     val description = config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)
                         ?.joinToString(" ").orEmpty()
                     val tag = config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag).orEmpty()
+                    // Material chips can draw a 32 dp face and still expose a 48 dp target.
+                    // A partial row at a scrolling edge needs a separate scroll-to check.
+                    when {
+                        androidx.compose.ui.semantics.SemanticsProperties.Disabled in config -> disabled++
+                        right - left + 1f < node.size.width || bottom - top + 1f < node.size.height -> clipped++
+                        else -> {
+                            complete++
+                            val touch = node.touchBoundsInRoot
+                            val dp = node.layoutInfo.density.density
+                            if (minOf(touch.width, touch.height) < 48f * dp - 1f) {
+                                smallGalleryTargets += "${file.name} ${tag.ifEmpty { text.ifEmpty { description } }}: $touch at $dp"
+                            }
+                        }
+                    }
                     out += "{\"x\":%.2f,\"y\":%.2f,\"w\":%.2f,\"h\":%.2f,\"text\":%s,\"description\":%s,\"tag\":%s}".format(
                         java.util.Locale.ROOT, left / width * 100, top / height * 100,
                         (right - left) / width * 100, (bottom - top) / height * 100,
@@ -791,6 +811,7 @@ class ScreenshotCapture {
             node.children.forEach(::walk)
         }
         live.forEach(::walk)
+        println("Native targets ${file.name} checked=$complete clipped=$clipped disabled=$disabled")
         file.writeText(out.joinToString(",\n", "[\n", "\n]\n"))
     }
 }

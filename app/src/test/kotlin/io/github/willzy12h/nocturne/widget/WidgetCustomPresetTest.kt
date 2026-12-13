@@ -22,6 +22,27 @@ class WidgetCustomPresetTest : PlatformGraphFixture() {
         QuickPreset.defaultStep(it)
     })
 
+    @Test fun aMissingProfileKeyCannotResolveToStartTonightOrToADifferentLegacyProfile() {
+        val profile = app.graph.repository.profiles.value.first()
+        val key = PROFILE_PREFIX + "no-longer-in-library"
+        assertNull(widgetPreset(app, key))
+        // A partial restore may have only the stored key or a different legacy fallback.
+        for (stored in listOf(
+            preferencesOf(SingleActionWidget.KEY_PRESET to key),
+            preferencesOf(SingleActionWidget.KEY_PRESET to key, SingleActionWidget.KEY_COMMAND to "START_NIGHT",
+                SingleActionWidget.KEY_PROFILE to profile.id),
+        )) {
+            val action = tileAction(app, stored)
+            assertNull(action.command)
+            assertEquals(key, action.key)
+        }
+        val retained = preferencesOf(SingleActionWidget.KEY_PRESET to PROFILE_PREFIX + profile.id)
+        assertEquals(profile.id, tileAction(app, retained).profileId)
+        val legacy = preferencesOf(SingleActionWidget.KEY_COMMAND to "START_NIGHT",
+            SingleActionWidget.KEY_PROFILE to profile.id)
+        assertEquals(profile.id, tileAction(app, legacy).profileId)
+    }
+
     @Test fun aPinnedPresetTracksItsIdAcrossEditsAndNeverFallsBackToACommandOnDeletion() = runBlocking {
         val key = customPresetKey(quiet.id)
         val prefs = preferencesOf(SingleActionWidget.KEY_PRESET to key, SingleActionWidget.KEY_COMMAND to "START_NIGHT")

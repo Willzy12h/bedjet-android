@@ -105,7 +105,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int = 0, alarmsRequest: Int = 0, homeRequest: Int = 0,
     onBackupsRequestHandled: (Int) -> Unit = {}, onAlarmsRequestHandled: (Int) -> Unit = {}, sleepRequest: Int = 0,
-    onSleepRequestHandled: (Int) -> Unit = {}) {
+    onSleepRequestHandled: (Int) -> Unit = {}, onReturnToTonight: (() -> Unit)? = null) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val selectedName by model.selectedBedJetName.collectAsStateWithLifecycle()
     val snapshots by model.snapshots.collectAsStateWithLifecycle()
@@ -117,20 +117,44 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
     val restoreUnfinished by model.restoreUnfinished.collectAsStateWithLifecycle()
     val originalsBlocked by model.originalsBlocked.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf("home") }
-    BackHandler(enabled = page != "home") { page = "home" }
-    LaunchedEffect(homeRequest) { if (homeRequest > 0) page = "home" }
+    // A Wake or History shortcut is one level down from the page it came from.
+    // Keep only navigation state, never a device permission or confirmation.
+    var parent by rememberSaveable { mutableStateOf<String?>(null) }
+    var fromTonight by rememberSaveable { mutableStateOf(false) }
+    val history = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    fun enter(destination: String, direct: Boolean = false) {
+        fromTonight = direct && onReturnToTonight != null
+        parent = null
+        history.removeState("sleep")
+        page = destination
+    }
+    fun follow(destination: String) {
+        parent = page
+        page = destination
+    }
+    fun back() {
+        val previous = parent
+        if (previous != null) {
+            page = previous
+            parent = null
+        } else if (fromTonight && onReturnToTonight != null) onReturnToTonight()
+        else enter("home")
+    }
+    val returnLabel = parent?.let(::pageTitle) ?: if (fromTonight) R.string.tab_tonight else R.string.settings_nav_back
+    BackHandler(enabled = page != "home") { back() }
+    LaunchedEffect(homeRequest) { if (homeRequest > 0) enter("home") }
     val backups = remember { BringIntoViewRequester() }
     LaunchedEffect(backupsRequest) { if (backupsRequest > 0) {
-        try { page = "backups"; withFrameNanos { }; backups.bringIntoView() }
+        try { enter("backups", direct = true); withFrameNanos { }; backups.bringIntoView() }
         finally { onBackupsRequestHandled(backupsRequest) }
     } }
     val alarms = remember { BringIntoViewRequester() }
     LaunchedEffect(alarmsRequest) { if (alarmsRequest > 0) {
-        try { page = "night"; withFrameNanos { }; alarms.bringIntoView() }
+        try { enter("night", direct = true); withFrameNanos { }; alarms.bringIntoView() }
         finally { onAlarmsRequestHandled(alarmsRequest) }
     } }
     LaunchedEffect(sleepRequest) { if (sleepRequest > 0) {
-        try { page = "sleep" } finally { onSleepRequestHandled(sleepRequest) }
+        try { enter("sleep", direct = true) } finally { onSleepRequestHandled(sleepRequest) }
     } }
     val alarm by model.nextAlarm.collectAsStateWithLifecycle()
     val alarmCheck by model.alarmCheck.collectAsStateWithLifecycle()
@@ -168,31 +192,51 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
     }
 
     val homeScroll = rememberScrollState()
+    val wakeScroll = rememberScrollState()
     // Night history owns its lazy list and replaces the settings column.
     if (page == "sleep") {
-        HistoryScreen(model, modifier, onBack = { page = "home" }, onOpenPage = { page = it })
+        history.SaveableStateProvider("sleep") {
+            HistoryScreen(model, modifier, onBack = ::back, onOpenPage = ::follow, returnLabel = returnLabel)
+        }
         return
     }
     var alarmDetails by rememberSaveable { mutableStateOf(false) }
-    val settingsScroll = if (page == "home") homeScroll else key(page) { rememberScrollState() }
+    val settingsScroll = when (page) {
+        "home" -> homeScroll
+        "night" -> wakeScroll
+        else -> key(page) { rememberScrollState() }
+    }
+    // A review launched here should return to the same settings row, including its scroll position.
+    val reviewingSetup by model.setupChecklistOpen.collectAsStateWithLifecycle()
+    if (reviewingSetup) {
+        BackHandler(onBack = model::closeSetupChecklist)
+        Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val label = if (page == "home") R.string.tab_settings else pageTitle(page)
+            AccentLink("‹ " + stringResource(label), model::closeSetupChecklist,
+                Modifier.testTag("settings-review-back"), fontSize = 15.sp)
+            SetupChecklistCard(model)
+        }
+        return
+    }
     var settingsViewportHeight by remember { mutableIntStateOf(0) }
     Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (page == "home") {
             Text(stringResource(R.string.settings_title), color = paletteTokens.ink, style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp),
                 modifier = Modifier.semantics { heading() })
-            SettingsHome(model) { if (it == "setup") model.openSetupChecklist() else page = it }
+            SettingsHome(model) { if (it == "setup") model.openSetupChecklist() else enter(it) }
         } else Column {
-            AccentLink("‹ " + stringResource(R.string.settings_nav_back), { page = "home" }, Modifier.testTag("settings-back"), fontSize = 15.sp)
+            AccentLink("‹ " + stringResource(returnLabel), ::back, Modifier.testTag("settings-back"), fontSize = 15.sp)
             Text(stringResource(pageTitle(page)), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
         }
         if (page == "night") SettingsCard(spacing = 4) {
             Text(stringResource(R.string.lake_wake_group), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.lake_wake_help), color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
-            TextButton({ page = "wake-protection" }, Modifier.heightIn(min = 48.dp).testTag("lake-guard-settings")) {
+            TextButton({ follow("wake-protection") }, Modifier.heightIn(min = 48.dp).testTag("lake-guard-settings")) {
                 Text(stringResource(R.string.wake_protection))
             }
-            TextButton({ page = "notifications" }, Modifier.heightIn(min = 48.dp).testTag("lake-alert-settings")) {
+            TextButton({ follow("notifications") }, Modifier.heightIn(min = 48.dp).testTag("lake-alert-settings")) {
                 Text(stringResource(R.string.lake_alert_actions))
             }
         }

@@ -90,8 +90,10 @@ data class CommandOutcome(val kind: OutcomeKind, val message: String,
     val origin: CommandOrigin = CommandOrigin.UNSPECIFIED,
     /** Controls may already show a confirmed value. Failure and uncertainty remain separately reportable. */
     val announceInApp: Boolean = true,
-    /** Only the exact confirmed Start or Resume already presented by Tonight. No string matching. */
-    val shownOnTonight: NightIdentity? = null) {
+    /** Only the exact confirmed Start, Resume or stage adjustment already presented by Tonight. No string matching. */
+    val shownOnTonight: NightIdentity? = null,
+    /** An app control can present this receipt in place. Never suppress a failed or uncertain result. */
+    val shownOnControls: Boolean = false) {
     val succeeded: Boolean get() = kind in setOf(OutcomeKind.CONFIRMED, OutcomeKind.ACCEPTED, OutcomeKind.LOCAL)
 }
 data class BusyState(val runningLabel: String? = null, val queuedCount: Int = 0)

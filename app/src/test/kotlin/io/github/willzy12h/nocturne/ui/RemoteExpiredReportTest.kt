@@ -64,6 +64,63 @@ class RemoteExpiredReportTest {
     } }
     @get:Rule val rules: TestRule = RuleChain.outerRule(graphs).around(fixture).around(compose)
 
+    private fun reportCool(min: Int, max: Int, age: Long = 0L) {
+        val value = data.copy(mode = Mode.COOL, minTemperature = min, maxTemperature = max, targetTemperature = max)
+        compose.runOnUiThread {
+            link.status.value = value
+            raw.value = SourcedStatus(target, value, measuredAtElapsedMs = SystemClock.elapsedRealtime() - age)
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun aHalfDegreeOnlyRangeHasTwoIndependentLabelsAndNoDuplicateMidpoint() {
+        compose.openRemote()
+        val initial = writes.get()
+        reportCool(52, 52)
+        compose.onNodeWithTag("temperature-tick-1").assertTextEquals("26°C")
+        val fixed = compose.onNodeWithContentDescription("Temperature").fetchSemanticsNode()
+        org.junit.Assert.assertFalse(androidx.compose.ui.semantics.SemanticsActions.SetProgress in fixed.config)
+
+        reportCool(51, 52)
+        val low = compose.onNodeWithTag("temperature-tick-0").assertTextEquals("25.5°C")
+        val high = compose.onNodeWithTag("temperature-tick-2").assertTextEquals("26°C")
+        compose.onNodeWithTag("temperature-tick-1").assertDoesNotExist()
+        val slider = compose.onNodeWithContentDescription("Temperature").performScrollTo().assertIsEnabled()
+        assertEquals(51f..52f, slider.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo].range)
+        org.junit.Assert.assertTrue(low.fetchSemanticsNode().boundsInRoot.right <= high.fetchSemanticsNode().boundsInRoot.left)
+        assertEquals(initial, writes.get())
+    }
+
+    @Test fun coolTileSliderAndSpokenMaximumFollowOnlyTheCurrentDeviceReport() {
+        compose.openRemote()
+        val initial = writes.get()
+        val mode = compose.onNodeWithTag("remote-mode-COOL")
+        val app = RuntimeEnvironment.getApplication() as App
+        for ((high, fahrenheit, text) in listOf(Triple(52, false, "26°C"), Triple(51, false, "25.5°C"),
+            Triple(52, true, "79°F"), Triple(51, true, "78°F"))) {
+            runBlocking { app.graph.repository.updateSettings { it.copy(fahrenheit = fahrenheit) } }
+            reportCool(38, high)
+            mode.assertIsSelected().assertTextContains("max $text")
+            val slider = compose.onNodeWithContentDescription("Temperature").performScrollTo().assertIsEnabled()
+            val config = slider.fetchSemanticsNode().config
+            val info = config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
+            assertEquals(38f..high.toFloat(), info.range)
+            assertEquals(high - 38 - 1, info.steps)
+            assertEquals(high.toFloat(), info.current, 0f)
+            val unit = if (fahrenheit) " degrees Fahrenheit" else " degrees Celsius"
+            assertEquals(text.substringBefore('°') + unit, config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription])
+            compose.onNodeWithTag("temperature-tick-2").assertTextEquals(text)
+        }
+        reportCool(38, 52, age = 60_000)
+        mode.assertIsNotSelected()
+        compose.onNodeWithTag("temperature-unavailable").assertExists()
+        compose.onNodeWithTag("remote-mode-STANDBY").assertIsEnabled()
+        reportCool(65, 70) // No intersection with the Cool range.
+        compose.onNodeWithTag("temperature-unavailable").assertExists()
+        compose.onNodeWithContentDescription("Temperature").assertDoesNotExist()
+        assertEquals(initial, writes.get())
+    }
+
     @Test fun aReadyLinkWithAnExpiredSensorReadingRevokesTheOpenPickerAndStillOffersOff() {
         compose.openRemote()
         compose.runOnUiThread { raw.value = SourcedStatus(target, data, measuredAtElapsedMs = SystemClock.elapsedRealtime()) }
@@ -95,5 +152,76 @@ class RemoteExpiredReportTest {
         shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(11))
         compose.waitForIdle()
         offTile.assertIsNotSelected().assertIsEnabled()
+    }
+
+    @Test fun aTransientGapKeepsTheIdleCoolDraftAndItsLocalTimerButCannotSubmitItOrCarryItToAnotherUnit() {
+        val off = data.copy(mode = Mode.STANDBY, remainingSeconds = 0)
+        fun report(unit: String, age: Long = 0L) {
+            compose.runOnUiThread {
+                raw.value = SourcedStatus(unit, off, measuredAtElapsedMs = SystemClock.elapsedRealtime() - age)
+            }
+            compose.waitForIdle()
+        }
+        fun tag(value: String) = compose.onNodeWithTag(value)
+        fun fan() = tag("draft-cool-fan").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo].current
+        report(target)
+        compose.navTab("Remote")
+        val baseline = fan()
+        val newFan = if (baseline == 75f) 50f else 75f
+        val before = writes.get()
+        tag("draft-cool-fan").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(newFan) }
+        assertEquals(newFan, fan())
+        tag("remote-timer").performScrollTo().performClick()
+        compose.onAllNodes(hasSetTextAction())[0].performTextReplacement("1")
+        compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("23")
+        report(target, 60_000)
+        compose.onNodeWithText("Set duration").assertIsNotEnabled()
+        tag("remote-mode-STANDBY").assertIsNotSelected()
+        report(target)
+        compose.onNodeWithText("23").assertExists()
+        compose.onNodeWithText("Set duration").assertIsEnabled().performClick()
+        assertEquals(newFan, fan())
+        report(target, 60_000)
+        report(target)
+        assertEquals(newFan, fan())
+        tag("remote-timer").performClick()
+        compose.onNodeWithText("23").assertExists()
+        val other = DeviceId.ble("00:11:22:33:44:66")
+        runBlocking { (RuntimeEnvironment.getApplication() as App).graph.repository.updateSettings { it.copy(targetDevice = other) } }
+        report(other)
+        compose.onNodeWithText("Set duration").assertDoesNotExist()
+        assertEquals(baseline, fan())
+        assertEquals(before, writes.get())
+    }
+
+    @Test fun controlDragDoesNotSubmitIntoAReplacementMode() {
+        val current = data.copy(mode = Mode.HEAT, targetTemperature = 64)
+        fun report(value: DeviceStatus) {
+            compose.runOnUiThread {
+                raw.value = SourcedStatus(target, value, measuredAtElapsedMs = SystemClock.elapsedRealtime())
+            }
+            compose.waitForIdle()
+        }
+        report(current)
+        compose.navTab("Remote")
+        val before = writes.get()
+        val fan = compose.onNodeWithContentDescription("Fan").performScrollTo().assertIsEnabled()
+        fun progress() = fan.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo].current
+        val original = progress()
+        fan.performTouchInput { down(center); moveTo(androidx.compose.ui.geometry.Offset(width * .79f, center.y)) }
+        try {
+            val dragged = progress()
+            org.junit.Assert.assertTrue("Moved the real thumb", kotlin.math.abs(original - dragged) > 5f)
+            report(current.copy(fanStep = 2))
+            assertEquals(dragged, progress(), .001f)
+            report(current.copy(mode = Mode.DRY, targetTemperature = 52, minTemperature = 40, maxTemperature = 62, fanStep = 3))
+            compose.onNodeWithTag("remote-mode-DRY").assertIsSelected()
+        } finally {
+            compose.onRoot().performTouchInput { up() }
+        }
+        compose.waitForIdle()
+        assertEquals(20f, progress(), .001f)
+        assertEquals("No write from a gesture on another mode", before, writes.get())
     }
 }

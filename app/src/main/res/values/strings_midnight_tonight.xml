@@ -12,5 +12,4 @@
     <string name="midnight_show_recap">Show Morning recap</string>
     <string name="midnight_hide_recap">Hide Morning recap</string>
     <string name="midnight_report_gap">Report gap</string>
-    <string name="midnight_planned_now">Planned now · %1$s</string>
 </resources>

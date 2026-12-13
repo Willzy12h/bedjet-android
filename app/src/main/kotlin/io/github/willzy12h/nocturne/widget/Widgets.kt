@@ -68,7 +68,6 @@ import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.night.CommandRequest
 import io.github.willzy12h.nocturne.night.NightActions.Command
 import io.github.willzy12h.nocturne.night.compactBoostLabel
-import io.github.willzy12h.nocturne.ui.BoostColor
 import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.MainActivity
 import io.github.willzy12h.nocturne.ui.PaletteTokens
@@ -202,7 +201,7 @@ internal fun widgetClock(context: Context, atMs: Long): String {
 internal fun studioWidgetInk(tokens: PaletteTokens, command: Command?, preset: ActionPreset?): Color =
     when (command) {
         Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING -> tokens.bad
-        Command.BOOST -> if (tokens.dark) Color(0xFFFFBE80) else BoostColor
+        Command.BOOST -> tokens.modeTileInk(null)
         else -> preset?.let {
             if (tokens == Palette.MIDNIGHT_INK.tokens) tokens.modeTileInk(it.mode)
             else tokens.stepColor(it.mode, it.temperature)
@@ -223,17 +222,25 @@ private fun iconOf(action: WidgetAction, request: CommandRequest): Int = when (a
 private fun widgetUnconfirmed(context: Context, active: ActiveNight) =
     widgetPhaseText(context, active).title == context.getString(R.string.widget_phase_unknown)
 
-/** The live report from the chosen BedJet only; the widget never asks for a connection. */
-private fun widgetReport(context: Context): DeviceStatus? {
-    val settings = context.graph.repository.settings.value
-    return context.graph.link.latestSourcedStatus()?.takeIf { it.isFrom(settings.deviceId()) }?.status
+/** A removed pin can only open its own configuration, never a different start command. */
+private fun editMissingProfile(context: Context, id: GlanceId): Intent {
+    val widget = androidx.glance.appwidget.GlanceAppWidgetManager(context).getAppWidgetId(id)
+    return Intent(context, SingleActionConfigActivity::class.java)
+        .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
+        .setData(android.net.Uri.Builder().scheme("nocturne").authority("configure-pin").appendPath(widget.toString()).build())
 }
 
 private fun control(context: Context, action: WidgetAction, kind: String, id: GlanceId, prefs: Preferences,
-    active: ActiveNight?, report: DeviceStatus?, link: WidgetLinkState = WidgetLinkState.AWAKE): Control {
+    active: ActiveNight?, reading: WidgetReading, link: WidgetLinkState): Control {
+    val report = reading.fresh
     val settings = context.graph.repository.settings.value
     val words = Format.Words { res, args -> context.getString(res, *args) }
     if (action.command == null) {
+        if (action.key.startsWith(PROFILE_PREFIX)) {
+            return Control(action, actionStartActivity(editMissingProfile(context, id)), { it.accent },
+                R.drawable.ic_nc_moon, detail = null, short = null, running = false, sending = false,
+                description = action.label, brief = context.getString(R.string.lake_reconfigure_pin))
+        }
         val presetId = customPresetId(action.key)
         val preset = settings.customPresets.firstOrNull { it.id == presetId && it.problem() == null }
         return Control(action, actionStartActivity(editPresetsIntent(context, presetId)), { it.accent },
@@ -253,7 +260,8 @@ private fun control(context: Context, action: WidgetAction, kind: String, id: Gl
         widgetNeedsConfirmation(request, active) -> actionStartActivity(WidgetConfirmationActivity.intent(context, request, id, kind))
         else -> actionRunCallback<WidgetActionCallback>(widgetParameters(request, kind))
     }
-    val current = action.profileId != null && active?.profileId == action.profileId
+    val matches = action.profileId != null && active?.profileId == action.profileId
+    val current = matches && reading.step?.usesFan == true
     val detail = when {
         asleep -> context.getString(when (link) {
             WidgetLinkState.CONNECTING -> R.string.widget_connecting_short
@@ -262,6 +270,7 @@ private fun control(context: Context, action: WidgetAction, kind: String, id: Gl
         })
         active != null && action.command == Command.START_NIGHT && widgetUnconfirmed(context, active) -> context.getString(R.string.widget_phase_unknown)
         current -> context.getString(R.string.widget_profile_running)
+        matches -> context.getString(if (reading.step == Mode.WAIT) R.string.tonight_planned_pause else R.string.widget_phase_unknown)
         action.command == Command.BOOST -> (settings.boostMinutes - 10).let {
             if (it > 0) context.getString(R.string.boost_tile_detail, it) else context.getString(R.string.boost_tile_turbo_only) }
         action.command == Command.OFF -> null
@@ -290,8 +299,11 @@ private fun control(context: Context, action: WidgetAction, kind: String, id: Gl
         asleep -> context.getString(R.string.widget_asleep_control_description, action.label)
         link != WidgetLinkState.AWAKE && action.command != Command.STOP_TRACKING -> context.getString(R.string.widget_asleep_off_description, base)
         sending -> context.getString(R.string.widget_control_sending, base)
+        running && action.command == Command.OFF -> context.getString(R.string.widget_status_description, base,
+            context.getString(R.string.tonight_running_bedjet_off))
         running -> context.getString(R.string.widget_control_running, base)
         current -> context.getString(R.string.widget_control_current, base)
+        matches && detail != null -> context.getString(R.string.widget_status_description, base, detail)
         else -> base
     }
     // A narrow button names Start tonight by its verb and a profile by its first word; the spoken description keeps
@@ -320,8 +332,15 @@ private fun labelWidthDp(context: Context, text: String, bold: Boolean = true): 
     return paint.measureText(text) / metrics.density * 1.05f
 }
 
-/** The green of a running night's dot, as on the Tonight screen. */
-private val RunningGreen = Color(0xFF3DDC84)
+/** Keep the mode stripe unchanged. Only the foreground needs to contrast against the tinted tile. */
+private fun Control.face(tokens: PaletteTokens, level: TintLevel): Color =
+    if (asleep) Asleep.tile(tokens) else tokens.tint(stripe(tokens), level).compositeOver(tokens.surface.compositeOver(tokens.ground))
+
+private fun Control.glyph(tokens: PaletteTokens, level: TintLevel): Color =
+    if (asleep) tokens.ink3 else tokens.visible(stripe(tokens), face(tokens, level))
+
+/** The running dot keeps Tonight's green on dark surfaces. A light surface needs a deeper green. */
+private fun PaletteTokens.runningInk(behind: Color) = visible(if (dark) Color(0xFF3DDC84) else connected, behind)
 
 /**
  * One preset button: the mode's stripe and tint, its name, and its detail when the tile is tall enough. A long name
@@ -332,8 +351,8 @@ private fun Tile(context: Context, control: Control, widthDp: Float, heightDp: F
     settings: Settings, at: java.time.ZonedDateTime) {
     val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
     val level = if (control.running || control.sending || control.current) TintLevel.ON else TintLevel.TILE
-    val tint = widgetColor(settings, at) { if (control.asleep) Asleep.tile(it)
-        else it.tint(control.stripe(it), level).compositeOver(it.surface.compositeOver(it.ground)) }
+    val tint = widgetColor(settings, at) { control.face(it, level) }
+    val glyph = widgetColor(settings, at) { control.glyph(it, level) }
     val stripe = widgetColor(settings, at, control.stripe)
     val marked = control.running || control.sending || control.current
     val compact = widthDp < 80f
@@ -351,9 +370,9 @@ private fun Tile(context: Context, control: Control, widthDp: Float, heightDp: F
     val dotted = marked && labelWidthDp(context, if (wraps) words.maxBy { labelWidthDp(context, it) } else label) <= room - 14f
     val dot = when {
         !dotted -> null
-        control.sending -> widgetColor(settings, at) { it.warn }
-        control.current -> ColorProvider(RunningGreen)
-        control.running -> stripe
+        control.sending -> widgetColor(settings, at) { it.visible(it.warn, control.face(it, level)) }
+        control.current -> widgetColor(settings, at) { it.runningInk(control.face(it, level)) }
+        control.running -> glyph
         else -> null
     }
     val outer = modifier.cornerRadius(14.dp).clickable(control.click).semantics { contentDescription = control.description }
@@ -374,7 +393,7 @@ private fun Tile(context: Context, control: Control, widthDp: Float, heightDp: F
             maxOf(labelWidthDp(context, label), detail?.let { labelWidthDp(context, it, bold = false) } ?: 0f) + 24f <= room
         ) Column(GlanceModifier.fillMaxHeight().padding(top = if (tall) 10.dp else 0.dp, end = 6.dp),
             verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically) {
-            Image(ImageProvider(control.icon), null, GlanceModifier.size(18.dp), colorFilter = ColorFilter.tint(stripe))
+            Image(ImageProvider(control.icon), null, GlanceModifier.size(18.dp), colorFilter = ColorFilter.tint(glyph))
         } else if (dot != null) Column(GlanceModifier.fillMaxHeight().padding(top = if (tall) 12.dp else 0.dp, end = 8.dp),
             verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically) { Dot(dot, 10.dp) }
     }
@@ -431,12 +450,12 @@ internal fun widgetReadAge(context: Context, long: Boolean): String? {
 /** Tonight at a glance: the running night and its wake, else tonight's profile and when it starts by itself. */
 private data class NightSummary(val name: String, val running: Boolean, val time: String)
 
-private fun nightSummary(context: Context, active: ActiveNight?, runtime: io.github.willzy12h.nocturne.night.RuntimeState): NightSummary? {
+private fun nightSummary(context: Context, active: ActiveNight?, reading: WidgetReading, runtime: io.github.willzy12h.nocturne.night.RuntimeState): NightSummary? {
     val graph = context.graph
     if (active != null) {
         val name = active.profile?.name ?: graph.repository.profile(active.profileId)?.name
             ?: context.getString(R.string.feature_deleted_profile)
-        return NightSummary(name, true, widgetWakeShort(context, active, runtime))
+        return NightSummary(name, reading.step?.usesFan == true, widgetWakeShort(context, active, runtime))
     }
     val planned = runCatching { io.github.willzy12h.nocturne.platform.AutoStartSchedule.next(graph) }.getOrNull()
     val profile = planned?.profile ?: graph.repository.tonightsProfile() ?: return null
@@ -447,15 +466,16 @@ private fun nightSummary(context: Context, active: ActiveNight?, runtime: io.git
 
 /** Room temperature, the BedJet's status and when it was read; tapping it opens Nocturne. */
 @Composable
-private fun Header(context: Context, prefs: Preferences, report: DeviceStatus?, active: ActiveNight?, layout: ControlsLayout,
+private fun Header(context: Context, prefs: Preferences, reading: WidgetReading, active: ActiveNight?, layout: ControlsLayout,
     night: NightSummary?, modifier: GlanceModifier, settings: Settings, at: java.time.ZonedDateTime) {
     val words = Format.Words { res, args -> context.getString(res, *args) }
+    val report = reading.last
     val temperature = report?.let { Format.temp(it.ambientTemperature, settings.fahrenheit, words) }
         ?: context.getString(R.string.widget_temperature_unknown_short)
     val style = layout.header
     val (status, statusDescription) = statusLine(context, prefs, report, active, withNight = style == HeaderStyle.STACKED)
     val sending = WidgetFeedback.visible(context, prefs)?.state == WidgetFeedbackState.PENDING
-    val running = report != null && report.mode != Mode.STANDBY
+    val running = reading.fresh?.mode?.usesFan == true
     val age = report?.let { widgetReadAge(context, long = style == HeaderStyle.WIDE && layout.columns >= 3) }
     val open = actionStartActivity(Intent(context, MainActivity::class.java))
     val description = context.getString(R.string.widget_header_description,
@@ -467,7 +487,8 @@ private fun Header(context: Context, prefs: Preferences, report: DeviceStatus?, 
     @Composable fun Status(modifier: GlanceModifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (sending || running) {
             Dot(widgetColor(settings, at) { tokens ->
-                if (sending) tokens.warn else report?.let { tokens.stepColor(it.mode, it.targetTemperature) } ?: tokens.accent })
+                val ink = if (sending) tokens.warn else report?.let { tokens.stepColor(it.mode, it.targetTemperature) } ?: tokens.accent
+                    tokens.visible(ink, tokens.ground) })
             Spacer(GlanceModifier.width(6.dp))
         }
         Text(status, GlanceModifier.defaultWeight(), maxLines = 1,
@@ -533,7 +554,7 @@ private fun Header(context: Context, prefs: Preferences, report: DeviceStatus?, 
             Spacer(GlanceModifier.width(12.dp))
             Column(GlanceModifier.defaultWeight()) {
                 Status(GlanceModifier.fillMaxWidth())
-                if (night != null) Text(if (night.running) night.name else context.getString(R.string.widget_night_line, night.name, night.time),
+                if (night != null) Text(if (active != null) night.name else context.getString(R.string.widget_night_line, night.name, night.time),
                     maxLines = 1, style = quiet)
             }
         }
@@ -560,7 +581,9 @@ private fun StageLabel(context: Context, night: ActiveNight, width: Float, compa
 private fun NightCardView(context: Context, kind: NightCard, night: NightSummary, active: ActiveNight?, widthDp: Float,
     modifier: GlanceModifier, settings: Settings, at: java.time.ZonedDateTime) {
     val surface = widgetColor(settings, at) { it.surface.compositeOver(it.ground) }
-    val dot = if (night.running) ColorProvider(RunningGreen) else widgetColor(settings, at) { it.accent }
+    val dot = widgetColor(settings, at) {
+        if (night.running) it.runningInk(it.surface.compositeOver(it.ground)) else it.accent
+    }
     val strong = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     val quiet = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 16.sp)
     val card = modifier.cornerRadius(14.dp).background(surface).padding(horizontal = 10.dp)
@@ -863,19 +886,19 @@ class QuickControlsWidget : GlanceAppWidget() {
             // recomposes when observed state changes. Status triggers a fresh read of the owner's uncertainty; the
             // link and read time come from WidgetLink, which is not Compose state itself.
             key(ownerStatus, linkChanges, observed, profiles) {
-                val report = widgetReport(context)
                 val keys = controlKeys(context, prefs[KEY_PRESETS])
                 val remoteSize = size.width.value >= 200f && size.height.value >= 270f
                 val gridKeys = if (remoteSize) keys + "LONG_HEAT" else keys
                 val link = widgetLink(context)
+                val reading = widgetReading(context, active, link)
                 val asleep = link != WidgetLinkState.AWAKE
                 val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
                 val phaseHeight = if (remoteSize && active != null && !asleep) 21f * scale else 0f
                 val layout = ControlsLayout.of(size.width.value,
                     size.height.value - (if (remoteSize) 62f else 0f) - phaseHeight, scale,
                     active != null, gridKeys.size, prefs[KEY_LAYOUT] == LAYOUT_SIX, remote = remoteSize)
-                val night = nightSummary(context, active, runtime)
-                fun controlFor(key: String) = widgetPreset(context, key)?.let { control(context, it, WidgetActionCallback.QUICK, id, prefs, active, report, link) }
+                val night = nightSummary(context, active, reading, runtime)
+                fun controlFor(key: String) = widgetPreset(context, key)?.let { control(context, it, WidgetActionCallback.QUICK, id, prefs, active, reading, link) }
                 // Asleep, the reconnect card takes the night card's place.
                 val cardShown = layout.card != NightCard.NONE && (asleep || night != null)
                 // Preserve a 48 dp touch target in short launcher placements before spending height on padding.
@@ -888,7 +911,7 @@ class QuickControlsWidget : GlanceAppWidget() {
                             val wide = size.width.value >= 280f
                             if (asleep) AsleepHeader(context, link, short = !wide, stacked = !wide, prompt = wide, pill = false,
                                 heightDp = availableHeight, modifier = GlanceModifier.defaultWeight(), settings = settings, at = at)
-                            else Header(context, prefs, report, active, layout.copy(header = HeaderStyle.STACKED), night,
+                            else Header(context, prefs, reading, active, layout.copy(header = HeaderStyle.STACKED), night,
                                 GlanceModifier.defaultWeight(), settings, at)
                             Spacer(GlanceModifier.width(ControlsLayout.GAP.dp))
                             val offHeight = minOf(ControlsLayout.TILE, availableHeight)
@@ -898,7 +921,7 @@ class QuickControlsWidget : GlanceAppWidget() {
                             if (asleep) AsleepHeader(context, link, short = size.width.value < 200f, stacked = false, prompt = false,
                                 pill = layout.columns >= 3 && !cardShown, heightDp = layout.headerDp,
                                 modifier = GlanceModifier.fillMaxWidth().height(layout.headerDp.dp), settings = settings, at = at)
-                            else Header(context, prefs, report, active, layout, night,
+                            else Header(context, prefs, reading, active, layout, night,
                                 GlanceModifier.fillMaxWidth().height(layout.headerDp.dp), settings, at)
                             Spacer(GlanceModifier.height(ControlsLayout.GAP.dp))
                             if (cardShown) {
@@ -912,7 +935,7 @@ class QuickControlsWidget : GlanceAppWidget() {
                             if (phaseHeight > 0 && layout.card != NightCard.TIMELINE)
                                 active?.let { StageLabel(context, it, size.width.value - 2 * layout.padding) }
                             if (remoteSize) {
-                                FanRow(context, report.takeIf { !asleep && active?.trackingManual != false },
+                                FanRow(context, reading.fresh.takeIf { !asleep && active?.trackingManual != false },
                                     settings.deviceId(), runtime.generation)
                                 Spacer(GlanceModifier.height(ControlsLayout.GAP.dp))
                             }
@@ -965,6 +988,9 @@ class QuickControlsReceiver : GlanceAppWidgetReceiver() {
 internal fun tileAction(context: Context, prefs: Preferences): WidgetAction {
     prefs[SingleActionWidget.KEY_PRESET]?.let { key ->
         widgetPreset(context, key)?.let { return it }
+        if (key.startsWith(PROFILE_PREFIX)) {
+            return WidgetAction(context.getString(R.string.feature_deleted_profile), command = null, key = key)
+        }
         if (key.startsWith(CUSTOM_PRESET_PREFIX)) {
             return WidgetAction(context.getString(R.string.widget_preset_unavailable), command = null, key = key)
         }
@@ -993,11 +1019,12 @@ class SingleActionWidget : GlanceAppWidget() {
             // Read every value so a running widget redraws when it changes (see QuickControlsWidget).
             key(ownerStatus, linkChanges, observed, profiles, runtime) {
                 val link = widgetLink(context)
-                val control = control(context, tileAction(context, prefs), WidgetActionCallback.SINGLE, id, prefs, active, widgetReport(context), link)
+                val reading = widgetReading(context, active, link)
+                val control = control(context, tileAction(context, prefs), WidgetActionCallback.SINGLE, id, prefs, active, reading, link)
                 val large = context.resources.configuration.fontScale > 1.3f
                 val level = if (control.running || control.sending) TintLevel.ON else TintLevel.TILE
-                val tint = widgetColor(settings, at) { if (control.asleep) Asleep.tile(it)
-                    else it.tint(control.stripe(it), level).compositeOver(it.surface.compositeOver(it.ground)) }
+                val tint = widgetColor(settings, at) { control.face(it, level) }
+                val glyph = widgetColor(settings, at) { control.glyph(it, level) }
                 val stripe = widgetColor(settings, at, control.stripe)
                 val words = 21f * context.resources.configuration.fontScale
                 val showIcon = !large && size.height.value - 16f >= 20f + 2 * words
@@ -1015,11 +1042,13 @@ class SingleActionWidget : GlanceAppWidget() {
                                 verticalAlignment = Alignment.CenterVertically) {
                                 if (showIcon) Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Image(ImageProvider(control.icon), null, GlanceModifier.size(20.dp),
-                                        colorFilter = ColorFilter.tint(if (control.asleep) widgetColor(settings, at) { it.ink3 } else stripe))
+                                        colorFilter = ColorFilter.tint(glyph))
                                     Spacer(GlanceModifier.defaultWeight())
                                     if (control.moon) Image(ImageProvider(R.drawable.ic_nc_moon), null, GlanceModifier.size(16.dp),
                                         colorFilter = ColorFilter.tint(widgetColor(settings, at) { if (control.asleep) it.ink3 else it.ink2 }))
-                                    else if (control.running || control.sending) Dot(if (control.sending) widgetColor(settings, at) { it.warn } else stripe)
+                                    else if (control.running || control.sending) Dot(if (control.sending) widgetColor(settings, at) {
+                                        it.visible(it.warn, control.face(it, level))
+                                    } else glyph)
                                 }
                                 Text(if (labelWidthDp(context, control.action.label) <= size.width.value - 20f) control.action.label
                                     else control.brief, maxLines = 1,
@@ -1027,7 +1056,7 @@ class SingleActionWidget : GlanceAppWidget() {
                                         fontSize = 16.sp, fontWeight = FontWeight.Bold))
                                 if (showDetail) Text(if (control.sending) context.getString(R.string.widget_tile_sending) else detail.orEmpty(),
                                     maxLines = 1, style = TextStyle(fontSize = 16.sp, color = if (control.sending)
-                                        widgetColor(settings, at) { it.readableText(it.warn, it.tint(control.stripe(it), level).compositeOver(it.surface.compositeOver(it.ground))) }
+                                        widgetColor(settings, at) { it.readableText(it.warn, control.face(it, level)) }
                                         else GlanceTheme.colors.onSurfaceVariant))
                             }
                         }

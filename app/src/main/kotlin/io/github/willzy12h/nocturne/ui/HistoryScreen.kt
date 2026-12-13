@@ -87,19 +87,22 @@ import java.time.format.DateTimeFormatter
 /**
  * The Sleep page under Settings. The range switch stays at the top; below it the sections (trend, the chosen
  * night, its figures, comparisons, the stage timeline and the saved nights) can be held and dragged into any order.
- * [onBack] returns to the Settings list; [onOpenPage] opens another Settings page, such as Health.
+ * [onBack] returns to the originating page; [onOpenPage] opens another Settings page, such as Health.
  */
 @Composable
-fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)? = null, onOpenPage: (String) -> Unit = {}) {
+fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)? = null, onOpenPage: (String) -> Unit = {},
+    returnLabel: Int = R.string.settings_nav_back) {
     var retention by rememberSaveable { mutableStateOf(false) }
-    if (retention) {
-        SleepHistorySettings(model, modifier, onBack = { retention = false }, onOpenHealth = { onOpenPage("health") })
-        return
-    }
+    val listState = rememberLazyListState()
+    androidx.activity.compose.BackHandler(enabled = retention) { retention = false }
     val settings by model.settings.collectAsStateWithLifecycle()
     val tokens = paletteTokens
     val range = settings.normalisedSleepRange()
     val data = rememberSleepDays(model, range, comparisonDays = SleepInsights.RECENT_NIGHTS)
+    if (retention) {
+        SleepHistorySettings(model, modifier, onBack = { retention = false }, onOpenHealth = { onOpenPage("health") })
+        return
+    }
     val now = model.now()
     val zone = now.zone
     val today = now.toLocalDate()
@@ -128,7 +131,6 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
             else -> true
         }
     }
-    val listState = rememberLazyListState()
     val reorder = remember { ProfileReorder() }
     val spacingPx = with(LocalDensity.current) { 12.dp.toPx() }
     val latestAvailable by rememberUpdatedState(available)
@@ -153,7 +155,7 @@ fun HistoryScreen(model: AppViewModel, modifier: Modifier, onBack: (() -> Unit)?
     val pinned = configuration.fontScale < 1.5f && configuration.screenHeightDp >= 600
     val header: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            onBack?.let { AccentLink("‹ " + stringResource(R.string.settings_nav_back), it, Modifier.testTag("settings-back"), fontSize = 15.sp) }
+            onBack?.let { AccentLink("‹ " + stringResource(returnLabel), it, Modifier.testTag("settings-back"), fontSize = 15.sp) }
             Text(stringResource(R.string.history_title), color = tokens.ink, style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.semantics { heading() })
             Segmented(SLEEP_RANGES.map { it to rangeNames.getValue(it) }, range, Modifier.fillMaxWidth(), tag = "sleep-range") { days ->

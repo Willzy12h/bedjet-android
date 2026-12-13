@@ -7,6 +7,8 @@ import io.github.willzy12h.nocturne.night.OutcomeKind
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.plan.WakeProtection
 import io.github.willzy12h.nocturne.core.protocol.Mode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -36,7 +38,7 @@ class QuietLakeRoundTripTest {
 
     @Test fun editingOnePlannedTargetDoesNotSaveTheProfileOrStartAnything() {
         val before = ui.graph.repository.profiles.value
-        ui.compose.onNodeWithTag("tonight-detail-toggle").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("stage-select-1").performScrollTo().performClick()
         val slider = ui.compose.onNodeWithTag("stage-temp-1").performScrollTo()
         val info = slider.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
         val next = if (info.current == info.range.endInclusive) info.current - 1 else info.current + 1
@@ -44,7 +46,8 @@ class QuietLakeRoundTripTest {
         ui.waitUntil { ui.model.settings.value.tonightStageFans?.temperatures?.get(0) == next.toInt() }
         assertEquals(before, ui.graph.repository.profiles.value)
         assertNull(ui.graph.repository.activeNight.value)
-        ui.compose.onNodeWithTag("lake-edit-saved").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("stage-open").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("lake-edit-saved-preview").performScrollTo().performClick()
         ui.compose.onNodeWithTag("editor-timing").assertExists()
     }
 
@@ -88,7 +91,7 @@ class QuietLakeRoundTripTest {
         ui.compose.onNodeWithTag("tonight-start").performScrollTo().performTouchInput { click() }
         ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
         val before = requireNotNull(repo.activeNight.value)
-        ui.compose.onNodeWithTag("tonight-detail-toggle").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("stage-select-1").performScrollTo().performClick()
         val slider = ui.compose.onNodeWithTag("stage-temp-1").performScrollTo().assertIsEnabled()
         val range = slider.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo]
         val next = if (range.current == range.range.endInclusive) range.current - 1 else range.current + 1
@@ -102,6 +105,73 @@ class QuietLakeRoundTripTest {
         assertEquals(next.toInt(), ui.graph.link.latestSourcedStatus()?.status?.targetTemperature)
         assertEquals(saved, repo.profiles.value)
         assertTrue(after.wakeLocked)
+    }
+
+    @Test fun aShortNoticeCannotHideOrInterceptStopTracking() {
+        val c = ui.compose
+        val active = ui.graph.repository.activeNight
+        c.onNodeWithTag("tonight-start").performTouchInput { click() }
+        ui.waitUntil { active.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        c.mainClock.advanceTimeBy(300)
+        val started = requireNotNull(active.value)
+        val stop = c.onNode(hasText(ui.s(R.string.runtime_command_stop_tracking)) and hasClickAction())
+        fun fixed() = listOf("tonight-hero", "tonight-end-night", "night-bar").map { c.onNodeWithTag(it).getUnclippedBoundsInRoot() }
+        val original = fixed()
+        val message = ui.s(R.string.checkin_saved_message)
+        c.runOnIdle { ui.model.report(CommandOutcome(OutcomeKind.LOCAL, message)) }
+        ui.waitUntil { c.onAllNodesWithText(message).fetchSemanticsNodes().isNotEmpty() }
+        c.mainClock.advanceTimeBy(300)
+        ui.renderPendingFrames()
+        val notice = c.onNodeWithTag("feedback-bubble").assertIsDisplayed()
+        val pill = notice.fetchSemanticsNode().boundsInRoot
+        val before = stop.fetchSemanticsNode().boundsInRoot
+        ui.capture("short-notice")
+        assertEquals("A message must not change the layout of the running plan", original, fixed())
+        val content = c.onNodeWithTag("tonight-content").fetchSemanticsNode().boundsInRoot
+        assertTrue("The scroll viewport $content should end above the notice $pill", content.bottom <= pill.top)
+        assertFalse("A short notice $pill covers Stop tracking $before", before.overlaps(pill))
+        val fullHeight = stop.fetchSemanticsNode().size.height
+        assertTrue("The reference layout must keep the full Stop tracking outline in view before scrolling",
+            before.height >= fullHeight - 1)
+        stop.performScrollTo().assertIsDisplayed()
+        val action = stop.fetchSemanticsNode()
+        val scale = action.layoutInfo.density.density
+        val visible = action.boundsInRoot
+        assertTrue("Show the entire target above the notice: $visible vs $pill",
+            visible.height >= 48f * scale - 1 && visible.bottom <= pill.top)
+        val dismiss = c.onNode(hasText(message) and hasClickAction()).fetchSemanticsNode().touchBoundsInRoot
+        assertTrue("The short dismiss target should be at least 48 dp", dismiss.height >= 48f * scale - 1)
+        assertFalse("Notice and recovery taps must be independent", action.touchBoundsInRoot.overlaps(dismiss))
+        ui.capture("notice-after-scroll")
+        // Use the edge closest to the notice. Never dismiss the notice to reach this button.
+        c.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(visible.center.x, visible.bottom - scale)) }
+        c.onNode(hasText(ui.s(R.string.recovery_stop_tracking_title)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        assertEquals(started.recordId, active.value?.recordId)
+    }
+
+    @Test fun feedbackStaysBelowTheProfileListAndWeeklySchedule() {
+        val c = ui.compose
+        ui.tab("Profiles")
+        val choices = listOf(R.string.stage_equal_width, R.string.stage_duration_width).map {
+            val node = c.onNode(hasText(ui.s(it)) and hasClickAction()).fetchSemanticsNode()
+            val d = node.layoutInfo.density.density
+            node.touchBoundsInRoot.also { bounds -> assertTrue("Profile scale target: $bounds", bounds.height >= 48f * d - 1) }
+        }
+        assertFalse(choices.first().overlaps(choices.last()))
+        val message = ui.snackbar()
+        fun clear(label: String) {
+            val bottom = c.onNodeWithTag("feedback-bubble").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            val vertical = SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+            val list = c.onNode(vertical).fetchSemanticsNode().boundsInRoot
+            assertTrue("$label must scroll above the message: $list vs $bottom", list.bottom <= bottom)
+            c.onNodeWithText(message).assertIsDisplayed()
+        }
+        clear("Profiles")
+        c.onNodeWithTag("profiles-weekly-schedule").performTouchInput { click() }
+        c.onNodeWithTag("weekly-back").assertIsDisplayed()
+        clear("Weekly schedule")
+        c.onNodeWithTag("weekly-automatic").performScrollTo().assertIsDisplayed()
+        c.onNodeWithText(message).assertIsDisplayed()
     }
 
     @Test fun guardedStartEndResumeKeepsTheCapturedWake() {
@@ -141,14 +211,15 @@ class QuietLakeRoundTripTest {
         assertEquals(Mode.STANDBY, graph.link.status.value?.mode)
         ui.compose.runOnIdle { runBlocking { repo.updateSettings { it.clearWakeOverride() } } }
         ui.renderPendingFrames()
-        ui.compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(expectedWake.atZone(graph.now().zone)))
+        ui.compose.onNodeWithTag("tonight-resume").assertTextContains(Format.clock(expectedWake.atZone(graph.now().zone)))
+        ui.compose.onNodeWithTag("tonight-start").assertTextEquals(ui.s(R.string.quiet_confirm_wake))
         ui.compose.mainClock.advanceTimeBy(500)
         ui.compose.onNode(started).assertDoesNotExist()
         ui.compose.onNodeWithText(ui.s(R.string.lake_stopped)).assertIsDisplayed()
-        ui.compose.onNodeWithText(ui.s(R.string.tonight_running_off_confirmed)).assertIsDisplayed()
+        ui.compose.onNodeWithText(ui.s(R.string.tonight_running_off_confirmed)).assertDoesNotExist()
         ui.compose.onNodeWithText(ui.s(R.string.tonight_running_night_ended)).assertDoesNotExist()
         ui.capture("night-stopped")
-        tap("dismiss-off-receipt")
+        ui.compose.onNodeWithText(ui.s(R.string.runtime_off)).assertDoesNotExist()
         ui.compose.onNodeWithTag("tonight-off-confirmed").assertDoesNotExist()
         assertNotNull(repo.runtime.value.resumeOffer)
         assertEquals(Mode.STANDBY, graph.link.status.value?.mode)
@@ -160,6 +231,140 @@ class QuietLakeRoundTripTest {
         assertRunning()
         ui.compose.onNode(hasText("Resumed the rest of", substring = true)).assertDoesNotExist()
         ui.capture("night-resumed")
+    }
+
+    @Test fun queuedStartKeepsItsGeometryUntilConfirmationAndResumeKeepsTheOriginalWake() {
+        val graph = ui.graph
+        val repo = graph.repository
+        val c = ui.compose
+        val originalWake = graph.now().plusHours(8)
+        val originalProfiles = repo.profiles.value
+        val frames = mutableMapOf<String, List<androidx.compose.ui.unit.DpRect>>()
+        fun tag(id: String) = c.onNodeWithTag(id)
+        fun sample(state: String, primary: String) {
+            ui.renderPendingFrames()
+            val rects = listOf("tonight-hero", primary, "night-bar").map { tag(it).getUnclippedBoundsInRoot() }
+            println("Lake geometry $state $rects")
+            frames[state] = rects
+            ui.capture("sequence-$state")
+        }
+        sample("ready", "tonight-start")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = graph.scope.launch { graph.actions.exclusive { entered.complete(Unit); release.await() } }
+        try {
+            ui.waitUntil { entered.isCompleted }
+            tag("tonight-start").performTouchInput { click() }
+            ui.waitUntil { graph.actions.busy.value.queuedCount > 0 }
+            sample("queued", "tonight-start")
+            c.onNodeWithText(ui.s(R.string.lake_running)).assertDoesNotExist()
+            assertNull(repo.activeNight.value)
+        } finally {
+            release.complete(Unit)
+            ui.waitUntil { holder.isCompleted }
+        }
+        ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        sample("running", "tonight-end-night")
+        graph.clock = Clock.offset(graph.clock, Duration.ofSeconds(93))
+        tag("tonight-end-night").performTouchInput { click() }
+        c.onNode(hasText(ui.s(R.string.guard_confirm)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        ui.waitUntil { repo.activeNight.value == null && repo.runtime.value.resumeOffer != null && !ui.model.busy.value }
+        val offer = requireNotNull(repo.runtime.value.resumeOffer)
+        val nextWake = originalWake.plusMinutes(90)
+        c.runOnIdle { runBlocking { repo.updateSettings { it.setWakeOverride(nextWake, graph.now()) } } }
+        sample("stopped", "tonight-start")
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(nextWake))
+        tag("tonight-off-confirmed").assertDoesNotExist()
+        tag("tonight-set").assertIsDisplayed()
+        tag("tonight-start").assertTextEquals(ui.s(R.string.tonight_start_now))
+        assertEquals(offer, repo.runtime.value.resumeOffer)
+        tag("tonight-resume").performTouchInput { click() }
+        ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        sample("resumed", "tonight-end-night")
+        assertEquals(originalWake.toInstant(), ZonedDateTime.parse(repo.activeNight.value?.wakeAt).toInstant())
+        assertEquals(originalProfiles, repo.profiles.value)
+        val initial = frames.getValue("ready")
+        frames.forEach { (name, bounds) ->
+            bounds.forEachIndexed { index, r ->
+                val expected = initial[index]
+                assertEquals("$name row $index top", expected.top.value, r.top.value, 1f)
+                assertEquals("$name row $index left", expected.left.value, r.left.value, 1f)
+                assertEquals("$name row $index width", expected.right.value, r.right.value, 1f)
+                if (index != 2) assertEquals("$name row $index bottom", expected.bottom.value, r.bottom.value, 1f)
+            }
+        }
+    }
+
+    @Test fun stopThenCancelAndChooseADifferentWakeInTheNativePickerForANewNight() {
+        val graph = ui.graph
+        val c = ui.compose
+        val repo = graph.repository
+        fun tap(tag: String) = c.onNodeWithTag(tag).performScrollTo().performTouchInput { click() }
+        fun confirmed() = ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        val first = graph.now().plusHours(8).withMinute(15)
+        c.runOnIdle { runBlocking { repo.updateSettings { it.setWakeOverride(first, graph.now()) } } }
+        ui.renderPendingFrames()
+        tap("tonight-start")
+        confirmed()
+        graph.clock = Clock.offset(graph.clock, Duration.ofSeconds(92))
+        tap("tonight-end-night")
+        c.onNode(hasText(ui.s(R.string.guard_confirm)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        ui.waitUntil { repo.activeNight.value == null && repo.runtime.value.resumeOffer != null && !ui.model.busy.value }
+        val offer = requireNotNull(repo.runtime.value.resumeOffer)
+        tap("tonight-set") // Clear the one-night override, not the retained offer.
+        ui.waitUntil { repo.settings.value.resolveWakeOverride(graph.now()) == null }
+        for (positive in listOf(false, true)) {
+            tap("tonight-set")
+            c.onNodeWithText(ui.s(R.string.wake_exact_time)).performClick()
+            val picker = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.TimePickerDialog
+            c.runOnUiThread {
+                picker.updateTime(8, 45)
+                picker.getButton(if (positive) android.content.DialogInterface.BUTTON_POSITIVE
+                    else android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+            }
+            ui.renderPendingFrames()
+            assertEquals(offer, repo.runtime.value.resumeOffer)
+            if (!positive) assertNull(repo.settings.value.resolveWakeOverride(graph.now()))
+        }
+        val next = first.withHour(8).withMinute(45)
+        ui.waitUntil { repo.settings.value.resolveWakeOverride(graph.now()) != null }
+        c.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(next))
+        c.onNodeWithTag("tonight-resume").assertTextContains(Format.clock(first))
+        // The guard uses Android uptime, independent of the Compose animation clock.
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(650))
+        tap("tonight-start")
+        confirmed()
+        val replacement = requireNotNull(repo.activeNight.value)
+        assertNotEquals(offer.night.recordId, replacement.recordId)
+        assertEquals(next.toInstant(), ZonedDateTime.parse(replacement.wakeAt).toInstant())
+        assertTrue(replacement.wakeLocked)
+    }
+
+    @Test fun pendingOffWinsOverRepeatedStartAndAllowsANewRequest() {
+        val graph = ui.graph
+        val c = ui.compose
+        val repo = graph.repository
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = graph.scope.launch { graph.actions.exclusive { entered.complete(Unit); release.await() } }
+        try {
+            ui.waitUntil { entered.isCompleted }
+            c.onNodeWithTag("tonight-start").performTouchInput { doubleClick() }
+            ui.waitUntil { graph.actions.busy.value.queuedCount > 0 }
+            assertEquals(1, graph.actions.busy.value.queuedCount)
+            c.onNodeWithTag("tonight-pending-off").assertIsEnabled().performTouchInput { click() }
+            ui.waitUntil { ui.model.connectingCommand.value?.off == true }
+        } finally {
+            release.complete(Unit)
+            ui.waitUntil { holder.isCompleted }
+        }
+        ui.waitUntil { !ui.model.busy.value && graph.link.status.value?.mode == Mode.STANDBY }
+        assertNull(repo.activeNight.value)
+        assertNull(repo.runtime.value.resumeOffer)
+        assertNull(ui.model.connectingCommand.value)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
+        c.onNodeWithTag("tonight-start").performTouchInput { click() }
+        ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
     }
 
     @Test fun aWarningIsNotDiscardedWhenANightStarts() {

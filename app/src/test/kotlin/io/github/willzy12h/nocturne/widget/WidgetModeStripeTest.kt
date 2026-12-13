@@ -4,27 +4,35 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
-import androidx.core.graphics.ColorUtils
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.compose
+import io.github.willzy12h.nocturne.NativePngCapture
+import io.github.willzy12h.nocturne.core.link.DemoBedJet
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.Palette
 import io.github.willzy12h.nocturne.core.store.QuickDefaults
 import io.github.willzy12h.nocturne.core.store.ThemeMode
 import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.night.NightActions.Command
+import io.github.willzy12h.nocturne.night.OutcomeKind
 import io.github.willzy12h.nocturne.platform.PlatformGraphFixture
-import io.github.willzy12h.nocturne.ui.tokens
 import io.github.willzy12h.nocturne.ui.modeTileInk
+import io.github.willzy12h.nocturne.ui.tokens
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -44,6 +52,93 @@ class WidgetModeStripeTest : PlatformGraphFixture() {
 
     private data class Placement(val widget: GlanceAppWidget, val state: Preferences, val label: String, val temperature: Int)
     private data class Example(val command: String, val label: String, val page: String, val mode: Mode)
+
+    private suspend fun render(widget: GlanceAppWidget, size: DpSize, state: Preferences): View {
+        val root = widget.compose(context, size = size, state = state).apply(context, FrameLayout(context))
+        val density = context.resources.displayMetrics.density
+        val w = (size.width.value * density).toInt()
+        val h = (size.height.value * density).toInt()
+        root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        root.layout(0, 0, w, h)
+        return root
+    }
+
+    @Test fun runningIndicatorContrastsAgainstTheActualNightCard() = runBlocking {
+        val graph = context.graph
+        graph.clock = Clock.fixed(Instant.parse("2026-10-26T22:30:00Z"), ZoneOffset.UTC)
+        graph.repository.updateSettings { it.copy(demoMode = true) }
+        assertTrue(graph.link is DemoBedJet)
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.execute(graph.actions.capture(Command.START_NIGHT)).kind)
+        val density = context.resources.displayMetrics.density
+        for (palette in listOf(Palette.OVERCAST, Palette.MIDNIGHT_INK)) {
+            val t = palette.tokens
+            graph.repository.updateSettings { it.copy(themeMode = if (palette.dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                nightPalette = Palette.MIDNIGHT_INK, dayPalette = Palette.OVERCAST) }
+            val root = render(QuickControlsWidget(), DpSize(292.dp, 368.dp), preferencesOf())
+            val bitmap = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            try {
+                root.draw(Canvas(bitmap))
+                val green = if (t.dark) 0xFF3DDC84.toInt() else t.connected.toArgb()
+                val card = t.surface.compositeOver(t.ground).toArgb()
+                // A dot on the night card, not an unrelated green glyph elsewhere on the widget.
+                val onCard = ((14 * density).toInt()..(32 * density).toInt()).any { x ->
+                    (0 until root.height).any { y ->
+                        bitmap.getPixel(x, y) == green && bitmap.getPixel(x - (9 * density).toInt(), y) == card
+                    }
+                }
+                assertTrue("$palette running dot", onCard)
+                assertTrue("$palette running contrast", ColorUtils.calculateContrast(green, card) >= 3.0)
+                NativePngCapture.write(bitmap, File("build/reports/widget-contrast").apply { mkdirs() }
+                    .resolve("running-${palette.name}.png"))
+            } finally { bitmap.recycle() }
+        }
+    }
+
+    @Test fun boostFollowsRemoteAndOffKeepsItsStopColour() {
+        for (palette in Palette.entries) {
+            val t = palette.tokens
+            assertEquals(palette.name, t.modeTileInk(null), studioWidgetInk(t, Command.BOOST, null))
+            assertEquals(palette.name, t.bad, studioWidgetInk(t, Command.OFF, null))
+        }
+    }
+
+    @Test fun bothLauncherWidgetsKeepReadableIconsOnLightAndDarkFaces() = runBlocking {
+        val density = context.resources.displayMetrics.density
+        for (palette in listOf(Palette.OVERCAST, Palette.MIDNIGHT_INK)) {
+            val t = palette.tokens
+            context.graph.repository.updateSettings { it.copy(demoMode = true,
+                themeMode = if (palette.dark) ThemeMode.DARK else ThemeMode.LIGHT,
+                nightPalette = Palette.MIDNIGHT_INK, dayPalette = Palette.OVERCAST) }
+            for (key in listOf("COOL", "DRY", "BOOST")) {
+                val action = requireNotNull(widgetPreset(context, key))
+                val tone = studioWidgetInk(t, action.command, action.preset)
+                val face = t.tint(tone).compositeOver(t.surface.compositeOver(t.ground))
+                val expected = t.visible(tone, face).toArgb()
+                for (single in listOf(true, false)) {
+                    val size = if (single) DpSize(73.dp, 92.dp) else DpSize(360.dp, 184.dp)
+                    val widget = if (single) SingleActionWidget() else QuickControlsWidget()
+                    val state = if (single) preferencesOf(SingleActionWidget.KEY_PRESET to key)
+                        else preferencesOf(QuickControlsWidget.KEY_PRESETS to key)
+                    val root = render(widget, size, state)
+                    val tile = if (single) root else requireNotNull(widgetControl(root, action.label))
+                    val bitmap = Bitmap.createBitmap(tile.width, tile.height, Bitmap.Config.ARGB_8888)
+                    try {
+                        tile.draw(Canvas(bitmap))
+                        // Ignore the decorative 4 dp stripe. Check the mode glyph against its real rendered face.
+                        val pixels = IntArray(tile.width * tile.height)
+                        bitmap.getPixels(pixels, 0, tile.width, 0, 0, tile.width, tile.height)
+                        val fill = pixels.asSequence().filter { android.graphics.Color.alpha(it) == 255 }
+                            .groupingBy { it }.eachCount().maxBy { it.value }.key
+                        val target = "$palette $key ${widget.javaClass.simpleName}"
+                        assertEquals(target, face.toArgb(), fill)
+                        assertTrue("$target glyph", pixels.indices.any { i -> i % tile.width > 5 * density && pixels[i] == expected })
+                        assertTrue("$target contrast", ColorUtils.calculateContrast(expected, fill) >= 3.0)
+                    } finally { bitmap.recycle() }
+                }
+            }
+        }
+    }
 
     @Test fun controlLabelsHaveReadableContrastOnTheirFill() = runBlocking {
         val size = DpSize(280.dp, 180.dp)

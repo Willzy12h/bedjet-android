@@ -1,6 +1,14 @@
 package io.github.willzy12h.nocturne.widget
 
 import android.content.Context
+import android.os.SystemClock
+import io.github.willzy12h.nocturne.core.link.DeviceId
+import io.github.willzy12h.nocturne.core.link.LinkState
+import io.github.willzy12h.nocturne.core.night.ActiveNight
+import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
+import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.ui.READING_RECENT_MS
+import io.github.willzy12h.nocturne.ui.tonightRunningEvidence
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.night.CommandRequest
@@ -96,6 +104,36 @@ private fun widgetConfidence(context: Context, night: io.github.willzy12h.noctur
     if (night.confidence == io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED &&
         context.graph.actions.hasProgrammeUncertainty(night)) io.github.willzy12h.nocturne.core.night.Confidence.UNKNOWN
     else runtime.unresolvedSlotWrite?.takeIf { it.displaced == night.identity }?.confidence ?: night.confidence
+
+/** One snapshot per redraw. A dated reading may outlive a connection, but never lights a live control. */
+internal data class WidgetReading(val last: DeviceStatus?, val fresh: DeviceStatus?, val step: Mode?, val manual: Boolean = false)
+
+internal fun widgetReading(context: Context, active: ActiveNight?, link: WidgetLinkState): WidgetReading =
+    quickSurfaceReading(context, active, allowLive = link == WidgetLinkState.AWAKE)
+
+/** Quick Settings has no widget sleep state. Both surfaces still require the same current unit and receipt. */
+internal fun quickSurfaceReading(context: Context, active: ActiveNight?, allowLive: Boolean): WidgetReading {
+    val graph = context.graph
+    val settings = graph.repository.settings.value
+    val target = settings.deviceId()
+    val report = graph.link.latestSourcedStatus()?.takeIf {
+        if (settings.demoMode) it.isFrom(target) else target != null && DeviceId.same(it.source, target)
+    } ?: return WidgetReading(null, null, null)
+    val age = report.measuredAtElapsedMs?.let { SystemClock.elapsedRealtime() - it }
+    val fresh = report.status.takeIf {
+        allowLive && graph.link.state.value == LinkState.READY &&
+            (settings.demoMode || (age != null && age in 0 until READING_RECENT_MS))
+    }
+    val tracked = active?.takeIf {
+        it.pending == null && it.actualEnd == null && DeviceId.same(it.deviceId, target) &&
+            it.confidence == io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED &&
+            widgetConfidence(context, it, graph.repository.runtime.value) == it.confidence
+    }
+    val step = if (tracked == null || fresh == null) null else
+        tonightRunningEvidence(tracked, tracked.confidence, target, fresh, graph.now()).currentReading?.mode
+    return WidgetReading(report.status, fresh, step,
+        manual = tracked?.trackingManual == true && fresh?.mode?.usesFan == true)
+}
 
 internal data class WidgetPhaseText(val title: String, val span: String? = null, val numberedShort: String? = null, val numberOnly: String? = null)
 

@@ -1,6 +1,11 @@
 package io.github.willzy12h.nocturne.widget
 
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Context
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import io.github.willzy12h.nocturne.R
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.ui.unit.DpSize
@@ -42,6 +47,28 @@ class WidgetInPlaceActionTest : io.github.willzy12h.nocturne.platform.PlatformGr
 
     private fun lastCallback() = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents.lastOrNull {
         it.component?.className == "androidx.glance.appwidget.action.ActionCallbackBroadcastReceiver"
+    }
+
+    @Test fun aDeletedPinOpensOnlyItsOwnConfigurationEvenWithAConflictingLegacyCommand() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val shadow = shadowOf(app)
+        for (placement in listOf(41, 42)) {
+            val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, SingleActionReceiver::class.java) }
+            shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(placement, info)
+            val id = GlanceAppWidgetManager(app).getGlanceIdBy(placement)
+            val remote = SingleActionWidget().compose(app, id = id, size = DpSize(78.dp, 78.dp),
+                state = preferencesOf(SingleActionWidget.KEY_PRESET to (PROFILE_PREFIX + "missing"),
+                    SingleActionWidget.KEY_COMMAND to "START_NIGHT",
+                    SingleActionWidget.KEY_PROFILE to app.graph.repository.profiles.value.first().id))
+            val tile = widgetControls(remote.apply(app, FrameLayout(app))).single()
+            assertEquals(app.getString(R.string.feature_deleted_profile), widgetDescription(tile))
+            assertTrue(tile.performClick())
+            val next = requireNotNull(shadow.nextStartedActivity)
+            assertEquals(SingleActionConfigActivity::class.java.name, next.component?.className)
+            assertEquals(placement, next.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+            assertNull(lastCallback())
+            assertNull(app.graph.repository.activeNight.value)
+        }
     }
 
     @Test fun anOrdinaryControlSendsACallbackWithoutOpeningAnyActivity() = runBlocking {

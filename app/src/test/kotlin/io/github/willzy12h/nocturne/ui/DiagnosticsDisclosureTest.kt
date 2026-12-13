@@ -151,6 +151,42 @@ class DiagnosticsDisclosureTest {
         }
     }
 
+    @Test fun statusReviewKeepsButtonsReachableAndCancellingThePickerDoesNotWrite() {
+        val c = ui.compose
+        c.onNodeWithTag("header-readings").performTouchInput { click() }
+        ui.control(ui.s(R.string.settings_diagnostics_export)).performTouchInput { click() }
+        val content = "diagnostics-preview-content"
+        ui.waitUntil { c.onAllNodesWithTag(content).fetchSemanticsNodes().isNotEmpty() }
+        fun current() = c.onNodeWithTag(content).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        val snapshot = current()
+        val output = ByteArrayOutputStream()
+        val uri = writableTestDocument("cancelled-status.txt")
+        shadowOf(ui.graph.context.contentResolver).registerOutputStream(uri, output)
+        val clipboard = c.activity.getSystemService(ClipboardManager::class.java)
+        val original = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        val copy = ui.checkControl(c.onNodeWithTag("diagnostics-copy"), "preserve-private-copy", scroll = false)
+        val save = ui.checkControl(c.onNodeWithTag("diagnostics-save"), "preserve-private-save", scroll = false)
+        val cancel = ui.control(ui.s(R.string.feature_cancel), scroll = false)
+        val targets = listOf(copy, save, cancel).map { it.fetchSemanticsNode().touchBoundsInRoot }
+        println("Diagnostics at 320 dp 200%: copy, save, cancel $targets")
+        for ((index, rect) in targets.withIndex()) {
+            assertTrue("Independent actions in the status dialog: $targets", targets.drop(index + 1).none { rect.overlaps(it) })
+        }
+        save.performTouchInput { click() }
+        val request = requireNotNull(shadowOf(c.activity).nextStartedActivityForResult)
+        c.runOnUiThread {
+            assertTrue(c.activity.activityResultRegistry.dispatchResult(request.requestCode,
+                android.app.Activity.RESULT_CANCELED, Intent().setData(uri)))
+        }
+        ui.waitUntil { c.onAllNodesWithTag(content).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(snapshot, current())
+        ui.control(ui.s(R.string.feature_cancel), scroll = false).performTouchInput { click() }
+        c.onNodeWithTag(content).assertDoesNotExist()
+        assertEquals(0, output.size())
+        assertEquals(original, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertNull(shadowOf(c.activity).nextStartedActivityForResult)
+    }
+
     @Test fun bedJetStatusCopiesAndSavesTheSameReviewedSnapshot() {
         ui.compose.onNodeWithTag("header-readings").performClick()
         ui.compose.onNodeWithText(ui.s(R.string.remote_device_report)).assertIsDisplayed()

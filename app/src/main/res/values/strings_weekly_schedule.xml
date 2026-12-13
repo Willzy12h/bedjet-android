@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="weekly_schedule">Weekly schedule</string>
-    <string name="weekly_intro">Choose the usual profile for each night.</string>
+    <string name="weekly_intro">Choose a profile for each evening. Automatic starts use a separately chosen profile.</string>
     <string name="weekly_tonight_override">%1$s · %2$s</string>
-    <string name="weekly_today">%1$s · Today</string>
+    <string name="weekly_today">%1$s · Tonight</string>
+    <string name="weekly_next_wake">%1$s · Usual wake %2$s</string>
+    <string name="weekly_profile_wake">Profile wake · %1$s</string>
+    <string name="weekly_auto_paused">Paused</string>
     <string name="weekly_every_day">Every %1$s</string>
     <string name="weekly_save_day">Save %1$s</string>
     <string name="weekly_use_default">Use default</string>

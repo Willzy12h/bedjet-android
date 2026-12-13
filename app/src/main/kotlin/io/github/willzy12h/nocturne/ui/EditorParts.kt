@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -33,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -268,9 +271,9 @@ internal fun StepperLayout(modifier: Modifier = Modifier, controls: Boolean = tr
 @Composable
 internal fun SmallChip(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
     val tokens = paletteTokens
-    Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(if (selected) tokens.ink else tokens.surface2)
+    Box(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(if (selected) tokens.ink else tokens.surface2)
         .clickable(role = Role.Button, onClick = onClick).semantics { this.selected = selected }
-        .testTag(tag).padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
+        .testTag(tag).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (selected) tokens.ground else tokens.ink2, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, softWrap = false)
     }
@@ -279,8 +282,8 @@ internal fun SmallChip(text: String, selected: Boolean, tag: String, onClick: ()
 /** "Type a time": any hours and minutes from 1 minute to 12 hours. */
 @Composable
 internal fun TypeTimeDialog(minutes: Int, onDismiss: () -> Unit, onSet: (Int) -> Unit) {
-    var hours by remember { mutableStateOf((minutes / 60).toString()) }
-    var mins by remember { mutableStateOf((minutes % 60).toString()) }
+    var hours by rememberSaveable(minutes) { mutableStateOf((minutes / 60).toString()) }
+    var mins by rememberSaveable(minutes) { mutableStateOf((minutes % 60).toString()) }
     val total = (hours.toIntOrNull() ?: -1).let { h -> (mins.toIntOrNull() ?: -1).let { m -> if (h < 0 || m !in 0..59) -1 else h * 60 + m } }
     val valid = total in 1..720
     AlertDialog(onDismissRequest = onDismiss,
@@ -318,8 +321,8 @@ internal val ADD_STEP_CHOICES = listOf(
 internal fun AddStepContent(initial: Block, fahrenheit: Boolean, onCancel: () -> Unit,
     groups: List<Block> = listOf(Block.START, Block.WAKE, Block.AFTER_WAKE), onAdd: (Block, Phase) -> Unit) {
     val tokens = paletteTokens
-    var block by remember { mutableStateOf(initial) }
-    var choice by remember { mutableStateOf(ADD_STEP_CHOICES[1]) }
+    var block by rememberSaveable(initial) { mutableStateOf(initial) }
+    var choice by rememberSaveable { mutableStateOf(ADD_STEP_CHOICES[1].mode) }
     Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * .85f).dp)
         .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp).testTag("editor-add-sheet"),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -340,7 +343,7 @@ internal fun AddStepContent(initial: Block, fahrenheit: Boolean, onCancel: () ->
                     else -> stringResource(R.string.quick_tile_detail, temperature, compactDuration(phase.minutes))
                 }
                 val stripe = tokens.stepColor(phase.mode, phase.temperature)
-                val on = choice.mode == phase.mode
+                val on = choice == phase.mode
                 StripeTile(stripe = stripe, title = modeName(phase.mode), subtitle = detail,
                     level = if (on) TintLevel.ON else TintLevel.TILE,
                     selectedBorder = if (on) tokens.readableText(stripe,
@@ -348,12 +351,12 @@ internal fun AddStepContent(initial: Block, fahrenheit: Boolean, onCancel: () ->
                     titleFontWeight = FontWeight.Bold,
                     icon = { Icon(painterResource(phaseIcon(phase.mode)), null, Modifier.size(16.dp), tint = stripe) },
                     modifier = Modifier.weight(1f).heightIn(min = 64.dp).testTag("add-choice-${phase.mode.name}")
-                        .semantics { this.selected = on }.clickable(role = Role.Button) { choice = phase })
+                        .semantics { this.selected = on }.clickable(role = Role.Button) { choice = phase.mode })
             }
         }
         Text(stringResource(R.string.parity_add_hint), color = tokens.ink2, fontSize = 13.sp, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth())
-        BigButton(stringResource(R.string.parity_add_next), { onAdd(block, choice) }, modifier = Modifier.testTag("add-next"))
+        BigButton(stringResource(R.string.parity_add_next), { onAdd(block, ADD_STEP_CHOICES.first { it.mode == choice }) }, modifier = Modifier.testTag("add-next"))
     }
 }
 
@@ -361,14 +364,17 @@ internal fun AddStepContent(initial: Block, fahrenheit: Boolean, onCancel: () ->
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StepEditorContent(title: String, phase: Phase, fahrenheit: Boolean, runs: String?, tag: String,
-    fanSlider: @Composable (Int, Mode, (Int) -> Unit) -> Unit, onDone: () -> Unit, onDelete: () -> Unit, onChange: (Phase) -> Unit) {
+    fanSlider: @Composable (Int, Mode, (Int) -> Unit) -> Unit, onDone: () -> Unit, onDelete: () -> Unit,
+    nextMode: Mode? = null, endTime: String? = null, onChange: (Phase) -> Unit) {
     val tokens = paletteTokens
-    var typing by remember { mutableStateOf(false) }
+    var typing by rememberSaveable { mutableStateOf(false) }
     val turbo = phase.mode == Mode.TURBO
     val temperature = if (turbo) 86 else phase.temperature
     val color = tokens.stepColor(phase.mode, temperature)
+    val regular = LocalConfiguration.current.run { screenWidthDp >= 360 && fontScale <= 1.1f }
+    val longHeat = phase.mode == Mode.EXTENDED_HEAT || (phase.mode == Mode.HEAT && phase.minutes > 240)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp).testTag(tag),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(if (regular) 8.dp else 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = tokens.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             AccentLink(stringResource(R.string.uat_setup_done), onDone, Modifier.testTag("step-done"), fontSize = 15.sp)
@@ -379,50 +385,59 @@ internal fun StepEditorContent(title: String, phase: Phase, fahrenheit: Boolean,
                 if (mode.usesFan) "${modeName(mode)}, ${stringResource(R.string.ux_mode_max, tempText(mode.temperatureRange.last, fahrenheit))}"
                 else modeName(mode)
             }) { mode ->
-            val start = ADD_STEP_CHOICES.first { it.mode == mode }
-            onChange(when {
-                mode == phase.mode -> phase
-                mode == Mode.TURBO -> phase.copy(mode = mode, temperature = 86, fanPercent = 100, minutes = 10)
-                phase.mode == Mode.TURBO -> start
-                else -> phase.copy(mode = mode, temperature = phase.temperature.coerceIn(mode.temperatureRange))
-            })
+            onChange(phase.withEditorMode(mode))
         }
-        if (phase.mode.usesTemperature || turbo) {
-            val step = if (fahrenheit) 1 else 2
-            val range = phase.mode.temperatureRange
-            val temperatureLabel = stringResource(R.string.slider_temp)
-            val temperatureState = spokenTemp(temperature, fahrenheit)
-            StepperLayout(controls = !turbo,
-                down = { RoundStep("−", stringResource(R.string.parity_cooler), 56, phase.temperature > range.first, "step-temp-down") {
-                    onChange(phase.copy(temperature = (phase.temperature - step).coerceIn(range)))
-                } },
-                up = { RoundStep("+", stringResource(R.string.parity_warmer), 56, phase.temperature < range.last, "step-temp-up") {
-                    onChange(phase.copy(temperature = (phase.temperature + step).coerceIn(range)))
-                } }) { modifier ->
-                Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tempText(temperature, fahrenheit), Modifier.testTag("step-temp")
-                        .then(if (turbo) Modifier else Modifier.sliderSemantics(temperatureLabel, temperatureState).semantics {
-                            progressBarRangeInfo = ProgressBarRangeInfo(temperature.toFloat(), range.first.toFloat()..range.last.toFloat(),
-                                (range.last - range.first - 1).coerceAtLeast(0))
-                            setProgress { target -> onChange(phase.copy(temperature = target.roundToInt().coerceIn(range))); true }
-                        }), color = tokens.readableText(color, tokens.sheet, minimumContrast = 3f), fontSize = if (LocalConfiguration.current.fontScale >= 1.5f) 40.sp else 52.sp,
-                        fontWeight = FontWeight.Bold)
-                    Text(if (turbo) stringResource(R.string.parity_turbo_always, tempText(86, fahrenheit))
-                        else stringResource(R.string.parity_temperature), color = tokens.ink2, fontSize = 14.sp, textAlign = TextAlign.Center)
+        // Keep the same space for the reading and fan controls as the mode changes.
+        // These are minimums only. Larger type and narrow windows still grow and scroll.
+        Column(Modifier.fillMaxWidth().heightIn(min = if (regular) 176.dp else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(if (regular) 6.dp else 14.dp, Alignment.CenterVertically)) {
+            if (!phase.mode.usesFan) {
+                if (endTime != null) PauseReadout(nextMode, endTime, "step")
+                else StageFact(stringResource(R.string.parity_fan), stringResource(R.string.quiet_waiting), "step-static-fan")
+            }
+            if (phase.mode.usesTemperature || turbo) {
+                val step = if (fahrenheit) 1 else 2
+                val range = phase.mode.temperatureRange
+                val temperatureLabel = stringResource(R.string.slider_temp)
+                val temperatureState = spokenTemp(temperature, fahrenheit)
+                StepperLayout(controls = !turbo,
+                    down = { RoundStep("−", stringResource(R.string.parity_cooler), 56, phase.temperature > range.first, "step-temp-down") {
+                        onChange(phase.copy(temperature = (phase.temperature - step).coerceIn(range)))
+                    } },
+                    up = { RoundStep("+", stringResource(R.string.parity_warmer), 56, phase.temperature < range.last, "step-temp-up") {
+                        onChange(phase.copy(temperature = (phase.temperature + step).coerceIn(range)))
+                    } }) { modifier ->
+                    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(tempText(temperature, fahrenheit), Modifier.testTag("step-temp")
+                            .then(if (turbo) Modifier else Modifier.sliderSemantics(temperatureLabel, temperatureState).semantics {
+                                progressBarRangeInfo = ProgressBarRangeInfo(temperature.toFloat(), range.first.toFloat()..range.last.toFloat(),
+                                    (range.last - range.first - 1).coerceAtLeast(0))
+                                setProgress { target -> onChange(phase.copy(temperature = target.roundToInt().coerceIn(range))); true }
+                            }), color = tokens.readableText(color, tokens.sheet, minimumContrast = 3f), fontSize = if (LocalConfiguration.current.fontScale >= 1.5f) 40.sp else 52.sp,
+                            fontWeight = FontWeight.Bold)
+                        Text(if (turbo) stringResource(R.string.parity_turbo_always, tempText(86, fahrenheit))
+                            else stringResource(R.string.parity_temperature), color = tokens.ink2, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    }
                 }
             }
-        }
-        if (phase.mode.usesFan) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel(stringResource(R.string.parity_fan), Modifier.weight(1f))
-                Text("${if (turbo) 100 else phase.fanPercent}%", color = tokens.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (phase.mode.usesFan) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel(stringResource(R.string.parity_fan), Modifier.weight(1f))
+                    Text("${if (turbo) 100 else phase.fanPercent}%", color = tokens.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                if (!turbo) fanSlider(phase.fanPercent, phase.mode) { onChange(phase.copy(fanPercent = it)) }
             }
-            if (!turbo) fanSlider(phase.fanPercent, phase.mode) { onChange(phase.copy(fanPercent = it)) }
         }
-        SectionLabel(stringResource(R.string.parity_how_long))
+        FlowRow(Modifier.fillMaxWidth().heightIn(min = 24.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.Center) {
+            SectionLabel(stringResource(R.string.parity_how_long))
+            if (longHeat && runs != null) Text(runs, color = tokens.ink2, fontSize = 14.sp)
+        }
         val lengthLabel = stringResource(R.string.slider_length)
         val lengthState = spokenMinutes(phase.minutes)
-        StepperLayout(controls = !turbo,
+        // The fixed length still sits between the two 48 dp stepper positions.
+        StepperLayout(modifier = if (turbo && regular) Modifier.padding(horizontal = 52.dp) else Modifier,
+            controls = !turbo,
             down = { RoundStep("−", stringResource(R.string.parity_shorter), 44, phase.minutes > 1, "step-length-down") {
                 onChange(phase.copy(minutes = (phase.minutes - 5).coerceAtLeast(1)))
             } },
@@ -430,7 +445,7 @@ internal fun StepEditorContent(title: String, phase: Phase, fahrenheit: Boolean,
                 onChange(phase.copy(minutes = (phase.minutes + 5).coerceAtMost(720)))
             } }) { modifier ->
             Text(if (turbo) compactDuration(phase.minutes) else stringResource(R.string.parity_h_min, phase.minutes / 60, phase.minutes % 60),
-                modifier.testTag("step-length")
+                modifier.heightIn(min = 48.dp).testTag("step-length").wrapContentHeight()
                     .then(if (turbo) Modifier else Modifier.sliderSemantics(lengthLabel, lengthState).semantics {
                         progressBarRangeInfo = ProgressBarRangeInfo(phase.minutes.toFloat(), 1f..720f, 718)
                         setProgress { target -> onChange(phase.copy(minutes = target.roundToInt().coerceIn(1, 720))); true }
@@ -444,11 +459,14 @@ internal fun StepEditorContent(title: String, phase: Phase, fahrenheit: Boolean,
                 chips.forEach { m -> SmallChip(compactDuration(m), phase.minutes == m, "step-chip-$m") { onChange(phase.copy(minutes = m)) } }
                 SmallChip(stringResource(R.string.parity_type_time), false, "step-type-time") { typing = true }
             }
-        } else Text(stringResource(R.string.parity_turbo_hint), color = tokens.ink2, fontSize = 13.sp)
-        runs?.let { Text(it, Modifier.fillMaxWidth(), color = tokens.ink2, fontSize = 14.sp, textAlign = TextAlign.Center) }
-        if (phase.mode == Mode.EXTENDED_HEAT || (phase.mode == Mode.HEAT && phase.minutes > 240))
-            Text(stringResource(R.string.parity_long_heat_info), Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .background(tokens.surface2).padding(12.dp), color = tokens.ink2, fontSize = 13.sp)
+        } else Text(stringResource(R.string.parity_turbo_hint), Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .wrapContentHeight(), color = tokens.ink2, fontSize = 13.sp, lineHeight = 16.sp)
+        val timing = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight()
+        if (longHeat) {
+            Text(stringResource(R.string.parity_long_heat_info), timing, color = tokens.ink2, fontSize = 13.sp, lineHeight = 16.sp)
+        } else if (runs != null) {
+            Text(runs, timing, color = tokens.ink2, fontSize = 14.sp, textAlign = TextAlign.Center)
+        }
         FlowRow(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.parity_delete_step), Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onDelete)
                 .testTag("step-delete").padding(vertical = 12.dp),

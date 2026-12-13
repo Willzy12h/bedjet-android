@@ -3,7 +3,12 @@ package io.github.willzy12h.nocturne.ui
 import android.os.Looper
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import io.github.willzy12h.nocturne.App
+import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.night.CommandOutcome
+import io.github.willzy12h.nocturne.night.OutcomeKind
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.core.store.ThemeMode
 import kotlinx.coroutines.runBlocking
@@ -88,10 +93,28 @@ class UiFinalisationTest {
 
     @Test fun feedbackFloatsOverTheScreenWithoutMovingIt() {
         compose.navTab("Remote")
+        val model = ViewModelProvider(compose.activity)[AppViewModel::class.java]
+        val link = graph.link
+        fun receive(mode: Mode) = compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            link.status.value?.mode == mode && !model.busy.value
+        }
+        compose.onNodeWithTag("remote-mode-HEAT").performScrollTo().performTouchInput { click() }
+        receive(Mode.HEAT)
         val off = compose.onNodeWithTag("remote-mode-STANDBY").performScrollTo()
+        val receipt = requireNotNull(link.latestSourcedStatus()).receiptOrder
+        off.performTouchInput { click() }
+        receive(Mode.STANDBY)
+        assertTrue(requireNotNull(link.latestSourcedStatus()).receiptOrder > receipt)
+        compose.mainClock.advanceTimeBy(250)
+        compose.onNodeWithText("BedJet off.").assertDoesNotExist()
+        compose.onNodeWithTag("feedback-bubble").assertDoesNotExist()
         val before = off.fetchSemanticsNode().boundsInRoot
-        off.performClick()
-        waitFor("BedJet off.")
+        // Successful Off stays in the controls. A separate uncertain receipt still needs its warning.
+        val warning = compose.activity.getString(R.string.runtime_off_unconfirmed)
+        compose.runOnIdle { model.report(CommandOutcome(OutcomeKind.UNKNOWN, warning)) }
+        waitFor(warning)
+        compose.onNodeWithText(warning).assertIsDisplayed()
         // Do not wait for the bubble to disappear: the content must not shift while it shows.
         compose.onNodeWithTag("feedback-bubble").assertIsDisplayed()
         val during = off.fetchSemanticsNode().boundsInRoot

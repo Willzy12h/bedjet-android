@@ -93,7 +93,7 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
                     if (allowed != null) spokenTemp(shown, fahrenheit) else stringResource(R.string.remote_control_unavailable)),
                 ticks = temperatureTicks(scale, fahrenheit), tag = "temperature",
                 edgeLabels = allScaleEnds.map { tempText(it, fahrenheit) }, colors = sliderColors(colour),
-                trackBrush = track, onValueChangeFinished = { dragging = false; submitTemperature(temp.roundToInt()) })
+                retainColour = current && allowed != null, trackBrush = track, onValueChangeFinished = { dragging = false; submitTemperature(temp.roundToInt()) })
             val reason = when {
                 !status.isRunning -> stringResource(R.string.remote_choose_mode_first)
                 !mode.usesTemperature -> stringResource(R.string.remote_temperature_unused, modeName(mode))
@@ -122,7 +122,7 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
         val fanTitle = stringResource(R.string.slider_fan)
         ControlHeading(fanTitle, if (usesFan) stringResource(R.string.remote_percent_tick, percent) else "—", colour)
         ScaledSlider(fan, { fanDragging = true; fan = it.coerceAtLeast(5f) }, range = 5f..100f, steps = 18,
-            enabled = fanEnabled, modifier = Modifier.sliderSemantics(fanTitle, spokenPercent(percent)),
+            enabled = fanEnabled, retainColour = current && usesFan, modifier = Modifier.sliderSemantics(fanTitle, spokenPercent(percent)),
             ticks = fanTicks(), tag = "fan", colors = sliderColors(colour),
             onValueChangeFinished = { fanDragging = false; submitFan((fan / 5).roundToInt() * 5) })
     }
@@ -139,7 +139,7 @@ private fun ControlHeading(title: String, value: String, colour: Color) {
 
 /** Local planning only. The selected unit supplies live limits after confirming Cool. */
 @Composable
-internal fun CoolDraft(draft: ActionPreset, fahrenheit: Boolean, enabled: Boolean, update: (ActionPreset) -> Unit) {
+internal fun CoolDraft(draft: ActionPreset, fahrenheit: Boolean, enabled: Boolean, retainColour: Boolean = false, update: (ActionPreset) -> Unit) {
     val tone = paletteTokens.modeTileInk(Mode.COOL)
     val scale = Mode.COOL.temperatureRange
     val temperature = stringResource(R.string.slider_temp)
@@ -149,12 +149,12 @@ internal fun CoolDraft(draft: ActionPreset, fahrenheit: Boolean, enabled: Boolea
         update(draft.copy(temperature = it.roundToInt().coerceIn(scale)))
     }, Modifier.fillMaxWidth().testTag("draft-cool-temperature")
         .sliderSemantics(temperature, spokenTemp(draft.temperature, fahrenheit)), enabled,
-        scale.first.toFloat()..scale.last.toFloat(), steps = scale.last - scale.first - 1, colors = sliderColors(tone))
+        scale.first.toFloat()..scale.last.toFloat(), steps = scale.last - scale.first - 1, colors = sliderColors(tone), retainColour = retainColour)
     ControlHeading(fan, stringResource(R.string.remote_percent_tick, draft.fanPercent), tone)
     NocturneSlider(draft.fanPercent.toFloat(), {
         update(draft.copy(fanPercent = ((it / 5).roundToInt() * 5).coerceIn(5, 100)))
     }, Modifier.fillMaxWidth().testTag("draft-cool-fan")
         .sliderSemantics(fan, spokenPercent(draft.fanPercent)), enabled,
-        5f..100f, steps = 18, colors = sliderColors(tone))
+        5f..100f, steps = 18, colors = sliderColors(tone), retainColour = retainColour)
     Text(stringResource(R.string.studio_mode_first), style = MaterialTheme.typography.labelSmall, color = paletteTokens.ink2)
 }

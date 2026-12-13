@@ -280,7 +280,7 @@
     <string name="profiles_delete_title">Delete %1$s?</string>
     <string name="profiles_delete_fallback">%1$s will use the default profile, %2$s.</string>
     <string name="profiles_delete_unscheduled">%1$s will have no scheduled profile.</string>
-    <string name="profiles_delete_text">Snapshots keep a copy, so you can restore it from Settings.</string>
+    <string name="profiles_delete_text">To keep a copy, cancel and take a snapshot in Settings first.</string>
     <!-- A profile's one-line summary on its card. -->
     <string name="profiles_summary">Start: %1$s · Middle: %2$s · Wake-up: %3$s</string>
     <string name="profiles_nothing">nothing</string>

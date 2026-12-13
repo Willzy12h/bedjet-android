@@ -1,0 +1,142 @@
+package io.github.willzy12h.nocturne.ui
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Intent
+import androidx.compose.ui.test.*
+import io.github.willzy12h.nocturne.App
+import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.night.Confidence
+import io.github.willzy12h.nocturne.core.plan.WakeProtection
+import io.github.willzy12h.nocturne.core.plan.WakingDayRule
+import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.core.store.AlarmApps
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.Clock
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.ZonedDateTime
+
+/** Uses the one nextAlarmClock seen by the Android activity, never a guessed purpose or a private Clock API. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h819dp-xhdpi")
+class LakeWakeReviewTest {
+    private val sunday = ZonedDateTime.parse("2026-11-08T22:50:00Z[Europe/London]")
+    private val monday = sunday.plusDays(1).withHour(7).withMinute(15)
+    private val later = monday.plusMinutes(90)
+    private val creator = "com.sec.android.app.clockpackage"
+    private val protection = WakeProtection(WakingDayRule(360, 330, 400),
+        mapOf(DayOfWeek.MONDAY to WakingDayRule(435, 375, 540)))
+
+    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, 411, 1f) { f, _ ->
+        f.graph.clock = Clock.fixed(sunday.plusMinutes(30).toInstant(), sunday.zone)
+        lakeProgramme(f)
+        runBlocking {
+            f.graph.repository.updateSettings { it.copy(wakeProtection = protection, alarmPackages = setOf(creator),
+                alarmApps = AlarmApps.ONE_APP, alarmAppsChosen = true, acceptUnknownAlarmSource = false) }
+        }
+    }
+    @get:Rule val rules = ui.rules
+    private val c get() = ui.compose
+    private val repo get() = ui.graph.repository
+    private fun tag(value: String) = c.onNodeWithTag(value)
+    private fun tap(id: String) {
+        tag(id).performScrollTo().assertIsEnabled().performTouchInput { click() }
+        c.waitForIdle()
+    }
+
+    private fun nextAlarm(whenAt: ZonedDateTime?) {
+        val app = RuntimeEnvironment.getApplication() as App
+        c.runOnUiThread {
+            val alarm = app.getSystemService(AlarmManager::class.java)
+            val show = PendingIntent.getBroadcast(app, 76, Intent("test.nocturne.synthetic.clock"), PendingIntent.FLAG_IMMUTABLE)
+            shadowOf(show).setCreatorPackage(creator)
+            alarm.cancel(show)
+            if (whenAt != null) alarm.setAlarmClock(AlarmManager.AlarmClockInfo(whenAt.toInstant().toEpochMilli(), show), show)
+            app.sendBroadcast(Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED))
+        }
+        ui.waitUntil { ui.model.nextAlarm.value?.time?.toInstant() == whenAt?.toInstant() }
+        if (whenAt != null) assertTrue(requireNotNull(ui.model.nextAlarm.value).counts)
+        ui.renderPendingFrames()
+    }
+
+    private fun dialogChoice(id: Int) {
+        c.onNode(hasText(ui.s(id)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+    }
+
+    private fun confirmed() {
+        ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        val night = requireNotNull(repo.activeNight.value)
+        assertTrue(night.wakeLocked)
+        assertEquals(monday.toInstant(), ZonedDateTime.parse(night.wakeAt).toInstant())
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(monday))
+        assertNotNull(ui.graph.link.status.value?.extra?.programStep)
+    }
+
+    private fun stop() {
+        ui.graph.clock = Clock.offset(ui.graph.clock, Duration.ofSeconds(95))
+        tap("tonight-end-night")
+        dialogChoice(R.string.guard_confirm)
+        ui.waitUntil { repo.activeNight.value == null && repo.runtime.value.resumeOffer != null && !ui.model.busy.value }
+        assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+        val saved = requireNotNull(repo.runtime.value.resumeOffer)
+        assertEquals(monday.toInstant(), ZonedDateTime.parse(saved.night.wakeAt).toInstant())
+        tag("tonight-resume").assertTextContains(Format.clock(monday))
+    }
+
+    @Test fun sundayAlarmChangedRemovedAndRevealedCannotRewriteMondaysReviewedNight() {
+        val profiles = repo.profiles.value
+        assertEquals(sunday, ui.graph.now())
+        assertEquals(DayOfWeek.MONDAY, repo.settings.value.wakingDate(sunday).dayOfWeek)
+        nextAlarm(later)
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(later))
+        nextAlarm(sunday.withHour(23).withMinute(0).withSecond(3))
+        tag("tonight-start").assertTextEquals(ui.s(R.string.quiet_confirm_wake))
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(monday))
+        ui.capture("guard-sunday")
+        tap("tonight-start")
+        assertNull(repo.activeNight.value)
+        c.onNodeWithText(ui.s(R.string.guard_confirm_time, Format.dayClock(monday))).assertIsDisplayed()
+        dialogChoice(R.string.tonight_start_now)
+        confirmed()
+        val original = requireNotNull(repo.activeNight.value)
+        nextAlarm(later)
+        confirmed()
+        c.activityRule.scenario.recreate()
+        confirmed()
+        nextAlarm(null)
+        confirmed()
+        assertEquals(original.revision, repo.activeNight.value?.revision)
+        stop()
+        nextAlarm(later)
+        tag("tonight-resume").assertTextContains(Format.clock(monday))
+        ui.capture("guard-offer")
+        nextAlarm(null)
+        tap("tonight-resume")
+        confirmed()
+        assertNull(repo.runtime.value.resumeOffer)
+        ui.capture("guard-resumed")
+        stop()
+        nextAlarm(later)
+        tap("tonight-wake-source")
+        dialogChoice(R.string.wake_end_stopped)
+        ui.waitUntil { repo.runtime.value.resumeOffer == null && !ui.model.busy.value }
+        tag("tonight-resume").assertDoesNotExist()
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(later))
+        assertNull(repo.activeNight.value)
+        assertEquals(profiles, repo.profiles.value)
+        assertEquals(protection, repo.settings.value.wakeProtection)
+        assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+        ui.capture("guard-released")
+    }
+}

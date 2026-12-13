@@ -58,4 +58,5 @@
     <string name="widget_review_title">Review saved preset</string>
     <string name="widget_preset_unavailable">Preset unavailable</string>
     <string name="widget_preset_wait_for_report">Run is available when Nocturne has a current BedJet report.</string>
+    <string name="lake_reconfigure_pin">Edit</string>
 </resources>

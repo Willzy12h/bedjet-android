@@ -104,12 +104,13 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
     val state by model.linkState.collectAsStateWithLifecycle()
     val status by model.status.collectAsStateWithLifecycle()
     val live by model.hasLiveStatus.collectAsStateWithLifecycle()
+    val recent by model.readingFresh.collectAsStateWithLifecycle()
     val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
     val released by model.graph.sessions.released.collectAsStateWithLifecycle()
     val selectedName by model.selectedBedJetName.collectAsStateWithLifecycle()
     val tokens = paletteTokens
     val connection = headerConnection(settings.demoMode, settings.targetDevice != null, released,
-        bluetoothOff, state, live && status != null)
+        bluetoothOff, state, status != null && remoteReportIsCurrent(state, live, settings.demoMode, recent, released, bluetoothOff))
     val name = when {
         settings.demoMode -> stringResource(R.string.status_demo_device)
         settings.targetDevice == null -> stringResource(R.string.status_no_device)
@@ -139,7 +140,7 @@ internal fun StatusLine(model: AppViewModel, onReport: (() -> Unit)? = null) {
                 Text(text, Modifier.then(if (onReport == null) Modifier else Modifier
                     .nocturneFocusRing().clickable(role = androidx.compose.ui.semantics.Role.Button,
                         onClickLabel = stringResource(R.string.remote_device_report), onClick = onReport))
-                    .testTag("status-connection").semantics { contentDescription = "$description. $text" },
+                    .testTag("status-connection").semantics { contentDescription = if (settings.demoMode) text else description },
                     color = tokens.ink2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
             if (!stackActions) actions()
@@ -186,16 +187,27 @@ internal fun canRequestBedJet(model: AppViewModel): Boolean {
 }
 
 @Composable
-internal fun ConnectionActionStatus(model: AppViewModel, modifier: Modifier) {
+internal fun ConnectionActionStatus(model: AppViewModel, modifier: Modifier, inline: Boolean = false) {
     val active by model.connectingCommand.collectAsStateWithLifecycle()
     val tap = active ?: return
     val phase by tap.phase.collectAsStateWithLifecycle()
+    // Progress belongs in the controls, not in the Scaffold padding.
+    // Replacement still needs explicit consent even if the user changed tabs.
+    if (inline && phase != ConnectingCommand.Phase.REPLACE) return
     val label = when (phase) {
         ConnectingCommand.Phase.CONNECTING -> if (tap.startsNight) stringResource(R.string.tonight_running_connecting_start)
             else stringResource(R.string.runtime_connecting_action, tap.label)
         ConnectingCommand.Phase.REPLACE -> stringResource(R.string.runtime_replace_live_action, tap.label)
         ConnectingCommand.Phase.SENDING -> stringResource(R.string.runtime_sending_action, tap.label)
         ConnectingCommand.Phase.CANCELLED -> return
+    }
+    if (inline) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { tap.cancelWaiting() }, title = { Text(label) },
+            confirmButton = { TextButton(onClick = tap::replace) { Text(stringResource(R.string.runtime_replace_live_button)) } },
+            dismissButton = { TextButton(onClick = { tap.cancelWaiting() }) { Text(stringResource(android.R.string.cancel)) } },
+        )
+        return
     }
     Column(modifier.fillMaxWidth().testTag("connecting-command")) {
         Text(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = paletteTokens.ink)

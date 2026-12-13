@@ -123,12 +123,13 @@ internal fun rememberSleepDays(model: AppViewModel, loadDays: Int, comparisonDay
     }
     val demo = settings.demoMode
     val healthOn = settings.platform.healthSleepOverlay
-    var read by remember(demo, healthOn, loadDays, today, zone, resume) { mutableStateOf<SleepNights?>(null) }
-    LaunchedEffect(demo, healthOn, loadDays, comparisonDays, today, zone, resume) {
-        read = when {
-            demo -> SleepNights(SleepAvailability.AVAILABLE, DemoSleep.nights(today, loadDays + comparisonDays, zone))
-            !healthOn -> null
-            else -> AndroidSleepSource.nightsReader(model.graph.context)
+    var read by remember(demo, healthOn, loadDays, comparisonDays, today, zone, resume) {
+        mutableStateOf(if (demo) SleepNights(SleepAvailability.AVAILABLE,
+            DemoSleep.nights(today, loadDays + comparisonDays, zone)) else null)
+    }
+    if (!demo && healthOn) {
+        LaunchedEffect(loadDays, comparisonDays, today, zone, resume) {
+            read = AndroidSleepSource.nightsReader(model.graph.context)
                 .read(today.minusDays(loadDays - 1L).atStartOfDay(zone).toInstant(), now.toInstant(),
                     // Include the preceding evening for a tracker session ending on the earliest visible date.
                     comparisonStart = today.minusDays(loadDays.toLong() + comparisonDays).atStartOfDay(zone).toInstant(),
@@ -546,18 +547,20 @@ internal fun SleepNightChart(day: SleepDay, zone: ZoneId, fahrenheit: Boolean, m
     }
 }
 
-/** A standby report establishes what Nocturne saw at that moment, even when the unit stopped earlier. */
+/** A later standby observation is not a measured stop time. Use the same wording in both views. */
+@Composable
+private fun lastBedJetEvidence(evidence: SleepInsights.BedJetEvidence, zone: ZoneId): String = when {
+    evidence.standby != null -> stringResource(R.string.sleep_observed_standby, Format.dayClock(evidence.standby.atZone(zone)))
+    evidence.lastRunning != null -> stringResource(R.string.sleep_last_running, Format.dayClock(evidence.lastRunning.atZone(zone)))
+    evidence.lastReading != null -> stringResource(R.string.sleep_last_reading, Format.dayClock(evidence.lastReading.atZone(zone)))
+    else -> stringResource(R.string.sleep_stop_unknown)
+}
+
 @Composable
 internal fun BedJetEvidenceText(record: io.github.willzy12h.nocturne.core.store.NightRecord, zone: ZoneId) {
     val evidence = remember(record) { SleepInsights.bedJetEvidence(record) }
     val start = evidence.confirmedStart
-    val standby = evidence.standby
-    val detail = when {
-        standby != null -> stringResource(R.string.sleep_observed_standby, Format.dayClock(standby.atZone(zone)))
-        evidence.lastRunning != null -> stringResource(R.string.sleep_last_running, Format.dayClock(evidence.lastRunning.atZone(zone)))
-        evidence.lastReading != null -> stringResource(R.string.sleep_last_reading, Format.dayClock(evidence.lastReading.atZone(zone)))
-        else -> stringResource(R.string.sleep_stop_unknown)
-    }
+    val detail = lastBedJetEvidence(evidence, zone)
     val colour = paletteTokens.ink2
     Column(Modifier.testTag("bedjet-recap"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (start != null) Text(stringResource(R.string.sleep_confirmed_start_time, Format.dayClock(start.atZone(zone))), color = colour, fontSize = 13.sp)
@@ -852,65 +855,103 @@ internal fun lastNight(days: List<SleepDay>, today: LocalDate): SleepDay? {
     return SleepInsights.representative(sessions.filter { it.date == latestDate })
 }
 
-/**
- * Tonight's look back at last night: time asleep and wakes, the stages in order, and the week's bars. It only shows
- * when Health Connect (or Demo mode) has sleep for last night, and a tap opens the Sleep page.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** Opening a report uses its own record or tracker identity, never the date as an identifier. */
 @Composable
-internal fun LastNightCard(model: AppViewModel, onOpen: () -> Unit, compact: Boolean, nested: Boolean = false) {
-    val data = rememberSleepDays(model, SleepInsights.RECENT_NIGHTS + 1)
+internal fun TonightHistory(model: AppViewModel, onOpen: () -> Unit, review: TonightReview,
+    data: SleepPageData, visibleRecap: String?) {
     val now = model.now()
     val today = now.toLocalDate()
     val zone = now.zone
-    val day = remember(data.days, today) { lastNight(data.days, today) } ?: return
-    val sleep = day.sleep ?: return
+    val recent = remember(data.days, today) {
+        SleepInsights.inRange(data.days, today, 7).filter { it.record != null || it.sleep?.hasRecordedSleep == true }
+    }
+    val latest = recent.firstOrNull() ?: return
+    val last = remember(recent) { lastNight(recent, today) }
+    val key = latest.selectionId
+    fun open(day: SleepDay) {
+        model.selectedSleepSession.value = day.record?.let { "bedjet:" + it.id } ?: day.selectionId
+        onOpen()
+    }
+    val expanded = review.expandedNight == key
+    val duration = last?.sleep?.takeIf { last.date == today && last == latest }
+        ?.let { durationText(SleepInsights.figures(it).asleepMinutes) }
+    TonightHistoryAction(stringResource(R.string.history_title),
+        detail = duration?.let { stringResource(R.string.last_night_duration, it) },
+        expanded = expanded, modifier = Modifier.testTag("last-night")) {
+        review.expandedNight = if (expanded) null else key
+    }
+    LakeDisclosure(expanded) {
+        // The matching sleep strip may already be visible under Morning recap.
+        if (last != null && (visibleRecap == null || last.record?.id != visibleRecap)) {
+            LastNightOverview(last, data, today, zone)
+        }
+        recent.take(3).forEachIndexed { index, day ->
+            val tag = if (index == 0) "lake-history-open" else "lake-history-" + (index + 1)
+            RecentSession(day, zone, tag) { open(day) }
+        }
+    }
+    val weekOpen = review.expandedWeek == key
+    TonightHistoryAction(stringResource(R.string.lake_week), expanded = weekOpen, weekly = true,
+        modifier = Modifier.testTag("weekly-recap-toggle")) {
+        review.expandedWeek = if (weekOpen) null else key
+        review.weekSelection = null
+    }
+    LakeDisclosure(weekOpen) {
+        val picked = recent.firstOrNull { it.selectionId == review.weekSelection } ?: latest
+        SleepTrendCard(recent, today, 7, picked, zone) { review.weekSelection = it.selectionId }
+        NocturneOutlinedButton(onClick = { open(picked) },
+            modifier = Modifier.fillMaxWidth().testTag("lake-week-open")) {
+            Text(stringResource(R.string.lake_more_history))
+        }
+    }
+}
+
+@Composable
+private fun RecentSession(day: SleepDay, zone: ZoneId, tag: String, open: () -> Unit) {
+    val tokens = paletteTokens
+    val date = day.date.format(DateTimeFormatter.ofPattern("EEE d MMM"))
+    val title = when {
+        day.record?.isNap == true -> stringResource(R.string.sleep_nap_date, date)
+        day.record != null -> "$date · " + day.record.profileName
+        else -> date
+    }
+    val detail = if (day.record != null) {
+        lastBedJetEvidence(remember(day.record) { SleepInsights.bedJetEvidence(day.record) }, zone)
+    } else stringResource(R.string.sleep_tracker_interval,
+        Format.clock(day.start.atZone(zone)), Format.clock(day.end.atZone(zone)))
+    val label = stringResource(R.string.lake_more_history)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag).nocturneFocusRing(14.dp, inside = true)
+        .clip(RoundedCornerShape(14.dp)).background(tokens.surface)
+        .clickable(role = Role.Button, onClickLabel = label, onClick = open)
+        .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = tokens.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(detail, color = tokens.ink2, fontSize = 13.sp)
+        }
+        Text("›", Modifier.clearAndSetSemantics { }, color = tokens.ink2, fontSize = 18.sp)
+    }
+}
+
+/** A tracker summary is only attached to the exact joined record. Missing sleep is never inferred. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun LastNightOverview(day: SleepDay, data: SleepPageData, today: LocalDate, zone: ZoneId,
+    open: (() -> Unit)? = null) {
+    val sleep = day.sleep?.takeIf { it.hasRecordedSleep } ?: return
     val tokens = paletteTokens
     val figures = remember(sleep) { SleepInsights.figures(sleep) }
     val asleep = durationText(figures.asleepMinutes)
-    if (compact) {
-        var expanded by remember(day.selectionId) { mutableStateOf(false) }
-        TonightHistoryAction(stringResource(R.string.history_title), detail = stringResource(R.string.last_night_duration, asleep),
-            expanded = expanded, modifier = Modifier.testTag("last-night")) { expanded = !expanded }
-        LakeDisclosure(expanded) {
-            LastNightCard(model, onOpen, compact = false, nested = true)
-            NocturneOutlinedButton(onClick = {
-                model.selectedSleepSession.value = day.selectionId
-                onOpen()
-            }, modifier = Modifier.fillMaxWidth().testTag("lake-history-open")) {
-                Text(stringResource(R.string.lake_more_history))
-            }
-        }
-        var weekOpen by remember(day.selectionId) { mutableStateOf(false) }
-        TonightHistoryAction(stringResource(R.string.lake_week), expanded = weekOpen, weekly = true,
-            modifier = Modifier.testTag("weekly-recap-toggle")) { weekOpen = !weekOpen }
-        LakeDisclosure(weekOpen) {
-            val recent = remember(data.days, today) { SleepInsights.inRange(data.days, today, 7) }
-            var selected by remember(day.selectionId) { mutableStateOf(day.selectionId) }
-            val picked = recent.firstOrNull { it.selectionId == selected } ?: day
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SleepTrendCard(recent, today, 7, picked, zone) { selected = it.selectionId }
-                NocturneOutlinedButton(onClick = {
-                    model.selectedSleepSession.value = picked.selectionId
-                    onOpen()
-                }, modifier = Modifier.fillMaxWidth().testTag("lake-week-open")) {
-                    Text(stringResource(R.string.lake_more_history))
-                }
-            }
-        }
-        return
-    }
     val week = remember(data.days, today) { SleepInsights.inRange(data.days, today, SleepInsights.RECENT_NIGHTS) }
     val average = remember(week, zone) { SleepInsights.averages(week, zone) }
     val description = stringResource(R.string.last_night_accessibility, asleep)
     val stageLabels = (0..7).associateWith { stringResource(stageName(it)) }
-    Column(Modifier.sleepCard(tokens).testTag(if (nested) "last-night-overview" else "last-night")
-        .clickable(role = Role.Button) { model.selectedSleepSession.value = day.selectionId; onOpen() }
-        .clearAndSetSemantics { contentDescription = description },
+    val card = Modifier.sleepCard(tokens).testTag("last-night-overview")
+    Column(if (open == null) card else card.clickable(role = Role.Button, onClickLabel = description, onClick = open),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.last_night_title), Modifier.weight(1f), color = tokens.ink2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.last_night_open) + " ›", color = tokens.readableText(tokens.accent, tokens.surface), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (day.date == today) stringResource(R.string.last_night_title) else day.date.format(DateTimeFormatter.ofPattern("EEEE d MMMM")), Modifier.weight(1f), color = tokens.ink2, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            if (open != null) Text(stringResource(R.string.last_night_open) + " ›", color = tokens.readableText(tokens.accent, tokens.surface), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
         FlowRow(verticalArrangement = Arrangement.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(asleep, color = tokens.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)

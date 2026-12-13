@@ -124,6 +124,26 @@ class WidgetProgrammeUncertaintyTest {
         } finally { f.beforeFileWrite = null }
     }
 
+    @Test fun anUncertainPinnedNightNeverAnnouncesRunningToTalkBack() = runBlocking {
+        val f = unavailableUnknownSave()
+        try {
+            val commands = f.sent.size
+            val id = requireNotNull(f.graph.repository.activeNight.value).profileId
+            val key = PROFILE_PREFIX + id
+            val name = requireNotNull(widgetPreset(f.app, key)).label
+            WidgetLink.markRead(f.app)
+            val remote = SingleActionWidget().compose(f.app, size = DpSize(190.dp, 155.dp),
+                state = preferencesOf(SingleActionWidget.KEY_PRESET to key))
+            val root = remote.apply(f.app, FrameLayout(f.app))
+            val spoken = widgetDescendants(root).mapNotNull { it.contentDescription?.toString() }
+            val label = f.app.getString(R.string.feature_start_profile, name)
+            assertTrue(spoken.toString(), spoken.any { label in it })
+            assertFalse(spoken.toString(), f.app.getString(R.string.widget_control_current, label) in spoken)
+            assertTrue(spoken.toString(), spoken.any { f.app.getString(R.string.widget_phase_unknown) in it })
+            assertEquals(commands, f.sent.size)
+        } finally { f.beforeFileWrite = null }
+    }
+
     @Test fun quickControlsShowUnconfirmedPhaseAndWakeWhenTheUnknownSaveFails() = runBlocking {
         assertUnconfirmedWidget(QuickControlsWidget())
     }

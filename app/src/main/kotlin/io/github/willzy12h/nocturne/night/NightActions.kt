@@ -570,7 +570,8 @@ class NightActions(private val graph: Graph) {
             try { edits.applyTo(plan, profile, settings) }
             catch (e: PlanException) { return@owned CommandOutcome(OutcomeKind.REFUSED, e.message.orEmpty()) }
             repo.updateSettings { it.copy(tonightStageFans = edits) }
-            local(R.string.stage_fan_saved)
+            // A local draft is already shown on the chart. Preserve refusal, failure and device notices.
+            local(R.string.stage_fan_saved).copy(origin = CommandOrigin.SETTINGS)
         }
 
     /** A slider gesture owns a single verified rewrite, including all future edited steps. */
@@ -684,7 +685,11 @@ class NightActions(private val graph: Graph) {
         return when (command) {
             Command.OFF, Command.END_NIGHT -> manualChange(text(R.string.runtime_off), endsNight = true, confirms = { it.mode == Mode.STANDBY },
                 isOff = true, phoneOff = request.effectiveOrigin() == CommandOrigin.APP,
-                unconfirmed = text(R.string.runtime_off_unconfirmed)) { graph.controller().stop() }
+                unconfirmed = text(R.string.runtime_off_unconfirmed)) { graph.controller().stop() }.let { receipt ->
+                    // The origin can also be APP for a shortcut. Only an actual UI control owns inline feedback.
+                    if (receipt.kind == OutcomeKind.CONFIRMED && currentCoroutineContext()[ConnectingCommand]?.off == true)
+                        receipt.copy(shownOnControls = true) else receipt
+                }
             Command.TURBO -> quick(request.actionPreset ?: ActionPreset(Mode.TURBO, 86, 100, 10),
                 request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_turbo))
             Command.COOL -> quick(request.actionPreset ?: repo.settings.value.extendCool,
@@ -851,7 +856,8 @@ class NightActions(private val graph: Graph) {
                     repo.updateSettings { it.clearWakeOverride() }
                 CommandOutcome(OutcomeKind.CONFIRMED, programmeDetail(change, n, message),
                     shownOnTonight = n.identity.takeIf { !n.isNap && !n.isQuickPreset && !n.isTestRun &&
-                        (message == R.string.runtime_started || message == R.string.runtime_resumed) })
+                        (message == R.string.runtime_started || message == R.string.runtime_resumed ||
+                            change.request.kind == ChangeKind.STAGE_FAN && message == R.string.stage_fan_updated) })
             }
             is NightMutation.Failed -> {
                 if (result.nothingWritten && retimeExpired(change)) {

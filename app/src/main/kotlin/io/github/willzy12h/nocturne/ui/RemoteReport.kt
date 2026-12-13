@@ -38,7 +38,9 @@ private fun DeviceReportForTarget(model: AppViewModel, settings: Settings, visib
         val state by model.linkState.collectAsStateWithLifecycle()
         val live by model.hasLiveStatus.collectAsStateWithLifecycle()
         val recent by model.readingFresh.collectAsStateWithLifecycle()
-        val current = remoteReportIsCurrent(state, live, settings.demoMode, recent)
+        val released by model.graph.sessions.released.collectAsStateWithLifecycle()
+        val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
+        val current = remoteReportIsCurrent(state, live, settings.demoMode, recent, released, bluetoothOff)
         val canRequest = canRequestBedJet(model)
         val offLabel = stringResource(R.string.guard_turn_off)
         val time = remember(settings.deviceId(), stamp) {
@@ -49,7 +51,7 @@ private fun DeviceReportForTarget(model: AppViewModel, settings: Settings, visib
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusLine(model)
-                    BedJetReadings(model, settings, "remote-details", compact = true)
+                    BedJetReadings(model, settings, "remote-details", current = current, compact = true)
                     status?.takeIf { it.isRunning && (it.mode.usesTemperature || it.mode == Mode.TURBO) }?.let {
                         Text(stringResource(if (current) R.string.remote_report_target else R.string.remote_last_target,
                             tempText(it.targetTemperature, settings.fahrenheit)))

@@ -1,6 +1,9 @@
 package io.github.willzy12h.nocturne.night
 
 import io.github.willzy12h.nocturne.Graph
+import io.github.willzy12h.nocturne.core.night.ResumeOffer
+import io.github.willzy12h.nocturne.core.plan.Preview
+import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.LinkState
 import io.github.willzy12h.nocturne.core.link.StatusReceiptOrder
@@ -24,6 +27,10 @@ internal class ConnectingCommand(
     private val target: String?,
     private val seen: DeviceStatus?,
     val startsNight: Boolean,
+    val resumesNight: Boolean = false,
+    // Display snapshots only. Dispatch and freshness still use the owner and its captured request.
+    val reviewedStart: Pair<Profile, Preview>? = null,
+    val reviewedResume: ResumeOffer? = null,
     private val current: () -> Boolean,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ConnectingCommand>

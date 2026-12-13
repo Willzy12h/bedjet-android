@@ -88,7 +88,17 @@ class WakeFeedbackTest {
     @Test fun theTonightOnlyWakeSaysWhenItLapses() {
         val wake = graph.now().plusHours(8)
         setOverride(wake)
-        waitFor(s(R.string.override_expiry, Format.clock(wake), wake.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM"))))
+        waitFor(s(R.string.wake_origin_override))
+        val before = requireNotNull(graph.repository.settings.value.resolveWakeOverride(graph.now()))
+        compose.onNodeWithTag("tonight-wake-source").performScrollTo().assertIsDisplayed().performClick()
+        val expiry = s(R.string.override_expiry, Format.clock(wake),
+            wake.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM")))
+        waitFor(expiry)
+        compose.onNode(hasText(expiry) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText(s(R.string.remote_close)) and hasAnyAncestor(isDialog())).performClick()
+        waitUntil { !has(expiry) }
+        assertEquals(before, graph.repository.settings.value.resolveWakeOverride(graph.now()))
+        assertNull(graph.repository.activeNight.value)
     }
 
     @Test fun aRunningNightOnATonightOnlyWakeIsLabelledSoInEveryLook() {
@@ -117,9 +127,11 @@ class WakeFeedbackTest {
         waitFor(s(R.string.tonight_running_requested_wake))
         compose.onNode(hasText(s(R.string.tonight_running_requested_wake)) and hasText(Format.dayClock(requested))).assertExists()
         compose.onNode(hasText(s(R.string.tonight_running_last_wake)) and hasText(Format.dayClock(night.wakeAt))).assertExists()
-        compose.onNodeWithTag("tonight-fixed-wake")
+        compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(night.wakeAt))
+        compose.onNodeWithTag("tonight-fixed-wake").assertHasNoClickAction()
+            .assert(hasAnyDescendant(hasText(s(R.string.quiet_planned))))
+        compose.onNodeWithTag("tonight-card")
             .assert(hasAnyDescendant(hasText(s(R.string.gpt12_wake_profile_fallback), substring = true)))
-            .assert(hasAnyDescendant(hasText(Format.clock(night.wakeAt), substring = true)))
     }
 
     @Test fun anEditSavedForTheNextNightSaysSoOnTonight() {
@@ -175,6 +187,8 @@ class WakeFeedbackTest {
                 pending = PendingChange("r2", ChangeKind.REAPPLY, null, graph.now().toString(), graph.now().plusMinutes(10).toString(), night.identity)))
         } }
         waitFor("Change pending", substring = true)
+        compose.onNodeWithTag("tonight-hero-status").assertTextEquals(s(R.string.quiet_change_pending))
+        compose.onNodeWithTag("night-active-phase").assertDoesNotExist()
         assertFalse(has(s(R.string.tonight_edits_next_night, "Being applied")))
         compose.runOnUiThread { runBlocking { graph.repository.setActiveNight(night) } }
         waitFor(s(R.string.tonight_edits_next_night, "Being applied"))

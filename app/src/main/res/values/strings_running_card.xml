@@ -22,7 +22,6 @@
     <string name="tonight_running_off_confirmed">Off confirmed</string>
     <string name="tonight_running_night_ended">Night ended</string>
     <string name="tonight_running_bedjet_off">The BedJet confirmed it is off.</string>
-    <string name="tonight_running_back">Back to Tonight</string>
     <string name="tonight_planned_pause">Planned pause</string>
     <string name="tonight_pause_confirmed">Pause confirmed by BedJet</string>
     <string name="tonight_resume_checking">Checking Resume with BedJet…</string>

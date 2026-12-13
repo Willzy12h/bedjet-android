@@ -1,8 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, night: ActiveNight?,
-    evidence: TonightRunningEvidence, settings: Settings, editSaved: (() -> Unit)? = null) {
+    evidence: TonightRunningEvidence, settings: Settings, index: Int, allowPlanned: Boolean, open: Boolean) {
     val selected = if (night == null) profile else night.profile
     val targetDraft by model.stageFans.targetDraft.collectAsStateWithLifecycle()
     val plannedDraft by model.stageFans.plannedDraft.collectAsStateWithLifecycle()
@@ -45,49 +45,41 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
     // matching report paints Active; a slider draft never replaces device evidence on the chart.
     val editableFrom = current ?: owned?.activeIndex
     val limits = selected?.limits ?: ProfileLimits()
-    var invalid by remember(signature, night?.identity) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().testTag("stage-breakdown"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.lake_this_run), Modifier.weight(1f), color = paletteTokens.ink,
-                style = MaterialTheme.typography.titleSmall)
-            if (editSaved != null) androidx.compose.material3.TextButton(editSaved,
-                Modifier.heightIn(min = 48.dp).testTag("lake-edit-saved")) { Text(stringResource(R.string.lake_saved)) }
-        }
-        StageWidthOptions(model, settings)
-        val message = when {
+
+    val entry = plan.steps.getOrNull(index) ?: return
+    var invalid by remember(signature, night?.identity, index) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().testTag("stage-breakdown")) {
+        val number = plan.firstStageNumber + index
+        val original = entry.fanSource ?: entry.step
+        val actual = if (entry.step.mode.usesFan) 5 * (entry.step.fanStep + 1) else 0
+        val draft = if (night == null) plannedDraft?.takeIf { it.first == signature }?.second?.get(index)
+            else runDraft?.takeIf { it.expected == night.identity && it.deviceId == settings.deviceId() }?.values?.get(index)
+        val value = draft ?: actual
+        val name = blockName(entry.block)
+        val label = stringResource(R.string.stage_fan_slider, number, name)
+        val description = stringResource(R.string.midnight_fan_percent, value)
+        val state = if (value == 0) stringResource(R.string.stage_fan_off_value) else description
+        val adjustable = selected != null && original.mode.usesFan && ((night == null && allowPlanned) || (night != null && editableFrom != null && index >= editableFrom &&
+            night.temporary == null && !night.trackingManual && !night.isTestRun))
+
+        val locked = night?.let { it.trackingManual || it.temporary != null || it.isTestRun } == true
+        val status = when {
             invalid -> R.string.stage_fan_limit
-            runDraft?.expected != null && runDraft?.expected == night?.identity -> R.string.stage_fan_updating
-            night?.trackingManual == true || night?.temporary != null || night?.isTestRun == true -> R.string.stage_fan_unavailable
-            night != null && current == null -> R.string.stage_fan_check
-            else -> R.string.stage_fan_off_hint
+            locked -> R.string.stage_fan_unavailable
+            night != null && current == null && owned == null -> R.string.stage_fan_check
+            else -> null
         }
-        Text(stringResource(message), Modifier.semantics { liveRegion = LiveRegionMode.Polite }.heightIn(min = 40.dp),
-            color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
-        plan.steps.forEachIndexed { index, entry ->
-            val number = plan.firstStageNumber + index
-            val original = entry.fanSource ?: entry.step
-            val actual = if (entry.step.mode.usesFan) 5 * (entry.step.fanStep + 1) else 0
-            val draft = if (night == null) plannedDraft?.takeIf { it.first == signature }?.second?.get(index)
-                else runDraft?.takeIf { it.expected == night.identity && it.deviceId == settings.deviceId() }?.values?.get(index)
-            val value = draft ?: actual
-            val name = blockName(entry.block)
-            val label = stringResource(R.string.stage_fan_slider, number, name)
-            val title = "$number. $name"
-            val description = stringResource(R.string.midnight_fan_percent, value)
-            val state = if (value == 0) stringResource(R.string.stage_fan_off_value) else description
-            val adjustable = selected != null && original.mode.usesFan && (night == null || (editableFrom != null && index >= editableFrom &&
-                night.temporary == null && !night.trackingManual && !night.isTestRun))
-            val output = if (entry.step.mode.usesFan) stepText(entry.step, settings.fahrenheit) else stringResource(R.string.stage_off)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (current == index) stringResource(R.string.midnight_active_phase, title) else title,
-                        color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text("${Format.clock(entry.startsAt)}–${Format.clock(entry.endsAt)} · $output",
-                        color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
-                }
-                Text(description, color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge)
+        val fan = stringResource(R.string.quick_sequence_fan)
+        val temp = stringResource(R.string.parity_temperature)
+        val ended = current != null && index < current
+        val next = plan.steps.getOrNull(index + 1)
+        when {
+            !original.mode.usesFan -> PauseReadout(next?.step?.mode, Format.clock(entry.endsAt), "stage")
+            !adjustable -> {
+                StageFact(temp, stageTarget(original.mode, entry.step.temperature, settings.fahrenheit))
+                StageFact(fan, if (ended) stringResource(R.string.lake_finished, description) else description)
             }
-            if (adjustable) {
+            else -> {
                 val low = maxOf(original.mode.temperatureRange.first, limits.minTemp)
                 val high = minOf(original.mode.temperatureRange.last, limits.maxTemp)
                 if (original.mode.usesTemperature && value > 0 && high > low) {
@@ -98,17 +90,17 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
                     val shown = preview ?: pending ?: currentTarget
                     val title = stringResource(R.string.parity_temperature)
                     val tempTextForSpeech = spokenTemp(shown, settings.fahrenheit)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+
+                    StageControl(title, tempText(shown, settings.fahrenheit)) {
                         NocturneSlider(shown.coerceIn(low, high).toFloat(), { preview = it.roundToInt().coerceIn(low, high) },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("stage-temp-$number")
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("stage-temp-$number")
                                 .semantics { contentDescription = "$number. $title"; stateDescription = tempTextForSpeech },
-                            enabled = !busy || owned != null, valueRange = low.toFloat()..high.toFloat(), steps = high - low - 1,
+                            enabled = open && (!busy || owned != null), retainColour = !open, valueRange = low.toFloat()..high.toFloat(), steps = high - low - 1,
                             colors = sliderColors(paletteTokens.stepColor(original.mode, shown)),
                             onValueChangeFinished = {
                                 val target = preview
                                 preview = null
-                                if (target != null && target != currentTarget) {
+                                if (open && target != null && target != currentTarget) {
                                     invalid = runCatching { entry.withStageValues(value, target, limits) }.isFailure
                                     if (!invalid) {
                                         if (night != null && editableFrom != null)
@@ -119,36 +111,89 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
                                     }
                                 }
                             })
-                        Text(tempText(shown, settings.fahrenheit), Modifier.widthIn(min = 56.dp), color = paletteTokens.ink,
-                            style = MaterialTheme.typography.labelLarge)
                     }
+                } else if (value == 0) {
+                    StageFact(temp, stringResource(R.string.lake_paused))
+                } else {
+                    StageFact(temp, stageTarget(original.mode, entry.step.temperature, settings.fahrenheit))
                 }
                 val maximum = (limits.maxFan.coerceIn(5, 100) / 5) * 5
-                NocturneSlider(value.toFloat(), onValueChange = { raw ->
-                    val rounded = (raw / 5).roundToInt() * 5
-                    val fan = if (rounded in 1 until limits.minFan) {
-                        if (value == 0) (limits.minFan + 4) / 5 * 5 else 0
-                    } else rounded
-                    val fixedTurbo = (night?.isNap == true || night?.isQuickPreset == true) && original.mode == Mode.TURBO
-                    val allowed = (!fixedTurbo || fan in listOf(0, 100)) && (if (night == null)
-                        runCatching { entry.withFan(fan, limits) }.isSuccess else true)
-                    invalid = !allowed
-                    if (allowed && value != fan) {
-                        if (night != null && editableFrom != null)
-                            model.stageFans.running(StageFanChange(night.identity, night.deviceId, editableFrom, mapOf(index to fan)))
-                        else if (profile != null && signature != null)
-                            model.stageFans.planned(profile, settings.deviceId(), signature, index, fan)
-                    }
-                }, enabled = !busy || owned != null,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("stage-slider-$number")
-                        .semantics { contentDescription = label; stateDescription = state },
-                    valueRange = 0f..maximum.toFloat(), steps = maximum / 5 - 1,
-                    colors = sliderColors(paletteTokens.stepColor(original.mode, original.temperature)))
-            } else Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.fillMaxWidth().height(4.dp).background(paletteTokens.outline, CircleShape))
-                Box(Modifier.fillMaxWidth(actual / 100f).height(4.dp)
-                    .background(paletteTokens.stepColor(entry.step.mode, entry.step.temperature), CircleShape))
+                StageControl(fan, if (value == 0) stringResource(R.string.stage_off) else description) {
+                    NocturneSlider(value.toFloat(), onValueChange = { raw ->
+                        val rounded = (raw / 5).roundToInt() * 5
+                        val fan = if (rounded in 1 until limits.minFan) {
+                            if (value == 0) (limits.minFan + 4) / 5 * 5 else 0
+                        } else rounded
+                        val fixedTurbo = (night?.isNap == true || night?.isQuickPreset == true) && original.mode == Mode.TURBO
+                        val allowed = (!fixedTurbo || fan in listOf(0, 100)) && (if (night == null)
+                            runCatching { entry.withFan(fan, limits) }.isSuccess else true)
+                        invalid = !allowed
+                        if (open && allowed && value != fan) {
+                            if (night != null && editableFrom != null)
+                                model.stageFans.running(StageFanChange(night.identity, night.deviceId, editableFrom, mapOf(index to fan)))
+                            else if (profile != null && signature != null)
+                                model.stageFans.planned(profile, settings.deviceId(), signature, index, fan)
+                        }
+                    }, enabled = open && (!busy || owned != null), retainColour = !open,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("stage-slider-$number")
+                            .semantics { contentDescription = label; stateDescription = state },
+                        valueRange = 0f..maximum.toFloat(), steps = maximum / 5 - 1,
+                        colors = sliderColors(paletteTokens.stepColor(original.mode, original.temperature)))
+                }
             }
+        }
+        if (status != null) Text(stringResource(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Fixed target and pause rows occupy the very same two slots as adjustable steps. */
+@Composable
+internal fun stageTarget(mode: Mode, target: Int, fahrenheit: Boolean) = when {
+    mode.usesTemperature -> tempText(target, fahrenheit)
+    mode == Mode.TURBO -> stringResource(R.string.lake_fixed_temp, tempText(mode.temperatureRange.first, fahrenheit))
+    else -> stringResource(R.string.lake_mode_set, modeName(mode))
+}
+
+@Composable
+internal fun PauseReadout(next: Mode?, end: String, prefix: String) {
+    StageFact(stringResource(R.string.parity_fan), stringResource(R.string.quiet_waiting),
+        "$prefix-static-fan")
+    StageFact(stringResource(if (next == null) R.string.lake_finish else R.string.lake_next),
+        if (next == null) end else stringResource(R.string.lake_next_time, modeName(next), end),
+        "$prefix-next")
+}
+
+@Composable
+internal fun StageFact(label: String, value: String, valueTag: String? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, Modifier.weight(1f), color = paletteTokens.ink2, style = MaterialTheme.typography.labelMedium)
+        val valueModifier = if (valueTag == null) Modifier else Modifier.testTag(valueTag)
+        Text(value, valueModifier.weight(1.4f), color = paletteTokens.ink, textAlign = TextAlign.End,
+            style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+internal fun StageControl(label: String, value: String, content: @Composable () -> Unit) {
+    val colours = paletteTokens
+    val style = MaterialTheme.typography.labelMedium
+    val number = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 248.dp * LocalDensity.current.fontScale) {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), style = style, color = colours.ink2)
+                    Text(value, style = number, color = colours.ink)
+                }
+                content()
+            }
+        } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, Modifier.width(81.dp), style = style, color = colours.ink2)
+            Box(Modifier.weight(1f)) { content() }
+            Text(value, Modifier.width(56.dp), style = number, color = colours.ink, textAlign = TextAlign.End)
         }
     }
 }
