@@ -101,7 +101,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _setupChecklistRequest = MutableStateFlow(0)
     val setupChecklistRequest = _setupChecklistRequest.asStateFlow()
     fun openSetupChecklist() {
-        updateSettings { it.copy(setupDismissedOptional = emptySet()) }
+        // Revisit optional steps for this review only. Opening Settings must not opt anyone back in.
         _setupChecklistOpen.value = true
         _setupChecklistRequest.value += 1
     }
@@ -124,8 +124,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val result = try { repo.recordMorningCheckIn(nightId, comfort, bedding, expectedFeedback) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
-            postMessage(getApplication<Application>().getString(if (result == null) R.string.checkin_no_longer_available
-                else R.string.checkin_saved_message))
+            // The suggestion dialog is the result. Do not leave a second success message on the next tab.
+            if (result == null) postMessage(text(R.string.checkin_no_longer_available))
+            else if (result.suggestion == null) postMessage(text(R.string.checkin_saved_message))
             onResult(result)
         }
     }
@@ -249,7 +250,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // A confirmed result is true for the night (or idle state) in which it was received.
     // The UI can retire it on a transition without parsing localised text or discarding warnings.
     internal data class Notice(val text: String, val confirmed: Boolean,
-        val night: io.github.willzy12h.nocturne.core.night.NightIdentity?, val shownOnTonight: Boolean = false)
+        val night: io.github.willzy12h.nocturne.core.night.NightIdentity?, val shownOnTonight: Boolean = false,
+        val shownOnControls: Boolean = false)
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 8)
     internal val screenNotices: SharedFlow<Notice> = _notices
     val messages = screenNotices.map { it.text }
@@ -309,7 +311,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         while (shownOutcomes.size > 32) shownOutcomes.removeFirst()
         if (outcome.kind == OutcomeKind.LOCAL && outcome.origin == CommandOrigin.SETTINGS) return
         if (!outcome.announceInApp && (outcome.kind == OutcomeKind.CONFIRMED || outcome.origin == CommandOrigin.ALARM)) return
-        if (outcome.kind == OutcomeKind.CONFIRMED && outcome.shownOnTonight != null) {
+        if (outcome.kind == OutcomeKind.CONFIRMED && outcome.shownOnControls && outcome.origin == CommandOrigin.APP) {
+            _notices.tryEmit(Notice(outcome.message, true, activeNight.value?.identity, shownOnControls = true))
+        } else if (outcome.kind == OutcomeKind.CONFIRMED && outcome.shownOnTonight != null) {
             _notices.tryEmit(Notice(outcome.message, true, outcome.shownOnTonight, shownOnTonight = true))
         } else postMessage(outcome.message, confirmed = outcome.kind == OutcomeKind.CONFIRMED)
     }
@@ -534,12 +538,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val starting = nap == null && request.command == NightActions.Command.START_NIGHT
         fun selectedProfile() = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
         val profile = if (starting) selectedProfile() else null
-        val wake = profile?.let { startPreview(it).wake }
+        val reviewed = profile?.let { it to startPreview(it) }
+        val wake = reviewed?.second?.wake
+        val resume = repo.runtime.value.resumeOffer?.takeIf {
+            request.command == NightActions.Command.RESUME && request.deviceId == it.night.deviceId &&
+                request.reviewedResumeOffer == io.github.willzy12h.nocturne.night.resumeOfferHash(it)
+        }
         val slot = settings.value.workingSlot
         val generation = repo.runtime.value.generation
         val seen = if (hasLiveStatus.value && graph.link.state.value == LinkState.READY)
             graph.link.latestStatusFrom(request.deviceId) else null
-        return ConnectingCommand(label, off, request.deviceId, seen, startsNight = starting) {
+        return ConnectingCommand(label, off, request.deviceId, seen, startsNight = starting,
+            resumesNight = request.command == NightActions.Command.RESUME,
+            reviewedStart = reviewed, reviewedResume = resume) {
             val sameNight = generation == repo.runtime.value.generation && activeNight.value?.identity == request.expected
             val samePlan = when {
                 nap != null -> graph.actions.napStillCurrent(nap)

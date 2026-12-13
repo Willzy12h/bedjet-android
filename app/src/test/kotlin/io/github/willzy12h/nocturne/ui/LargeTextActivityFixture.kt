@@ -53,6 +53,7 @@ internal class LargeTextActivityFixture(
     val look: FixtureLook,
     private val widthDp: Int = 320,
     private val fontScale: Float = 2f,
+    linkOverride: io.github.willzy12h.nocturne.core.link.BedJetLink? = null,
     beforeLaunch: (LargeTextActivityFixture, Description) -> Unit = { _, _ -> },
 ) {
     val compose = createAndroidComposeRule<MainActivity>()
@@ -92,7 +93,7 @@ internal class LargeTextActivityFixture(
             // Keep the real repository and durable operations, but schedule this fixture's writes
             // on the Android main thread. Repository/runtime concurrency tests retain the real writer.
             val replacement = graphs.fresh {
-                Graph(app, repositoryFactory = { scope, now ->
+                Graph(app, linkOverride, repositoryFactory = { scope, now ->
                     Repository(app, scope, writer = Dispatchers.Main.immediate, now = now)
                 }).also { it.clock = fixedClock }
             }
@@ -162,18 +163,12 @@ internal class LargeTextActivityFixture(
         val geometry = "touch=$touch, visible=${semantics.boundsInRoot}, size=${semantics.size}, position=${semantics.positionInRoot}"
         assertTrue("$label touch width ${touch.width / density} dp < 48 dp; $geometry", touch.width >= 48f * density - 1f)
         assertTrue("$label touch height ${touch.height / density} dp < 48 dp; $geometry", touch.height >= 48f * density - 1f)
-        // The approved feedback bubble overlays content. A control beneath it is reached by dismissing
-        // the bubble first, through the actual pointer route, rather than accidentally tapping the bubble.
+        // Even a temporarily visible notice must not consume a tap meant for the control below it.
         val bubble = compose.onAllNodesWithTag("feedback-bubble").fetchSemanticsNodes().singleOrNull()
         if (bubble != null && bubble.root === semantics.root &&
-            generateSequence(semantics) { it.parent }.none { it.id == bubble.id } &&
-            bubble.boundsInRoot.contains(semantics.boundsInRoot.center)) {
-            val dismiss = compose.onAllNodesWithTag("snackbar-dismiss").fetchSemanticsNodes().isNotEmpty()
-            if (dismiss) compose.onNodeWithTag("snackbar-dismiss").performClick()
-            else compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag("feedback-bubble")), useUnmergedTree = true).performClick()
-            waitUntil { compose.onAllNodesWithTag("feedback-bubble").fetchSemanticsNodes().isEmpty() }
-            feedback = null
-            checkLayout(node, label, scroll = false)
+            generateSequence(semantics) { it.parent }.none { it.id == bubble.id }) {
+            assertTrue("$label is covered by feedback: $geometry vs ${bubble.boundsInRoot}",
+                !touch.overlaps(bubble.boundsInRoot))
         }
         return node
     }
@@ -220,8 +215,7 @@ internal class LargeTextActivityFixture(
                 val surface = ancestors.take(liveRegion).firstOrNull {
                     it.config.getOrNull(SemanticsProperties.IsTraversalGroup) == true
                 } ?: error("Visible feedback must expose its opaque Material Surface")
-                // The approved design floats feedback as a small bubble over the screen instead of moving it. A control
-                // beneath it stays reachable: the bubble is dismissible and never taller than a quarter of the window.
+                // A notice is bounded and dismissible. The user can reach controls with it still visible.
                 val closeButton = compose.onAllNodesWithTag("snackbar-dismiss", useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
                 val tapToDismiss = compose.onAllNodesWithTag("feedback-bubble", useUnmergedTree = true)

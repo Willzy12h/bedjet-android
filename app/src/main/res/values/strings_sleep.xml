@@ -141,7 +141,7 @@
         <item quantity="one">asleep · woke %1$d time</item>
         <item quantity="other">asleep · woke %1$d times</item>
     </plurals>
-    <string name="last_night_straight">asleep · slept straight through</string>
+    <string name="last_night_straight">asleep · no wakes recorded</string>
     <string name="last_night_week">This week</string>
     <string name="last_night_average">average %1$s</string>
     <string name="last_night_duration">Last night · %1$s asleep</string>

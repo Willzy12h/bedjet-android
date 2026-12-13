@@ -105,7 +105,8 @@ private enum class ProfilesListItem { REORDER_HINT, RESTORE_BUILT_IN }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> Unit, onOpenSchedule: () -> Unit = {}) {
+fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) -> Unit, onOpenSchedule: () -> Unit = {},
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState()) {
     val context = LocalContext.current
     val profiles by model.profiles.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -118,7 +119,6 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
     val tokens = paletteTokens
     val largeText = LocalConfiguration.current.fontScale >= 1.5f
     // UX-02: long-press a card and drag it. The order shown while dragging is local; it is saved once, on release.
-    val listState = rememberLazyListState()
     val reorder = remember { ProfileReorder() }
     val spacingPx = with(LocalDensity.current) { 16.dp.toPx() }
     val shown = reorder.order?.let { ids ->
@@ -182,7 +182,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = listState,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = FeedbackClearance),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item(key = ProfilesListItem.REORDER_HINT) {
                 StageWidthOptions(model, settings)
@@ -404,7 +404,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         Text(if (fallback == null) stringResource(R.string.profiles_delete_unscheduled, weekdays)
                             else stringResource(R.string.profiles_delete_fallback, weekdays, fallback.name))
                     }
-                    Text(stringResource(R.string.profiles_delete_text))
+                    if (!settings.demoMode) Text(stringResource(R.string.profiles_delete_text))
                 }
             },
             confirmButton = { TextButton(onClick = { model.deleteProfile(profile.id); deleting = null }) { Text(stringResource(R.string.profiles_delete)) } },

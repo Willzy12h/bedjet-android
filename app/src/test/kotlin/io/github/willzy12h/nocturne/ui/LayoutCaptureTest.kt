@@ -156,8 +156,7 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
         assertEquals(1, ui.graph.link.latestSourcedStatus()?.status?.extra?.programStep)
         tonight(R.string.parity_end_night, "end")
         captureTop("tonight-running")
-        // The fixture holds the start notice for a full minute. At large font it can
-        // sit over Saved presets. Use the same visible dismissal as a person would.
+        // Exercise the visible route to a guarded change during a confirmed night.
         ui.tab("Remote")
         ui.checkControl(compose.onNodeWithTag("remote-saved-presets"), "Saved presets").performTouchInput { click() }
         compose.onNodeWithTag("quick-controls").assertExists()
@@ -193,7 +192,12 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
             assertEquals(shownNight.identity, pending.identity)
             assertEquals(shownNight.applied, pending.applied)
             assertEquals(shownNight.wakeAt, pending.wakeAt)
-            compose.onNodeWithTag("status-connection").assertTextEquals(ui.s(R.string.parity_status_demo))
+            // The compact screen uses the same Air/Room entry as idle. Check the
+            // actual labelled connection inside its report, also at large text.
+            compose.onNodeWithTag("header-readings").assertIsDisplayed().performClick()
+            compose.onNode(hasTestTag("status-connection") and hasAnyAncestor(isDialog()))
+                .assertIsDisplayed().assertTextEquals(ui.s(R.string.parity_status_demo))
+            compose.onNode(hasText(ui.s(R.string.remote_close)) and hasAnyAncestor(isDialog())).performClick()
         } finally { gate.complete(Unit) }
         ui.waitUntil { ui.graph.actions.busy.value.runningLabel == null }
         ui.renderPendingFrames()

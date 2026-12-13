@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import io.github.willzy12h.nocturne.core.store.deviceId
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -164,12 +166,12 @@ private data class ProfileDraft(val original: Profile, val edited: Profile, val 
 private fun NocturneApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean) {
     val settings by model.settings.collectAsStateWithLifecycle()
     // Editor drafts and captured dialogues belong to their real or disposable demo session.
-    key(settings.demoMode) { SessionApp(model, tonightRequest, requestedPresets) }
+    key(settings.demoMode) { SessionApp(model, tonightRequest, requestedPresets, rememberIdleCoolDraft(settings.deviceId())) }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @androidx.compose.runtime.Composable
-private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean) {
+private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean, coolDraft: IdleCoolDraft) {
     val configuration = LocalConfiguration.current
     val compactNavigation = configuration.fontScale >= 1.5f && configuration.screenWidthDp < 400
     val view = LocalView.current
@@ -187,6 +189,11 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
     var weeklyPicker by rememberSaveable { mutableStateOf<Int?>(null) }
     var weeklySelection by rememberSaveable { mutableStateOf<String?>(null) }
     val weeklyScroll = rememberScrollState()
+    val profileScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    val active by model.activeNight.collectAsStateWithLifecycle()
+    if (active != null) androidx.compose.runtime.SideEffect { coolDraft.clear() }
+    val tonightScroll = rememberScrollState()
+    val review = rememberTonightReview()
     val closeSchedule = {
         scheduleFrom = null
         weeklyPicker = null
@@ -225,7 +232,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
             // A fresh ViewModel restarts at zero after saved-state restoration. Consume that
             // reset as well, so its next request is not mistaken for the old consumed request.
             handledSetupRequest = setupRequest
-            if (setupRequest > 0) {
+            if (setupRequest > 0 && tab != Tab.SETTINGS) {
                 draftJson?.let { parkedDrafts = parkedDrafts + it; draftJson = null }
                 closeSchedule()
                 tab = Tab.TONIGHT
@@ -238,7 +245,8 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
     LaunchedEffect(model) {
         model.screenNotices.collect { notice ->
             // Tonight shows the confirmed state itself. Keep failures, uncertainty and other screens audible.
-            if (notice.confirmed && notice.shownOnTonight && tab == Tab.TONIGHT &&
+            if (notice.confirmed && (notice.shownOnTonight && tab == Tab.TONIGHT ||
+                notice.shownOnControls && (tab == Tab.TONIGHT || tab == Tab.REMOTE)) &&
                 draftJson == null && scheduleFrom == null) return@collect
             if (!notice.confirmed) snackbar.showSnackbar(notice.text)
             else if (model.activeNight.value?.identity == notice.night) coroutineScope {
@@ -261,6 +269,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
                 draftJson = null
             }
             closeSchedule()
+            model.closeSetupChecklist()
             tab = if (requestedPresets) Tab.REMOTE else Tab.TONIGHT
         }
     }
@@ -270,7 +279,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         val draft = Json.decodeFromString<ProfileDraft>(json)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = MaxContentWidth)) {
         ProfileEditor(model, draft.original, onDone = { draftJson = null },
-            futureStartsOnly = draft.futureStartsOnly,
+            futureStartsOnly = draft.futureStartsOnly, fromTonight = tab == Tab.TONIGHT,
             initialDraft = draft.edited, initialPhase = draft.selection, onDraftChange = { edited ->
                 val updated = Json.encodeToString(draft.copy(edited = edited))
                 if (draftJson?.let { Json.decodeFromString<ProfileDraft>(it).original.id } == draft.original.id) {
@@ -302,6 +311,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
                     Row(Modifier.heightIn(min = 56.dp).testTag("lake-brand").nocturneFocusRing(inside = true).clickable(role = Role.Button,
                         onClickLabel = stringResource(R.string.tab_tonight)) {
                             closeSchedule()
+                            model.closeSetupChecklist()
                             tab = Tab.TONIGHT
                             if (lakeTaps.tap(android.os.SystemClock.elapsedRealtime())) lakeOpen = true
                         },
@@ -316,14 +326,16 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
                     Box(Modifier.align(Alignment.CenterVertically)) { HeaderTemperatures(model) { showDeviceReport = true } }
                 }
                 HorizontalDivider(color = tokens.outline)
-                ConnectionActionStatus(model, Modifier.widthIn(max = MaxContentWidth).padding(horizontal = 16.dp))
+                ConnectionActionStatus(model, Modifier.widthIn(max = MaxContentWidth).padding(horizontal = 16.dp),
+                    inline = scheduleFrom == null && (tab == Tab.REMOTE ||
+                        tab == Tab.TONIGHT && active?.isNap != true && active?.isQuickPreset != true))
             }
         },
         snackbarHost = {
-            // Feedback floats over the screen as a small bubble; the content underneath never moves.
+            // The measured message gets its own space above navigation, outside every scroll viewport.
             SnackbarHost(snackbar, Modifier.onSizeChanged { noticeHeight = it.height }) { data ->
                 val tokens = paletteTokens
-                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
                     val style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
                     val messageLayout = rememberTextMeasurer().measure(data.visuals.message, style = style,
                         constraints = Constraints(maxWidth = with(density) { (maxWidth - 40.dp).roundToPx().coerceAtLeast(1) }))
@@ -332,7 +344,8 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
                         modifier = Modifier.widthIn(max = 360.dp).testTag("feedback-bubble")) {
                         // Short notices dismiss on a tap; only long explanations need their own scrolling area.
                         if (messageLayout.lineCount <= 2) Text(data.visuals.message, style = style, textAlign = TextAlign.Center,
-                            modifier = Modifier.clickable { data.dismiss() }.padding(horizontal = 16.dp, vertical = 10.dp))
+                            modifier = Modifier.clickable { data.dismiss() }.heightIn(min = 48.dp).wrapContentHeight()
+                                .padding(horizontal = 16.dp, vertical = 10.dp))
                         else Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f, fill = false).heightIn(max = (LocalConfiguration.current.screenHeightDp * .25f).dp)
                                 .testTag("snackbar-message-scroll").verticalScroll(rememberScrollState())) {
@@ -357,6 +370,7 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
                 }
                 val tokens = paletteTokens
                 val chooseTab: (Tab) -> Unit = { chosen ->
+                    model.closeSetupChecklist()
                     if (tab == chosen && chosen == Tab.SETTINGS) settingsHomeRequest++
                     closeSchedule()
                     tab = chosen
@@ -409,26 +423,29 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         val modifier = Modifier.widthIn(max = MaxContentWidth)
         // Keep the top and navigation fixed. A scroll-to request must reveal the whole
         // target above even a multi-line accessibility notice, not underneath its dismiss action.
-        val unobscured = modifier.padding(bottom = with(density) { noticeHeight.toDp() })
+        val feedbackHeight = with(density) { noticeHeight.toDp() }
+        val unobscured = modifier.padding(bottom = feedbackHeight)
         val scheduleOrigin = scheduleFrom
-        if (scheduleOrigin != null) WeeklyScheduleScreen(model, modifier, weeklyScroll,
+        if (scheduleOrigin != null) WeeklyScheduleScreen(model, unobscured, weeklyScroll,
             backLabel = stringResource(scheduleOrigin.label), picker = weeklyPicker, selectedId = weeklySelection,
             onPicker = { day, selection -> weeklyPicker = day; weeklySelection = selection },
             onBack = closeSchedule, onEdit = { editDraft(it, true) })
         else when (tab) {
             Tab.TONIGHT -> TonightScreen(model, modifier, onEdit = edit, onEditPhase = editPhase,
-                feedbackVisible = snackbar.currentSnackbarData != null,
+                onOpenRemote = { tab = Tab.REMOTE }, scroll = tonightScroll, review = review,
+                feedbackHeight = feedbackHeight,
                 onOpenSchedule = openSchedule,
                 onOpenReport = { showDeviceReport = true },
                 onOpenBackups = { tab = Tab.SETTINGS; alarmsRequest = 0; sleepRequest = 0; backupsRequest++ },
                 onOpenAlarmSettings = { tab = Tab.SETTINGS; backupsRequest = 0; sleepRequest = 0; alarmsRequest++ },
                 onOpenSleep = { tab = Tab.SETTINGS; backupsRequest = 0; alarmsRequest = 0; sleepRequest++ })
-            Tab.PROFILES -> ProfilesScreen(model, modifier, onEdit = edit, onOpenSchedule = openSchedule)
-            Tab.REMOTE -> RemoteScreen(model, unobscured)
+            Tab.PROFILES -> ProfilesScreen(model, unobscured, onEdit = edit, onOpenSchedule = openSchedule, listState = profileScroll)
+            Tab.REMOTE -> RemoteScreen(model, unobscured, coolDraft)
             Tab.SETTINGS -> SettingsScreen(model, unobscured, backupsRequest, alarmsRequest, settingsHomeRequest,
                 onBackupsRequestHandled = { if (backupsRequest == it) backupsRequest = 0 },
                 onAlarmsRequestHandled = { if (alarmsRequest == it) alarmsRequest = 0 },
-                sleepRequest = sleepRequest, onSleepRequestHandled = { if (sleepRequest == it) sleepRequest = 0 })
+                sleepRequest = sleepRequest, onSleepRequestHandled = { if (sleepRequest == it) sleepRequest = 0 },
+                    onReturnToTonight = { tab = Tab.TONIGHT })
         }
       }
     }
@@ -436,6 +453,3 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
 
 /** The widest a screen's content grows; wider windows centre it. */
 internal val MaxContentWidth = 640.dp
-
-/** Extra scroll room at the end of each screen, so the feedback bubble never hides the last item. */
-internal val FeedbackClearance = 72.dp

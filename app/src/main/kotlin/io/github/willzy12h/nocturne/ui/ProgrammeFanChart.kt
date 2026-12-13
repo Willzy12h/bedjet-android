@@ -1,6 +1,10 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -150,15 +154,18 @@ private fun spokenStages(plan: Plan, bars: List<BarSegment>, activeStep: Int?, f
 
 /** Tonight only. Respect proportional charts and fall back to the full legend if any cell would wrap. */
 @Composable
-internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boolean, byDuration: Boolean, profileCard: Boolean = false) {
+internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boolean, byDuration: Boolean,
+    profileCard: Boolean = false, selected: Int? = null, prefix: String = "stage",
+    insetLayout: Boolean = false, onChoose: ((Int) -> Unit)? = null) {
     val tokens = paletteTokens
     val bars = remember(plan, tokens) { tonightBarSegments(plan, tokens) }
     if (byDuration || bars.size !in 1..7 || LocalDensity.current.fontScale > 1.2f) {
         NightBar(plan, activeStep, fahrenheit = fahrenheit, byDuration = byDuration, mini = profileCard)
+        if (onChoose != null) StageIndex(plan, bars, activeStep, fahrenheit, selected, prefix, onChoose)
         return
     }
     val labels = spokenStages(plan, bars, activeStep, fahrenheit)
-    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp,
+    val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = if (insetLayout) 15.sp else 16.sp,
         fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold)
     val values = bars.map { bar ->
         val step = bar.planned.step
@@ -178,24 +185,30 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
         fun fits(text: String, target: Boolean = false) =
             measurer.measure(text, if (target) targetStyle else style, maxLines = 1).size.width <= room
         val wrapModes = values.any { !fits(it[1]) }
-        if (values.any { (start, mode, target, fan) ->
+        if ((onChoose != null && maxWidth < 48.dp * bars.size) || values.any { (start, mode, target, fan) ->
                 !fits(start) || !fits(target, true) || !fits(fan) || mode.split(' ').any { !fits(it) }
             }) {
             NightBar(plan, activeStep, fahrenheit = fahrenheit, mini = profileCard)
+            if (onChoose != null) StageIndex(plan, bars, activeStep, fahrenheit, selected, prefix, onChoose)
             return@BoxWithConstraints
         }
         Column(Modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth().testTag("tonight-stage-values")) {
+            Row(Modifier.fillMaxWidth().testTag("tonight-stage-values")
+                .then(if (onChoose == null) Modifier else Modifier.selectableGroup())) {
                 bars.forEachIndexed { i, bar ->
                     val active = bar.index == activeStep
                     val tone = if (tokens.dark && bar.planned.step.mode.usesFan)
                         tokens.modeTileInk(bar.planned.step.mode) else bar.colour
                     val (start, mode, target, fan) = values[i]
-                    Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = labels[i] }
+                    val cell = if (onChoose == null) Modifier.clearAndSetSemantics { contentDescription = labels[i] }
+                        else Modifier.stageButton(prefix, plan.firstStageNumber + bar.index, labels[i], selected == bar.index,
+                            tokens.accent) { onChoose(bar.index) }
+                    Column(Modifier.weight(1f).then(cell)
                         .then(if (active) Modifier.border(1.dp, tokens.ink, RoundedCornerShape(8.dp)) else Modifier)
                         .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(start, style = style, color = tokens.ink2)
-                        Canvas(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp).height(if (profileCard) 76.dp else 54.dp)) {
+                        Canvas(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = if (insetLayout) 2.dp else 3.dp)
+                            .height(when { profileCard -> 76.dp; insetLayout -> 34.dp; onChoose != null -> 42.dp; else -> 54.dp })) {
                             val line = 1.dp.toPx()
                             for (level in 0..4) {
                                 val y = (size.height - line) * level / 4 + line / 2
@@ -215,8 +228,41 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
                     }
                 }
             }
-            if (!profileCard) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
+            if (!profileCard && onChoose == null) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
                 style = MaterialTheme.typography.labelMedium, color = tokens.ink2)
+        }
+    }
+}
+
+/** Selected means open for editing. Only a fresh device report earns the outline on the active column. */
+@Composable
+private fun Modifier.stageButton(prefix: String, number: Int, label: String, isOpen: Boolean, tone: Color,
+    onSelect: () -> Unit): Modifier {
+    val shape = RoundedCornerShape(8.dp)
+    return testTag("$prefix-select-$number").nocturneFocusRing(8.dp, inside = true).clip(shape)
+        .then(if (isOpen) Modifier.background(tone.copy(alpha = .15f), shape)
+            .border(2.dp, tone, shape) else Modifier)
+        .selectable(isOpen, role = Role.Button, onClick = onSelect)
+        .clearAndSetSemantics { contentDescription = label }
+        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+}
+
+/** A short proportional STEP can be far narrower than a finger. Give it a separate named target. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StageIndex(plan: Plan, bars: List<BarSegment>, active: Int?, fahrenheit: Boolean,
+    selected: Int?, prefix: String, choose: (Int) -> Unit) {
+    val labels = spokenStages(plan, bars, active, fahrenheit)
+    val tokens = paletteTokens
+    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        bars.forEachIndexed { i, bar ->
+            val n = plan.firstStageNumber + bar.index
+            val time = Format.clock(bar.planned.startsAt)
+            Column(Modifier.stageButton(prefix, n, labels[i], selected == bar.index, tokens.accent) { choose(bar.index) }
+                .padding(horizontal = 6.dp), verticalArrangement = Arrangement.Center) {
+                Text("$n · "+modeName(bar.planned.step.mode), color = tokens.ink, style = MaterialTheme.typography.labelMedium)
+                Text(time, color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }

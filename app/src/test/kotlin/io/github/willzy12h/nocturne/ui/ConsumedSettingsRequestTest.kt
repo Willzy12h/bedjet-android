@@ -74,6 +74,8 @@ class ConsumedSettingsRequestTest {
         ui.tab("Profiles")
         ui.compose.onNodeWithTag("profiles-new").assertIsDisplayed()
         ui.compose.activityRule.scenario.recreate()
+        // Deliver the replacement activity's pending Android and Compose frames before checking the restored tab.
+        ui.renderPendingFrames()
         ui.compose.onNodeWithTag("profiles-new").assertIsDisplayed()
         ui.compose.onNodeWithTag("tonight-card").assertDoesNotExist()
     }

@@ -68,10 +68,13 @@ internal fun LakeBackdrop(modifier: Modifier = Modifier, dawn: Boolean = false, 
 }
 
 @Composable
-internal fun LakePanel(modifier: Modifier = Modifier, dawn: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun LakePanel(modifier: Modifier = Modifier, dawn: Boolean = false, compact: Boolean = false,
+    insetLayout: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     LakeBackdrop(modifier.testTag(if (dawn) "morning-hero" else "tonight-hero"), dawn) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 15.dp else 20.dp, vertical = if (compact) 10.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp), content = content)
+        val inset = when { insetLayout -> 3.dp; compact -> 6.dp; else -> 16.dp }
+        val gap = when { insetLayout -> 0.dp; compact -> 2.dp; else -> 6.dp }
+        Column(Modifier.fillMaxWidth().padding(horizontal = if (compact) 15.dp else 20.dp, vertical = inset),
+            verticalArrangement = Arrangement.spacedBy(gap), content = content)
     }
 }
 

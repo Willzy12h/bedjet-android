@@ -68,7 +68,7 @@ import java.time.ZonedDateTime
 fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = null, legend: Boolean = false,
     end: PlanEnd? = null, phaseInteraction: Boolean = false, onEditPhase: ((PlannedStep) -> Unit)? = null,
     /** The editor uses the same duration and fan scales as the saved profiles. */
-    stepped: Boolean = false, byDuration: Boolean = true) {
+    stepped: Boolean = false, byDuration: Boolean = true, onSelectStep: ((Int) -> Unit)? = null) {
     val total = Duration.between(plan.start, plan.end).toMinutes().coerceAtLeast(1).toFloat()
     val outline = MaterialTheme.colorScheme.outlineVariant
     val nowColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -79,6 +79,11 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
     val fahrenheit = LocalTemperatureFahrenheit.current
     var selected by remember(plan, phaseInteraction) { mutableStateOf<Int?>(null) }
     val currentEdit by rememberUpdatedState(onEditPhase)
+    val pick by rememberUpdatedState(onSelectStep)
+    fun select(index: Int?) {
+        selected = index
+        if (index != null) pick?.invoke(index)
+    }
     val details = plan.steps.map { step ->
         if (step.step.mode.usesTemperature || step.step.mode == Mode.TURBO)
             stringResource(R.string.ux_curve_phase_target, modeName(step.step.mode), Format.clock(step.startsAt),
@@ -110,7 +115,7 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
                     return plan.steps.indexOfFirst { Duration.between(plan.start, it.endsAt).toMinutes() > minute }
                         .takeIf { it >= 0 } ?: plan.steps.lastIndex.takeIf { it >= 0 }
                 }
-                detectTapGestures(onTap = { selected = phaseAt(it.x) }, onLongPress = { point ->
+                detectTapGestures(onTap = { select(phaseAt(it.x)) }, onLongPress = { point ->
                     selected = phaseAt(point.x)
                     selected?.let { currentEdit?.invoke(plan.steps[it]) }
                 })
@@ -118,9 +123,9 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
                 contentDescription = description
                 if (phaseInteraction) {
                     onClick(label = showDetails) {
-                        if (plan.steps.isEmpty()) false else { selected = ((selected ?: -1) + 1) % plan.steps.size; true }
+                        if (plan.steps.isEmpty()) false else { select(((selected ?: -1) + 1) % plan.steps.size); true }
                     }
-                    customActions = details.mapIndexed { index, detail -> CustomAccessibilityAction(detail) { selected = index; true } }
+                    customActions = details.mapIndexed { index, detail -> CustomAccessibilityAction(detail) { select(index); true } }
                 }
             }
         if (stepped) NightBar(plan, null, height = 48.dp, fahrenheit = fahrenheit, plotModifier = interactions, byDuration = byDuration)
@@ -143,7 +148,7 @@ fun NightCurve(plan: Plan, modifier: Modifier = Modifier, now: ZonedDateTime? = 
                 drawLine(nowColor, Offset(nowX, 0f), Offset(nowX, size.height), 2.dp.toPx())
             }
         }
-        selected?.let { index ->
+        selected?.takeIf { onSelectStep == null }?.let { index ->
             Text(details[index], style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("curve-phase-detail").padding(vertical = 8.dp))
         }

@@ -137,7 +137,7 @@ class QuickTargetsAndSetupTest {
         compose.onNodeWithTag("setup-checklist").assertDoesNotExist()
     }
 
-    @Test fun settingsEntryRequestsReopeningAndClearsOnlyOptionalDismissals() {
+    @Test fun settingsEntryReopensTheReviewWithoutChangingStoredDismissals() {
         val model = model(true)
         runBlocking { model.graph.repository.updateSettings { it.copy(setupDismissedOptional = setOf("health", "widget")) } }
         compose.setContent {
@@ -146,7 +146,8 @@ class QuickTargetsAndSetupTest {
         }
         compose.openSettingsPage("permissions")
         compose.onNodeWithTag("open-setup-checklist").performScrollTo().performClick()
-        compose.waitUntil(5_000) { model.setupChecklistOpen.value && model.settings.value.setupDismissedOptional.isEmpty() }
+        compose.waitUntil(5_000) { model.setupChecklistOpen.value }
+        assertEquals(setOf("health", "widget"), model.settings.value.setupDismissedOptional)
         assertEquals(1, model.setupChecklistRequest.value)
         assertTrue(model.settings.value.demoMode)
         compose.runOnIdle { model.closeSetupChecklist() }
@@ -209,7 +210,7 @@ class QuickTargetsAndSetupTest {
             NocturneTheme(settings, model.now()) { TonightScreen(model, Modifier, onEdit = {}) }
         }
         compose.onNodeWithTag("quick-nap-options").performScrollTo()
-        val tags = listOf("tonight-detail-toggle", "quick-nap-options", "quick-nap-start")
+        val tags = listOf("tonight-detail-toggle", "quick-nap-options", "quick-nap-start", "lake-edit-saved-preview")
         val before = tags.associateWith { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
         compose.onNodeWithTag("busy-overlay").assertDoesNotExist()
         val busy = ReflectionHelpers.getField<MutableStateFlow<Boolean>>(model, "_busy")
@@ -218,6 +219,7 @@ class QuickTargetsAndSetupTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("busy-overlay").assertIsDisplayed()
         tags.forEach { assertEquals(it, before[it], compose.onNodeWithTag(it).getUnclippedBoundsInRoot()) }
+        compose.onNodeWithTag("lake-edit-saved-preview").assertIsNotEnabled()
         compose.runOnIdle { busy.value = false }
         compose.mainClock.advanceTimeByFrame()
         compose.mainClock.autoAdvance = true

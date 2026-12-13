@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.saveable.rememberSaveable
 import io.github.willzy12h.nocturne.core.plan.Block
 import io.github.willzy12h.nocturne.core.plan.Plan
 import androidx.activity.compose.BackHandler
@@ -116,7 +117,7 @@ private val PHASE_MODES = listOf(Mode.COOL, Mode.HEAT, Mode.EXTENDED_HEAT, Mode.
 @Composable
 fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
     initialDraft: Profile? = null, onDraftChange: (Profile) -> Unit = {}, initialPhase: EditorPhaseSelection? = null,
-    futureStartsOnly: Boolean = false) {
+    futureStartsOnly: Boolean = false, fromTonight: Boolean = false) {
     var profile by remember(original.id) { mutableStateOf(initialDraft ?: original) }
     LaunchedEffect(profile) { onDraftChange(profile) }
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -128,10 +129,10 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
     var fanShape by remember(original.id) { mutableStateOf(profile.middle.fanShape) }
     var focusedPhase by remember(original.id) { mutableStateOf(initialPhase) }
     var focusRequest by remember(original.id) { mutableIntStateOf(0) }
-    var middleOpen by remember(original.id) { mutableStateOf(initialPhase?.block == Block.MIDDLE) }
+    var middleOpen by rememberSaveable(original.id) { mutableStateOf(initialPhase?.block == Block.MIDDLE) }
     val middleFocus = remember { BringIntoViewRequester() }
     LaunchedEffect(focusedPhase, focusRequest) {
-        if (focusedPhase?.block == Block.MIDDLE) { middleOpen = true }
+        if (focusRequest > 0 && focusedPhase?.block == Block.MIDDLE) middleOpen = true
     }
     val night by model.activeNight.collectAsStateWithLifecycle()
     val trackingTonight = night?.profileId == original.id
@@ -178,7 +179,8 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
         )
     }
 
-    var addingTo by remember(original.id) { mutableStateOf<Block?>(null) }
+    var revision by rememberSaveable(original.id) { mutableIntStateOf(0) }
+    var addingTo by rememberSaveable(original.id) { mutableStateOf<Block?>(null) }
     val wake = model.wakePreview(profile)
     val tokens = paletteTokens
     val save = {
@@ -201,6 +203,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
             AddStepContent(block, f, onCancel = { addingTo = null }) { target, phase ->
                 val list = phasesOf(target)
                 setPhases(target, list + phase)
+                revision++
                 addingTo = null
                 focusedPhase = EditorPhaseSelection(target, list.size)
                 focusRequest++
@@ -212,7 +215,11 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             DemoModePanel(model)
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                val origin = stringResource(if (futureStartsOnly) R.string.weekly_schedule else R.string.profiles_title)
+                val origin = stringResource(when {
+                    futureStartsOnly -> R.string.weekly_schedule
+                    fromTonight -> R.string.tab_tonight
+                    else -> R.string.profiles_title
+                })
                 AccentLink(stringResource(R.string.parity_back, origin), leave,
                     Modifier.weight(1f).testTag("editor-back"), fontSize = 15.sp)
                 AccentLink(stringResource(R.string.editor_save), save, Modifier.testTag("editor-save"),
@@ -222,22 +229,38 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(profile.name, color = tokens.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(if (futureStartsOnly) R.string.lake_future else R.string.lake_saved), color = tokens.ink,
+                    style = MaterialTheme.typography.titleLarge)
                 if (trackingTonight) Text(stringResource(if (futureStartsOnly) R.string.weekly_active_edit else R.string.editor_running_tonight),
                     color = tokens.ink2, fontSize = 13.sp)
-                // The name and season come first: they are what a new profile needs before anything else.
+                // Season remains beside timing, below the editable programme.
                 OutlinedTextField(profile.name, { profile = profile.copy(name = it.take(40)) }, label = { Text(stringResource(R.string.editor_name)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneTextFieldColors())
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Season.entries.forEach { s -> FilterChip(profile.season == s, { profile = profile.copy(season = s) }, label = { Text(stringResource(seasonName(s))) }, colors = nocturneFilterChipColors()) }
-                }
-                Text(stringResource(R.string.scheduled_bedtime_preview), style = MaterialTheme.typography.titleMedium,
+                Text(stringResource(R.string.scheduled_bedtime_preview), style = MaterialTheme.typography.labelLarge,
                     color = tokens.ink)
                 preview.fold(
                     onSuccess = { plan ->
-                        NightCurve(plan, phaseInteraction = true, stepped = true, byDuration = settings.stageBarsByDuration, onEditPhase = { step ->
-                            focusedPhase = editorPhaseSelection(profile, plan, step.block, step.startsAt)
-                            focusRequest++
-                        })
+                        SavedStageControls(plan, profile, f, settings.stageBarsByDuration, revision,
+                            onChange = { source, new ->
+                                if (source.block == Block.MIDDLE) {
+                                    val current = profile.middle
+                                    val modeOnly = new.mode != current.mode
+                                    profile = profile.copy(middle = if (modeOnly) current.copy(mode = new.mode,
+                                        tempStart = new.mode.clampTemp(current.tempStart), tempEnd = new.mode.clampTemp(current.tempEnd))
+                                    else current.copy(fanStart = new.fanPercent, fanEnd = new.fanPercent,
+                                        tempStart = new.temperature, tempEnd = new.temperature))
+                                } else setPhases(source.block, phasesOf(source.block).mapIndexed { i, old ->
+                                    if (i == source.index) new else old
+                                })
+                            }, onAdvanced = {
+                                focusedPhase = it
+                                focusRequest++
+                            }, onAdd = { addingTo = it }, onRemove = { source ->
+                                if (source.block != Block.MIDDLE) {
+                                    setPhases(source.block, phasesOf(source.block).filterIndexed { i, _ -> i != source.index })
+                                    focusedPhase = null
+                                    revision++
+                                }
+                            })
                         Row(Modifier.fillMaxWidth()) {
                             val tick: @Composable (String, TextAlign) -> Unit = { text, align ->
                                 Text(text, Modifier.weight(1f), color = tokens.ink2, fontSize = 12.sp, textAlign = align)
@@ -251,6 +274,9 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                     onFailure = { Text(it.message.orEmpty(), color = tokens.ink) },
                 )
                 if (!validDurations) Text(stringResource(R.string.editor_invalid_phase_duration), color = tokens.ink)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Season.entries.forEach { s -> FilterChip(profile.season == s, { profile = profile.copy(season = s) }, label = { Text(stringResource(seasonName(s))) }, colors = nocturneFilterChipColors()) }
+                }
                 Section(stringResource(R.string.editor_timing), Modifier.testTag("editor-timing")) {
                     TimeRow(stringResource(R.string.editor_bedtime), profile.bedtimeMinute) { profile = profile.copy(bedtimeMinute = it) }
                     SwitchRow(stringResource(R.string.editor_wake_with_alarm), stringResource(R.string.editor_wake_with_alarm_help), profile.wakeSource.useAlarm) {
@@ -268,7 +294,7 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                 }
 
                 PhaseList(Block.START, stringResource(R.string.parity_group_start), profile.start, f, preview.getOrNull(), focusedPhase, focusRequest,
-                    profile.limits, onAdd = { addingTo = Block.START }) { profile = profile.copy(start = it) }
+                    profile.limits, onAdd = { addingTo = Block.START }) { revision++; profile = profile.copy(start = it) }
 
                 Column(Modifier.bringIntoViewRequester(middleFocus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val middle = profile.middle
@@ -371,9 +397,9 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
 
                 }
                 PhaseList(Block.WAKE, stringResource(if (wake.fromAlarm) R.string.parity_group_wake_alarm else R.string.parity_group_wake), profile.wake, f,
-                    preview.getOrNull(), focusedPhase, focusRequest, profile.limits, onAdd = { addingTo = Block.WAKE }) { profile = profile.copy(wake = it) }
+                    preview.getOrNull(), focusedPhase, focusRequest, profile.limits, onAdd = { addingTo = Block.WAKE }) { revision++; profile = profile.copy(wake = it) }
                 PhaseList(Block.AFTER_WAKE, stringResource(R.string.parity_group_after), profile.afterWake, f, preview.getOrNull(), focusedPhase, focusRequest,
-                    profile.limits, onAdd = { addingTo = Block.AFTER_WAKE }, prominent = true) { profile = profile.copy(afterWake = it) }
+                    profile.limits, onAdd = { addingTo = Block.AFTER_WAKE }, prominent = true) { revision++; profile = profile.copy(afterWake = it) }
 
                 Section(stringResource(R.string.editor_limits)) {
                     Text(stringResource(R.string.editor_limits_help), style = MaterialTheme.typography.bodySmall)
@@ -426,13 +452,14 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
 internal fun PhaseList(block: Block, label: String, phases: List<Phase>, f: Boolean, plan: Plan?,
     focus: EditorPhaseSelection?, focusRequest: Int, limits: ProfileLimits, onAdd: () -> Unit,
     prominent: Boolean = false, onChange: (List<Phase>) -> Unit) {
-    var open by remember(block) { mutableStateOf<Int?>(null) }
+    // A launch selection is an initial position, not a request to reopen after rotation.
+    val requested = focus?.takeIf { it.block == block }?.index
+    var open by rememberSaveable(block) { mutableStateOf(requested) }
     val rowHeights = remember(block) { mutableMapOf<Int, Int>() }
     // Keep unchanged measurements across reorders: equal-height rows need not be measured again.
     SideEffect { rowHeights.keys.retainAll(phases.indices.toSet()) }
     val rowGap = 8.dp
     val gapPx = with(LocalDensity.current) { rowGap.toPx() }
-    val requested = focus?.takeIf { it.block == block }?.index
     // The step being carried and how far, so the others slide out of its way as it passes them.
     var held by remember(block) { mutableStateOf<Int?>(null) }
     var carried by remember(block) { mutableFloatStateOf(0f) }
@@ -450,7 +477,7 @@ internal fun PhaseList(block: Block, label: String, phases: List<Phase>, f: Bool
         }
     }
     val landing = held?.let { destination(it, carried) }
-    LaunchedEffect(requested, focusRequest) { requested?.let { open = it } }
+    LaunchedEffect(requested, focusRequest) { if (focusRequest > 0 && requested != null) open = requested }
     val start = when (block) {
         Block.START -> plan?.start
         Block.WAKE -> plan?.wake?.minusMinutes(phases.sumOf { it.minutes }.toLong())
@@ -472,7 +499,7 @@ internal fun PhaseList(block: Block, label: String, phases: List<Phase>, f: Bool
         phases.forEachIndexed { index, phase ->
             val requester = remember(block, index) { BringIntoViewRequester() }
             LaunchedEffect(requested, focusRequest) {
-                if (requested == index) { withFrameNanos { }; requester.bringIntoView() }
+                if (requested == index && (focusRequest > 0 || open == index)) { withFrameNanos { }; requester.bringIntoView() }
             }
             val phaseStart = start?.plusMinutes(phases.take(index).sumOf { it.minutes }.toLong())
             val effectiveTemperature = if (phase.mode == Mode.TURBO) 86 else phase.temperature
@@ -521,10 +548,14 @@ internal fun PhaseList(block: Block, label: String, phases: List<Phase>, f: Bool
             if (open == index) ModalBottomSheet(onDismissRequest = { open = null }, containerColor = paletteTokens.sheet, scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
                 Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp).verticalScroll(rememberScrollState())) {
+                    val phaseEnd = phaseStart?.plusMinutes(phase.minutes.toLong())
                     StepEditorContent(
                         title = stringResource(R.string.editor_step_title, blockName(block), index + 1),
+                        endTime = phaseEnd?.let(Format::clock),
+                        nextMode = phaseEnd?.let { plan?.stepAt(it)?.second?.step?.mode },
                         phase = phase, fahrenheit = f,
-                        runs = phaseStart?.let { at -> stringResource(R.string.parity_runs, Format.clock(at), Format.clock(at.plusMinutes(phase.minutes.toLong()))) },
+                        runs = if (phaseStart != null && phaseEnd != null)
+                            stringResource(R.string.parity_runs, Format.clock(phaseStart), Format.clock(phaseEnd)) else null,
                         tag = "editor-phase-controls-${block.name}-$index",
                         fanSlider = { value, mode, update -> FanSlider(value, stringResource(R.string.slider_fan), limits, mode, update) },
                         onDone = { open = null },

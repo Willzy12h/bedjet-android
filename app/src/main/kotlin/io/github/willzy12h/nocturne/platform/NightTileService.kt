@@ -9,9 +9,8 @@ import android.service.quicksettings.TileService
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.night.Confidence
-import io.github.willzy12h.nocturne.core.link.LinkState
-import io.github.willzy12h.nocturne.core.link.latestStatusFrom
-import io.github.willzy12h.nocturne.core.store.deviceId
+import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.widget.quickSurfaceReading
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.ui.MainActivity
 
@@ -19,17 +18,18 @@ import io.github.willzy12h.nocturne.ui.MainActivity
 class NightTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
-        // A failed local save cannot hide a known contradiction for this exact night and target.
-        val night=graph.repository.activeNight.value?.let { saved ->
-            if (saved.confidence == Confidence.CONFIRMED && graph.actions.hasProgrammeUncertainty(saved))
-                saved.copy(confidence = Confidence.UNKNOWN) else saved
-        }
-        // Only the chosen BedJet's own report can show it idle; one from another unit leaves it unknown.
-        val target=graph.repository.settings.value.deviceId()
-        val knownIdle=graph.link.state.value == LinkState.READY && graph.link.latestStatusFrom(target)?.isRunning == false
+        val saved = graph.repository.activeNight.value
+        val report = quickSurfaceReading(this, saved, allowLive = true)
+        val current = saved?.takeIf { report.manual || report.step?.usesFan == true }
+        val knownIdle = saved == null && report.fresh?.mode == Mode.STANDBY
         qsTile?.apply {
-            state=state(night,knownIdle)
-            subtitle=getString(subtitle(night,knownIdle))
+            state = state(current, knownIdle)
+            subtitle = getString(when {
+                report.step == Mode.WAIT -> R.string.tonight_planned_pause
+                current?.isNap == true -> R.string.nap_running
+                current?.isQuickPreset == true -> R.string.lake_running
+                else -> subtitle(current, knownIdle)
+            })
             updateTile()
         }
     }

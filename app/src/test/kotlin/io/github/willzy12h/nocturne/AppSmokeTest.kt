@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne
 
+import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.openRemote
 import io.github.willzy12h.nocturne.ui.navTab
 import io.github.willzy12h.nocturne.ui.openSettingsPage
@@ -7,6 +8,8 @@ import io.github.willzy12h.nocturne.ui.openSettingsPage
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -192,10 +195,18 @@ class AppSmokeTest {
             val night = graph.repository.activeNight.value!!
             graph.repository.setActiveNight(night.copy(confidence = io.github.willzy12h.nocturne.core.night.Confidence.UNKNOWN))
         }
+        val message = s(R.string.tonight_refresh_unavailable)
         compose.waitUntil(5_000) {
-            compose.onAllNodes(hasText("BedJet state unknown", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasTestTag("tonight-hero-status") and hasText(message)).fetchSemanticsNodes().size == 1
         }
-        compose.onNodeWithTag("tonight-fixed-wake").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("tonight-hero-status").assertTextEquals(message).assertIsDisplayed()
+        compose.onNodeWithText(s(R.string.lake_running)).assertDoesNotExist()
+        val planned = requireNotNull(graph.repository.activeNight.value).wakeAt
+        compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(planned))
+        compose.onNodeWithTag("tonight-fixed-wake").performScrollTo().assertIsDisplayed().assertHasNoClickAction()
+            .assert(hasAnyDescendant(hasText(s(R.string.quiet_planned))))
+        // The plan footer now owns the wake's origin, separate from the live status.
+        compose.onNodeWithTag("tonight-card")
             .assert(hasAnyDescendant(hasText(s(R.string.gpt12_wake_profile_fallback), substring = true)))
         compose.onNodeWithText("Waking you at").assertDoesNotExist()
         assertTrue(compose.onAllNodes(hasText("Now:", substring = true)).fetchSemanticsNodes().isEmpty())
@@ -207,6 +218,7 @@ class AppSmokeTest {
         compose.onNode(hasText(s(R.string.guard_keep)) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(original, graph.repository.activeNight.value?.identity)
         assertEquals(io.github.willzy12h.nocturne.core.night.Confidence.UNKNOWN, graph.repository.activeNight.value?.confidence)
+        compose.onNodeWithText(s(R.string.quiet_check_before_another)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Track current run").performScrollTo().assertIsDisplayed()
     }
 

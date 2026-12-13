@@ -41,7 +41,7 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
     val runtime by model.runtime.collectAsStateWithLifecycle()
     val settings by model.settings.collectAsStateWithLifecycle()
     val offer = runtime.resumeOffer?.takeIf { candidate ->
-        !candidate.night.hasClockTimedNap && candidate.night.deviceId == settings.deviceId() && candidate.commandVersion == runtime.generation &&
+        !candidate.night.isNap && !candidate.night.isTestRun && !candidate.night.isQuickPreset && candidate.night.deviceId == settings.deviceId() && candidate.commandVersion == runtime.generation &&
             runCatching { now.isBefore(ZonedDateTime.parse(candidate.expiresAt)) }.getOrDefault(false)
     }
     fun captureResume(confirmed: Boolean): CommandRequest? = offer?.let {
@@ -72,7 +72,7 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
                     captureResume(true)?.let { request -> guard.resume(resumeSaved) { model.runCaptured(request) } }
                 }) { Text(stringResource(R.string.recovery_resume_programme)) }
             }
-            if (night == null && offer != null && (showIdleResume || offer.night.isNap)) {
+            if (night == null && offer != null && showIdleResume) {
                 OutlinedButton(onClick = { captureResume(false)?.let { model.runCaptured(it) } }) { Text(stringResource(R.string.recovery_resume_previous)) }
             }
             // A night replaced by this one can still be resumed while its offer lasts.
@@ -106,7 +106,8 @@ fun NightRecoveryControls(model: AppViewModel, night: ActiveNight?, guard: Night
 @Composable
 internal fun TonightResumeAction(model: AppViewModel, guard: NightGuard, offer: ResumeOffer) {
     val title = stringResource(R.string.tonight_resume_night)
-    ResumeNightButton {
+    val wake = runCatching { ZonedDateTime.parse(offer.night.wakeAt) }.getOrNull()
+    ResumeNightButton(wake?.let { Format.clock(it) }) {
         val request = CommandRequest(Command.RESUME, null, offer.night.deviceId, expected = null,
             requireIdentity = true, reviewedResumeOffer = resumeOfferHash(offer))
         guard.resume(title) { model.runCaptured(request) }
@@ -114,10 +115,13 @@ internal fun TonightResumeAction(model: AppViewModel, guard: NightGuard, offer: 
 }
 
 @Composable
-internal fun ResumeNightButton(onClick: () -> Unit) {
+internal fun ResumeNightButton(wake: String? = null, onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = Modifier.testTag("tonight-resume"),
         contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp)) {
-        Text(stringResource(R.string.tonight_resume_night))
+        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.tonight_resume_night))
+            if (wake != null) Text(wake, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+        }
     }
 }
 

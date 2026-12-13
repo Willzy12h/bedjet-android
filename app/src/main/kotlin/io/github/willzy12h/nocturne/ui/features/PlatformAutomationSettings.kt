@@ -40,6 +40,7 @@ import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
+import io.github.willzy12h.nocturne.core.plan.AlarmPolicy
 import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.platform.*
 import io.github.willzy12h.nocturne.ui.Format
@@ -171,12 +172,21 @@ import kotlin.math.roundToInt
             NocturneSlider(value = offset, onValueChange = { offset = it }, valueRange = 60f..1080f, steps = 33,
                 enabled = editable, onValueChangeFinished = { save { it.copy(minutesBeforeWake = offset.roundToInt()) } },
                 modifier = Modifier.semantics { contentDescription = duration }, colors = amountSliderColors())
-            val preview = plan ?: AutoStartSchedule.next(graph, graph.now())
-            Text(when (preview?.wakeSource) {
-                AutoStartWakeSource.ALARM -> stringResource(R.string.auto_start_alarm_wake, Format.clock(preview.wakeAt!!))
-                AutoStartWakeSource.OVERRIDE -> stringResource(R.string.auto_start_override_wake, Format.clock(preview.wakeAt!!))
-                else -> stringResource(R.string.auto_start_profile_fallback, Format.clockOfDay(selected?.wakeSource?.defaultWakeMinute ?: 7 * 60))
-            }, style = MaterialTheme.typography.bodySmall)
+            // Use the same eligible occurrence as the scheduler. A skipped or guarded night
+            // without a plan must never advertise the profile wake as an upcoming start.
+            val wake = plan?.wakeAt
+            val guarded = selected != null && AlarmPolicy(saved).requiresWakeConfirmation(selected)
+            Text(when {
+                wake != null && plan.wakeSource == AutoStartWakeSource.ALARM ->
+                    stringResource(R.string.auto_start_alarm_wake, Format.clock(wake))
+                wake != null && plan.wakeSource == AutoStartWakeSource.OVERRIDE ->
+                    stringResource(R.string.auto_start_override_wake, Format.clock(wake))
+                wake != null && plan.wakeSource == AutoStartWakeSource.PROFILE ->
+                    stringResource(R.string.auto_start_profile_fallback, Format.clock(wake))
+                !config.enabled -> stringResource(R.string.auto_start_disabled)
+                guarded && editable && saved.targetDevice == config.deviceId -> stringResource(R.string.auto_start_no_guarded_wake)
+                else -> stringResource(R.string.auto_start_no_start)
+            }, Modifier.testTag("before-wake-preview"), style = MaterialTheme.typography.bodySmall)
         }
         AutomationSwitch(stringResource(R.string.auto_start_only_charging), config.onlyIfCharging, editable) { value -> save { it.copy(onlyIfCharging = value) } }
         if (config.onlyIfCharging) Text(stringResource(R.string.auto_start_charging_grace), style = MaterialTheme.typography.bodySmall)

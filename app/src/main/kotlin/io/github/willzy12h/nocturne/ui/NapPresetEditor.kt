@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -55,7 +58,8 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
     var draft by rememberSaveable(preset, stateSaver = napDraftSaver) { mutableStateOf(preset) }
     var hours by rememberSaveable(preset) { mutableStateOf((preset.durationMinutes / 60).toString()) }
     var minutes by rememberSaveable(preset) { mutableStateOf((preset.durationMinutes % 60).toString()) }
-    var adding by remember { mutableStateOf<Block?>(null) }
+    var revision by rememberSaveable(preset) { mutableIntStateOf(0) }
+    var adding by rememberSaveable(preset) { mutableStateOf<Block?>(null) }
     var focused by remember { mutableStateOf<EditorPhaseSelection?>(null) }
     var focusRequest by remember { mutableIntStateOf(0) }
     val h = hours.toIntOrNull() ?: 0
@@ -72,7 +76,21 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
         plan == null -> preview?.exceptionOrNull()?.planMessage(context) ?: stringResource(R.string.nap_editor_invalid)
         else -> null
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.nap_editor_title)) },
+    var discarding by rememberSaveable { mutableStateOf(false) }
+    val dismiss: () -> Unit = {
+        if (candidate != preset) discarding = true else onDismiss()
+    }
+    if (discarding) AlertDialog(onDismissRequest = { discarding = false },
+        title = { Text(stringResource(R.string.lake_discard_nap)) },
+        confirmButton = { NocturneTextButton(onClick = { discarding = false; onDismiss() }) {
+            Text(stringResource(R.string.editor_discard))
+        } },
+        dismissButton = { NocturneTextButton(onClick = { discarding = false }) {
+            Text(stringResource(R.string.editor_keep_editing))
+        } })
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.nap_editor_title)) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 520.dp).fillMaxWidth(),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.lake_saved_nap), style = MaterialTheme.typography.bodySmall)
@@ -87,7 +105,33 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
                 }
                 if (plan != null) {
                     Column(Modifier.fillMaxWidth().testTag("nap-preview")) {
-                        TonightProgrammeBar(plan, null, fahrenheit = fahrenheit, byDuration = false)
+                        val snapshot = NapProgramme.snapshot(stringResource(R.string.nap_editor_title), draft, selectedProfile)
+                    SavedStageControls(plan, snapshot, fahrenheit, byDuration = false, revision = revision, nap = draft,
+                        onChange = { source, phase ->
+                            if (!draft.useProfileOpening) {
+                                draft = when (source.block) {
+                                    Block.MIDDLE -> draft.copy(untilWake = phase.copy(minutes = 1))
+                                    Block.START -> draft.copy(opening = draft.opening.mapIndexed { i, old ->
+                                        if (i == source.index) phase else old })
+                                    else -> draft
+                                }
+                            }
+                        }, onAdvanced = { source ->
+                            if (source.block == Block.START && !draft.useProfileOpening) {
+                                focused = source
+                                focusRequest++
+                            }
+                        }, onAdd = { adding = Block.START }, onRemove = { source ->
+                            if (!draft.useProfileOpening) {
+                                draft = when (source.block) {
+                                    Block.MIDDLE -> draft.copy(untilWake = null)
+                                    Block.START -> draft.copy(opening = draft.opening.filterIndexed { i, _ -> i != source.index })
+                                    else -> draft
+                                }
+                                focused = null
+                                revision++
+                            }
+                        })
                     }
                     fun time(at: ZonedDateTime) = if (at.toLocalDate() == now.toLocalDate()) Format.clock(at)
                         else at.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
@@ -104,6 +148,7 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
                 if (!draft.useProfileOpening) {
                     PhaseList(Block.START, stringResource(R.string.parity_group_start), draft.opening, fahrenheit, plan,
                         focused, focusRequest, ProfileLimits(), onAdd = { adding = Block.START }) {
+                        revision++
                         draft = draft.copy(opening = it)
                     }
                     NapUntilWake(draft.untilWake, fahrenheit) { draft = draft.copy(untilWake = it) }
@@ -115,13 +160,14 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
             NocturneTextButton(onClick = { candidate?.let(onSave) }, enabled = plan != null,
                 modifier = Modifier.testTag("save-nap-preset")) { Text(stringResource(R.string.editor_save)) }
         },
-        dismissButton = { NocturneTextButton(onClick = onDismiss) { Text(stringResource(R.string.feature_cancel)) } })
+        dismissButton = { NocturneTextButton(onClick = dismiss) { Text(stringResource(R.string.feature_cancel)) } })
     adding?.let { block ->
         ModalBottomSheet(onDismissRequest = { adding = null }, containerColor = paletteTokens.sheet,
             scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = .48f),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             AddStepContent(block, fahrenheit, onCancel = { adding = null }, groups = listOf(Block.START)) { group, phase ->
                 val phases = draft.opening
+                revision++
                 draft = draft.copy(opening = phases + phase)
                 focused = EditorPhaseSelection(group, phases.size)
                 focusRequest++

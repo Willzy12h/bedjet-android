@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +80,9 @@ internal fun tonightHeroTitle(mode: Mode?, confidence: Confidence, change: Chang
     refresh: TonightRefreshState?): Int = when {
     confidence == Confidence.PENDING && change == ChangeKind.START -> R.string.lake_starting
     confidence == Confidence.PENDING && change == ChangeKind.RESUME -> R.string.lake_resuming
+    // The app already accepted the edit. This is not a routine foreground refresh.
+    confidence == Confidence.PENDING && (change == ChangeKind.REAPPLY || change == ChangeKind.STAGE_FAN) ->
+        R.string.quiet_change_pending
     confidence == Confidence.FAILED && change == ChangeKind.START -> R.string.lake_start_failed
     confidence == Confidence.FAILED && change == ChangeKind.RESUME -> R.string.lake_resume_failed
     confidence == Confidence.UNKNOWN || confidence == Confidence.FAILED ||
@@ -123,7 +127,7 @@ private fun String?.parsedTime(): ZonedDateTime? = this?.let { runCatching { Zon
 @Composable
 internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runtime: RuntimeState, settings: Settings,
     profileName: String, phoneAlarm: ZonedDateTime?, evidence: TonightRunningEvidence, now: ZonedDateTime, showReading: Boolean = true,
-    refreshState: TonightRefreshState? = null, heroShowsStatus: Boolean = false) {
+    refreshState: TonightRefreshState? = null, heroShowsStatus: Boolean = false, compact: Boolean = false, editScope: String? = null) {
     val sameTarget = DeviceId.same(night.deviceId, settings.deviceId())
     val confidence = (status.confidence ?: night.confidence).takeIf { sameTarget } ?: Confidence.UNKNOWN
     val pendingWake = pendingTonightWakeChange(night, status, runtime, settings.deviceId(), phoneAlarm)
@@ -148,15 +152,19 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
         else -> R.string.tonight_running_awaiting_status
     }
     val tokens = paletteTokens
-    if (!heroShowsStatus || headline != R.string.tonight_running_confirmed) Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
+    if (!heroShowsStatus || pendingWake != null || night.trackingManual || headline == R.string.tonight_running_scheduled) Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Dot(tokens.visible(if (current != null) tokens.accent else tokens.warn, tokens.surface), sizeDp = 8)
         Text(stringResource(headline), Modifier.testTag("tonight-running-state"), color = tokens.ink,
             style = MaterialTheme.typography.labelLarge)
     }
     val name = if (pendingStart) night.pending?.intended?.profile?.name ?: profileName else profileName
-    Text(name, Modifier.semantics { heading() }, color = tokens.ink,
-        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Column(Modifier.then(if (compact) Modifier.heightIn(min = 48.dp) else Modifier),
+        verticalArrangement = Arrangement.Center) {
+        Text(name, Modifier.semantics { heading() }, color = tokens.ink,
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (editScope != null) Text(editScope, color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
+    }
     if (current != null && showReading) {
         val plan = requireNotNull(evidence.confirmedPlan)
         val step = requireNotNull(evidence.stepIndex)
@@ -165,7 +173,7 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
         Text(listOfNotNull(summary, next?.let { nextChange(current, it.step, it.startsAt, settings.fahrenheit) }).joinToString("\n"),
             Modifier.testTag("home-run-status"), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
     }
-    if (pendingStart) Note(stringResource(R.string.tonight_running_start_waiting))
+    if (pendingStart && !heroShowsStatus) Note(stringResource(R.string.tonight_running_start_waiting))
     if (pendingWake != null) {
         pendingWake.requestedWake?.let {
             TonightRunningFact(if (pendingWake.isPhoneAlarm) R.string.tonight_running_phone_alarm else R.string.tonight_running_requested_wake,
@@ -229,33 +237,28 @@ private fun TonightRunningFact(label: Int, value: String, modifier: Modifier = M
     }
 }
 
+/** A reported step occupies the same slot as the idle Nap row.
+ * Never synthesize an active step from elapsed wall time, including during reconnect.
+ */
 @Composable
-internal fun TonightOffConfirmed(resumable: Boolean, onDismiss: () -> Unit) {
+internal fun TonightStepSummary(plan: Plan?, evidence: TonightRunningEvidence, fahrenheit: Boolean) {
+    val index = evidence.stepIndex
+    val current = evidence.currentReading
     val tokens = paletteTokens
-    // "Night ended" contradicts a valid Resume action. Keep the actual Off receipt separate.
-    if (resumable) {
-        Row(Modifier.fillMaxWidth().testTag("tonight-off-confirmed"), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Dot(tokens.visible(tokens.accent, tokens.surface), sizeDp = 8)
-            Text(stringResource(R.string.tonight_running_off_confirmed),
-                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                color = tokens.ink, style = MaterialTheme.typography.labelLarge)
-            NocturneTextButton(onClick = onDismiss, modifier = Modifier.testTag("dismiss-off-receipt")) {
-                Text(stringResource(R.string.snackbar_dismiss))
-            }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("tonight-step-slot"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (plan != null && index != null && current != null && evidence.confirmedPlan == plan) {
+            val next = nextReportedStep(plan, current, index, requireNotNull(evidence.markerAt))
+            Text(stringResource(R.string.bedside_running_step, plan.firstStageNumber + index,
+                plan.firstStageNumber + plan.steps.lastIndex), Modifier.testTag("tonight-hero-step"),
+                style = MaterialTheme.typography.labelLarge, color = tokens.ink)
+            val summary = if (evidence.confirmedPause) stringResource(R.string.quiet_waiting)
+                else observedMode(current, current = true, boost = false)
+            Text(listOfNotNull(summary, next?.let { nextChange(current, it.step, it.startsAt, fahrenheit) }).joinToString("\n"),
+                Modifier.weight(1f).testTag("home-run-status"), color = tokens.ink2,
+                style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
+        } else if (plan != null) {
+            Text(stringResource(R.string.midnight_planned_programme), color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
         }
-        return
-    }
-    Column(Modifier.fillMaxWidth().testTag("tonight-off-confirmed"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Dot(tokens.visible(tokens.accent, tokens.surface), sizeDp = 8)
-            Text(stringResource(R.string.tonight_running_off_confirmed), color = tokens.ink,
-                style = MaterialTheme.typography.labelLarge)
-        }
-        Text(stringResource(R.string.tonight_running_night_ended), Modifier.semantics { heading() },
-            color = tokens.ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Note(stringResource(R.string.tonight_running_bedjet_off))
-        NocturneOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.tonight_running_back)) }
     }
 }

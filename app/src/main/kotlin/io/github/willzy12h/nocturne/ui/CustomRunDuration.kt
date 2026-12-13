@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -55,15 +56,15 @@ internal fun enteredMinutes(total: Int?, maximumMinutes: Int): Int? =
     total?.takeIf { it >= 1 && maximumMinutes >= 1 }?.coerceAtMost(maximumMinutes)
 
 @Composable
-internal fun CustomRunDuration(captured: CapturedDuration, now: () -> ZonedDateTime, onDismiss: () -> Unit, onConfirm: (CapturedDuration) -> Unit) {
+internal fun CustomRunDuration(captured: CapturedDuration, now: () -> ZonedDateTime, onDismiss: () -> Unit, canConfirm: Boolean = true, onConfirm: (CapturedDuration) -> Unit) {
     val initial = requireNotNull(captured.request.actionPreset).minutes.coerceIn(1, captured.maximumMinutes)
-    var hours by remember(captured) { mutableStateOf((initial / 60).toString()) }
-    var minutes by remember(captured) { mutableStateOf((initial % 60).toString()) }
+    var hours by rememberSaveable(captured) { mutableStateOf((initial / 60).toString()) }
+    var minutes by rememberSaveable(captured) { mutableStateOf((initial % 60).toString()) }
     val h = hours.toIntOrNull()
     val m = minutes.toIntOrNull()
     val total = if (h != null && h in 0..255 && m != null && m in 0..59) h * 60 + m else null
     val chosen = enteredMinutes(total, captured.maximumMinutes)
-    val valid = chosen != null
+    val valid = canConfirm && chosen != null
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.remote_custom_title)) },
         text = {
@@ -90,7 +91,8 @@ internal fun CustomRunDuration(captured: CapturedDuration, now: () -> ZonedDateT
                         minutesField(Modifier.fillMaxWidth())
                     }
                 }
-                if (chosen == null) Text(stringResource(R.string.remote_custom_invalid))
+                if (!canConfirm) Text(stringResource(R.string.lake_timer_wait))
+                else if (chosen == null) Text(stringResource(R.string.remote_custom_invalid))
                 else {
                     Text(stringResource(R.string.remote_duration_preview, Format.dayClock(now().plusMinutes(chosen.toLong())),
                         durationText(chosen)))

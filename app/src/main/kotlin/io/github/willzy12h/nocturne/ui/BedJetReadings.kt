@@ -32,7 +32,8 @@ import java.time.ZonedDateTime
 
 /** Present device evidence and planned changes in the same way on both screens. */
 @Composable
-internal fun BedJetReadings(model: AppViewModel, settings: Settings, tag: String, modifier: Modifier = Modifier,
+internal fun BedJetReadings(model: AppViewModel, settings: Settings, tag: String, current: Boolean,
+    modifier: Modifier = Modifier,
     keepTemperaturesWhileDisconnected: Boolean = true, sending: PresetSending? = null, showRunStatus: Boolean = true,
     compact: Boolean = false) {
     val reading by model.status.collectAsStateWithLifecycle()
@@ -45,7 +46,6 @@ internal fun BedJetReadings(model: AppViewModel, settings: Settings, tag: String
     val runtime by model.runtime.collectAsStateWithLifecycle()
     val latest = reading
     val currentConnection = live && link == LinkState.READY
-    val current = currentConnection && (settings.demoMode || recent)
     val now = model.now()
     val target = settings.deviceId()
     val limits = settings.resolveProfile(profiles, now)?.limits ?: ProfileLimits()

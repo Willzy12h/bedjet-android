@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,17 +36,22 @@ internal fun HeaderTemperatures(model: AppViewModel, onClick: () -> Unit) {
     val recent by model.readingFresh.collectAsStateWithLifecycle()
     val bluetoothOff by model.bluetoothOff.collectAsStateWithLifecycle()
     val released by model.graph.sessions.released.collectAsStateWithLifecycle()
-    val current = reading.takeIf { remoteReportIsCurrent(link, live, settings.demoMode, recent) }
+    val current = reading.takeIf { (settings.demoMode || settings.targetDevice != null) &&
+        remoteReportIsCurrent(link, live, settings.demoMode, recent, released, bluetoothOff) }
     val missing = stringResource(R.string.bedside_missing)
     val air = current?.let { tempText(it.actualTemperature, settings.fahrenheit) } ?: missing
     val room = current?.let { tempText(it.ambientTemperature, settings.fahrenheit) } ?: missing
     val connection = headerConnection(settings.demoMode, settings.targetDevice != null, released,
         bluetoothOff, link, current != null)
-    val spoken = if (current == null) stringResource(connection.text)
+    val connectionLabel = stringResource(connection.text)
+    val spoken = if (current == null) connectionLabel
         else stringResource(R.string.remote_air_room, air, room)
     Row(Modifier.heightIn(min = 48.dp).nocturneFocusRing().clickable(role = Role.Button,
         onClickLabel = stringResource(R.string.remote_device_report), onClick = onClick)
-        .testTag("header-readings").semantics { contentDescription = spoken }.padding(horizontal = 4.dp),
+        .testTag("header-readings").semantics {
+            contentDescription = spoken
+            if (current != null) stateDescription = connectionLabel
+        }.padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         val airLabel = stringResource(R.string.bedside_air)
         val roomLabel = stringResource(R.string.bedside_room)

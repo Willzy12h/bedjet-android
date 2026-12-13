@@ -86,5 +86,9 @@ class MidnightRemoteTest {
         assertFalse(remoteReportIsCurrent(LinkState.CONNECTING, live = true, demo = false, recent = true))
         assertTrue(remoteReportIsCurrent(LinkState.READY, live = true, demo = false, recent = true))
         assertTrue(remoteReportIsCurrent(LinkState.READY, live = true, demo = true, recent = false))
+        assertFalse(remoteReportIsCurrent(LinkState.READY, live = true, demo = false, recent = true, released = true))
+        assertFalse(remoteReportIsCurrent(LinkState.READY, live = true, demo = false, recent = true, bluetoothOff = true))
+        assertTrue(remoteReportIsCurrent(LinkState.READY, live = true, demo = true, recent = false,
+            released = true, bluetoothOff = true))
     }
 }

@@ -6,6 +6,8 @@ import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.ManualControls
 import io.github.willzy12h.nocturne.core.store.rememberManual
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import io.github.willzy12h.nocturne.widget.PRESET_OFF
 import org.junit.Rule
 import org.junit.Test
@@ -56,6 +58,8 @@ abstract class StudioHome(private val width: Int) {
         }
         set("draft-cool-temperature", 44f)
         set("draft-cool-fan", 45f)
+        ui.tab("Tonight")
+        ui.tab("Remote")
         tap("remote-timer")
         c.onNodeWithText("Hours").performTextReplacement("1")
         c.onNodeWithText("Minutes").performTextReplacement("0")
@@ -90,6 +94,80 @@ abstract class StudioHome(private val width: Int) {
         tap("remote-mode-STANDBY")
         ui.waitUntil { graph.link.status.value?.mode == Mode.STANDBY && !ui.model.busy.value }
         org.junit.Assert.assertEquals(before.manualControls, repo.settings.value.manualControls)
+    }
+
+
+    @Test fun modeChangeKeepsTheControlsInPlaceAndOnlyTheLastReportedModeIsSelected() {
+        val c = ui.compose
+        val graph = ui.graph
+        fun tag(id: String) = c.onNodeWithTag(id)
+        fun tap(id: String) = tag(id).performScrollTo().assertIsEnabled().performTouchInput { click() }
+        fun mode(expected: Mode) {
+            ui.waitUntil { graph.link.status.value?.mode == expected && !ui.model.busy.value }
+            tag("remote-mode-" + expected.name).assertIsSelected()
+        }
+        fun controls() = listOf(ui.s(R.string.slider_temp), ui.s(R.string.slider_fan)).map { c.onNodeWithContentDescription(it) }
+        fun snapshot(slider: SemanticsNodeInteraction): List<Int> {
+            // A normal command must not dim the track. Exercise the actual pixels and the hit gate separately.
+            val rect = slider.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val width = rect.width.toInt()
+            val height = rect.height.toInt()
+            val graphic = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+            return try {
+                val root = c.activity.window.decorView
+                c.runOnUiThread {
+                    root.draw(android.graphics.Canvas(graphic).apply { translate(-rect.left, -rect.top) })
+                }
+                List(width) { x -> graphic.getPixel(x, height / 2) }.also { row ->
+                    org.junit.Assert.assertTrue("Sample spans the thumb and track", row.distinct().size > 2)
+                }
+            } finally { graphic.recycle() }
+        }
+        ui.tab("Remote")
+        tap("remote-mode-HEAT")
+        mode(Mode.HEAT)
+        ui.renderPendingFrames()
+        val bounds = controls().map { it.getUnclippedBoundsInRoot() }
+        val pixels = controls().map { snapshot(it.assertIsEnabled()) }
+        ui.capture("remote-$width-heat")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val owner = graph.scope.launch { graph.actions.exclusive { entered.complete(Unit); release.await() } }
+        try {
+            ui.waitUntil { entered.isCompleted }
+            tap("remote-mode-DRY")
+            ui.waitUntil { graph.actions.busy.value.queuedCount > 0 }
+            ui.renderPendingFrames()
+            tag("remote-mode-HEAT").assertIsSelected()
+            tag("remote-mode-DRY").assertIsNotSelected()
+            tag("remote-mode-STANDBY").assertIsEnabled()
+            org.junit.Assert.assertEquals(bounds, controls().map { it.getUnclippedBoundsInRoot() })
+            val during = controls().map { snapshot(it.assertIsNotEnabled()) }
+            pixels.zip(during).forEach { (a,b) ->
+                org.junit.Assert.assertTrue("Slider pixels changed while waiting", a == b)
+            }
+            ui.capture("remote-$width-changing")
+        } finally {
+            release.complete(Unit)
+            ui.waitUntil { owner.isCompleted }
+        }
+        mode(Mode.DRY)
+        tap("remote-mode-COOL")
+        mode(Mode.COOL)
+        controls().forEach { it.assertIsEnabled() }
+        ui.tab("Tonight")
+        ui.renderPendingFrames()
+        tag("tonight-remote").assertTextContains("Cool", substring = true)
+        tag("tonight-remote-off").assertIsEnabled()
+        tag("tonight-start").assertIsDisplayed()
+        ui.capture("remote-$width-in-tonight")
+        tag("tonight-remote").performTouchInput { click() }
+        mode(Mode.COOL)
+        ui.tab("Tonight")
+        tag("tonight-remote-off").performTouchInput { click() }
+        ui.waitUntil { graph.link.status.value?.mode == Mode.STANDBY && !ui.model.busy.value }
+        tag("tonight-remote").assertDoesNotExist()
+        tag("tonight-start").assertIsEnabled()
     }
 
     @Test fun savedRailOnlyOpensReviewAndWidgetSampleIsInert() {

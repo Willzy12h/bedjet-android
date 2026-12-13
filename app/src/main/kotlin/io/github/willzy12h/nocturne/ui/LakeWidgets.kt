@@ -92,12 +92,15 @@ internal fun LakeWidgetPreview(demo: Boolean, standalone: Boolean = false) {
             SwitchRow(stringResource(R.string.lake_wallpaper), null, wallpaper, Modifier.testTag("widget-wallpaper")) { wallpaper = it }
             if (!demo) {
                 val manager = AppWidgetManager.getInstance(context)
+            // Launcher placements can change while Settings is in the background.
+            var refresh by remember { mutableIntStateOf(0) }
+            androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { refresh++; onPauseOrDispose { } }
                 val providers = listOf(
                     Triple(QuickControlsReceiver::class.java, QuickControlsConfigActivity::class.java, R.string.lake_controls),
                     Triple(SingleActionReceiver::class.java, SingleActionConfigActivity::class.java, R.string.lake_single))
                 var count = 0
                 for ((provider, page, label) in providers) {
-                    val ids = remember(manager, provider) { manager.getAppWidgetIds(ComponentName(context, provider)).sorted() }
+                    val ids = remember(manager, provider, refresh) { manager.getAppWidgetIds(ComponentName(context, provider)).sorted() }
                     count += ids.size
                     ids.forEachIndexed { i, id ->
                         NocturneTextButton(onClick = {

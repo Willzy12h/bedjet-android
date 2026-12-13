@@ -4,7 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
@@ -28,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.willzy12h.nocturne.R
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = false) {
     val context = LocalContext.current
@@ -76,7 +81,9 @@ internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = fal
                 }
             },
             confirmButton = {
-                Column {
+                // Material places a two-line action group and a shorter dismiss action on
+                // overlapping rows at large text. Let one layout measure all three targets.
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     if (statusPreview) NocturneTextButton(onClick = {
                         val clip = ClipData.newPlainText("Nocturne diagnostics", report)
                         clip.description.extras = PersistableBundle().apply {
@@ -93,9 +100,11 @@ internal fun DiagnosticsExport(model: AppViewModel, statusPreview: Boolean = fal
                     }, modifier = Modifier.testTag("diagnostics-save")) {
                         Text(stringResource(if (statusPreview) R.string.diagnostics_save_txt else R.string.diagnostics_save))
                     }
+                    NocturneTextButton(onClick = { reviewedReport = null }) {
+                        Text(stringResource(R.string.feature_cancel))
+                    }
                 }
-            },
-            dismissButton = { NocturneTextButton(onClick = { reviewedReport = null }) { Text(stringResource(R.string.feature_cancel)) } })
+            })
     }
 }
 

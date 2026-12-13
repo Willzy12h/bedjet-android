@@ -75,7 +75,7 @@ class TonightLayoutTest {
     @Test fun usualWakeIsLabelledAndRequiresConfirmationBeforeStart() {
         val policy = WakeProtection.fromUsualWake(7 * 60 + 15)
         ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.copy(wakeProtection = policy) } } }
-        val start = ui.compose.onNodeWithText(ui.s(R.string.tonight_choose_wake_and_start))
+        val start = ui.compose.onNodeWithText(ui.s(R.string.quiet_confirm_wake))
         start.assertIsDisplayed()
         ui.compose.onNodeWithTag("tonight-wake-source").assertTextContains(ui.s(R.string.wake_usual)).performClick()
         val time = Format.dayClock(ui.model.startPreview(requireNotNull(ui.model.tonightsProfile())).wake.time)

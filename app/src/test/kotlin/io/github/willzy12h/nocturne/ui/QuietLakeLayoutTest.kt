@@ -150,6 +150,38 @@ class QuietLakeMorningTest {
     }
     @get:Rule val rules = ui.rules
 
+    @Test fun morningWithAValidNewPlanFitsTheInsetHeightWithOneSelectedStage() {
+        val c = ui.compose
+        val graph = ui.graph
+        val now = graph.now()
+        // A shift worker choosing a new night at 09:00. All three recent disclosures exist.
+        c.runOnIdle {
+            lakeProgramme(ui)
+            graph.clock = Clock.fixed(now.toInstant(), now.zone)
+            runBlocking { graph.repository.updateSettings { it.setWakeOverride(now.plusHours(8), now) } }
+        }
+        ui.renderPendingFrames()
+        val content = c.onNodeWithTag("tonight-content")
+        fun measure() = content.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue() /
+            c.density.density
+        ui.capture("all-recaps-closed")
+        c.onNodeWithText(ui.s(R.string.midnight_show_recap)).assertExists()
+        c.onNodeWithTag("last-night").assertExists()
+        c.onNodeWithTag("weekly-recap-toggle").assertExists()
+        val closed = measure()
+        println("All three disclosures closed at inset height: $closed dp scroll")
+        c.onNodeWithTag("stage-select-3").performTouchInput { click() }
+        ui.renderPendingFrames()
+        ui.capture("all-recaps-with-stage")
+        val range = measure()
+        println("All three disclosures with an open stage at 411 × 819 dp: $range dp scroll")
+        assertEquals("All collapsed on 411dp", 0f, closed, 1f)
+        assertEquals("One stage with all three disclosures on 411dp", 0f, range, 1f)
+        ui.checkControl(c.onNodeWithTag("weekly-recap-toggle"), "with-stage-and-week", scroll = false)
+        c.onNodeWithTag("stage-select-3").assertIsSelected()
+        assertNull(graph.repository.activeNight.value)
+    }
+
     @Test fun recapAndHistoryHaveIndependentTargetsAndNeitherCoversNap() {
         ui.renderPendingFrames()
         val recap = ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap))

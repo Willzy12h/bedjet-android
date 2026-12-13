@@ -42,12 +42,15 @@ import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.TonightChoice
 import io.github.willzy12h.nocturne.core.store.WeeklySchedule
+import io.github.willzy12h.nocturne.platform.AutoStartSchedule
+import io.github.willzy12h.nocturne.ui.features.AutoStartSettingsSection
 import java.time.DayOfWeek
 import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 
-// Day values are 1–7. Zero is the default-profile picker and null means no picker is open.
+// Day values are 1–7. Only one disclosure can be active.
+private const val AUTOMATIC_PICKER = -1
 private const val DEFAULT_PICKER = 0
 
 @Composable
@@ -61,7 +64,7 @@ internal fun WeeklyScheduleScreen(model: AppViewModel, modifier: Modifier, scrol
     val tokens = paletteTokens
     val now = model.now()
     Column(modifier.fillMaxSize().verticalScroll(scroll).testTag("weekly-schedule")
-        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = FeedbackClearance)) {
+        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)) {
         AccentLink(backLabel, onBack, modifier = Modifier.testTag("weekly-back"), fontSize = 14.sp)
         Text(stringResource(R.string.weekly_schedule), Modifier.semantics { heading() },
             color = tokens.ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -80,17 +83,31 @@ internal fun WeeklyScheduleScreen(model: AppViewModel, modifier: Modifier, scrol
             val profile = profiles.firstOrNull { it.id == schedule.profileIdFor(day) }
             val summary = profile?.name ?: fallback?.let { stringResource(R.string.weekly_default_named, it.name) } ?: empty
             val expanded = picker == day.value
-            WeeklyRow(if (day == now.dayOfWeek) stringResource(R.string.weekly_today, name) else name, summary,
+            WeeklyRow(if (day == settings.manualNightDate(now).dayOfWeek) stringResource(R.string.weekly_today, name) else name, summary,
                 expanded, Modifier.testTag("weekly-day-${day.value}")) {
                 if (expanded) onPicker(null, null) else onPicker(day.value, profile?.id)
             }
-            if (expanded) WeeklyProfilePicker(
-                stringResource(R.string.weekly_every_day, name), profiles, selectedId,
-                missingChoice = fallback?.let { stringResource(R.string.weekly_use_default_named, it.name) }
-                    ?: stringResource(R.string.weekly_use_default),
-                saveLabel = stringResource(R.string.weekly_save_day, name), onChoice = { onPicker(day.value, it) },
-                onSave = { model.setWeeklyProfile(day, selectedId); onPicker(null, null) }, onEdit = onEdit,
-            )
+            if (expanded) {
+                val choice = if (selectedId == null) fallback else profiles.firstOrNull { it.id == selectedId }
+                // Weekly preferences are not a preview of a specific alarm or an override for tonight.
+                val wakingDay = day.plus(1)
+                val rule = settings.validWakeProtection()?.rule(wakingDay)
+                val wake = when {
+                    choice == null -> null
+                    rule != null -> stringResource(R.string.weekly_next_wake,
+                        weekdayName(wakingDay), Format.clockOfDay(rule.usualMinute))
+                    else -> stringResource(R.string.weekly_profile_wake,
+                        Format.clockOfDay(choice.wakeSource.defaultWakeMinute))
+                }
+                WeeklyProfilePicker(
+                    stringResource(R.string.weekly_every_day, name), profiles, selectedId,
+                    missingChoice = fallback?.let { stringResource(R.string.weekly_use_default_named, it.name) }
+                        ?: stringResource(R.string.weekly_use_default),
+                    saveLabel = stringResource(R.string.weekly_save_day, name), onChoice = { onPicker(day.value, it) },
+                    onSave = { model.setWeeklyProfile(day, selectedId); onPicker(null, null) }, onEdit = onEdit,
+                    wake = wake,
+                )
+            }
             HorizontalDivider(color = tokens.hairline)
         }
         val expanded = picker == DEFAULT_PICKER
@@ -103,6 +120,23 @@ internal fun WeeklyScheduleScreen(model: AppViewModel, modifier: Modifier, scrol
             onChoice = { onPicker(DEFAULT_PICKER, it) },
             onSave = { model.setWeeklyFallback(selectedId); onPicker(null, null) }, onEdit = onEdit)
         Text(stringResource(R.string.weekly_default_explanation), color = tokens.ink2, fontSize = 12.sp)
+
+        // Reuse Settings' guarded start editor. A day assignment alone can never enable a start,
+        // select an automatic profile or give consent for a particular device.
+        val config = AutoStartSchedule.settings(model.graph)
+        val automatic = profiles.firstOrNull { it.id == config.profileId }
+        val summary = when {
+            !config.enabled -> stringResource(R.string.runtime_command_off)
+            settings.demoMode || automatic == null || config.deviceId != settings.targetDevice ||
+                config.validationErrors().isNotEmpty() -> stringResource(R.string.weekly_auto_paused)
+            else -> automatic.name
+        }
+        val open = picker == AUTOMATIC_PICKER
+        HorizontalDivider(Modifier.padding(top = 12.dp), color = tokens.hairline)
+        WeeklyRow(stringResource(R.string.lake_automatic), summary, open, Modifier.testTag("weekly-automatic")) {
+            onPicker(if (open) null else AUTOMATIC_PICKER, null)
+        }
+        if (open) AutoStartSettingsSection(model.graph)
     }
 }
 
@@ -124,11 +158,13 @@ private fun WeeklyRow(title: String, summary: String, expanded: Boolean, modifie
 
 @Composable
 private fun WeeklyProfilePicker(title: String, profiles: List<Profile>, selectedId: String?, missingChoice: String,
-    saveLabel: String, onChoice: (String?) -> Unit, onSave: () -> Unit, onEdit: (Profile) -> Unit) {
+    saveLabel: String, onChoice: (String?) -> Unit, onSave: () -> Unit, onEdit: (Profile) -> Unit, wake: String? = null) {
     val tokens = paletteTokens
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tokens.sheet).padding(8.dp)) {
         Text(title, Modifier.padding(horizontal = 6.dp, vertical = 4.dp).semantics { heading() },
             color = tokens.ink, fontWeight = FontWeight.SemiBold)
+        if (wake != null) Text(wake, Modifier.padding(horizontal = 6.dp).testTag("weekly-wake-preview"),
+            color = tokens.ink2, fontSize = 14.sp)
         Column(Modifier.selectableGroup()) {
             profiles.forEach { profile ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
