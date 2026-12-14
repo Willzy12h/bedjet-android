@@ -94,6 +94,23 @@ class SavedDataCompatibilityTest {
         assertEquals(WakingDayRule(525, 480, 570), protection.rule(DayOfWeek.SATURDAY))
     }
 
+    @Test fun `upgrading from 1_4_4 preserves immediate airflow until explicitly changed`() {
+        fun read(version: String): BackupBundle {
+            val directory = versions.single { it.name == version }
+            val backup = BackupCodec.decode(File(directory, "backup.json").readText())
+            val settings = BackupCodec.json.decodeFromString(Settings.serializer(), File(directory, "settings.json").readText())
+            assertEquals(settings, backup.settings)
+            assertEquals(backup, BackupCodec.decode(BackupCodec.encode(backup)))
+            return backup
+        }
+        val installed = read("1.4.4")
+        val optedIn = read("2.0.0")
+        assertEquals(false, installed.settings.gradualFan)
+        assertEquals(false, "gradualFan" in BackupCodec.json.parseToJsonElement(BackupCodec.encode(installed))
+            .jsonObject.getValue("settings").jsonObject)
+        assertEquals(installed.copy(createdAt = optedIn.createdAt, settings = installed.settings.copy(gradualFan = true)), optedIn)
+    }
+
     @TestFactory fun `every released version's saved data still reads`(): List<DynamicTest> {
         assertTrue(versions.size >= 4, "saved-data holds a folder per released version")
         return versions.map { version ->

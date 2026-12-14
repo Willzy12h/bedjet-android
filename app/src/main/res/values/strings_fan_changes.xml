@@ -1,0 +1,6 @@
+<resources>
+    <string name="fan_gradual">Gradual fan changes</string>
+    <string name="fan_gradual_on" formatted="false">Ease into manual fan changes. From 40% to 100% takes about 7 seconds, back down about 3. Off stays immediate. Turbo and stored programmes keep their own timing.</string>
+    <string name="fan_gradual_off">Fan changes are immediate. Turn on to raise the airflow gently and lower it a little faster.</string>
+    <string name="fan_stopped">Fan change stopped</string>
+</resources>

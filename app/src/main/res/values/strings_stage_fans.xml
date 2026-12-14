@@ -3,6 +3,7 @@
         <item quantity="one">%1$d step · Height shows fan speed</item>
         <item quantity="other">%1$d steps · Height shows fan speed</item>
     </plurals>
+    <string name="stage_minutes_compact">%1$dm</string>
     <string name="stage_chart_number">Step %1$d · %2$s</string>
     <string name="stage_equal_width">Equal steps</string>
     <string name="stage_duration_width">By duration</string>

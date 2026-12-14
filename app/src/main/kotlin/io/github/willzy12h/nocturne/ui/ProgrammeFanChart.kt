@@ -152,18 +152,15 @@ private fun spokenStages(plan: Plan, bars: List<BarSegment>, activeStep: Int?, f
             bar.fanPercent, Format.clock(step.startsAt), Format.clock(step.endsAt))
     }
 
-/** Tonight only. Respect proportional charts and fall back to the full legend if any cell would wrap. */
+/** Keep one column per step when it fits. The plot and selector stack at higher densities. */
 @Composable
 internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boolean, byDuration: Boolean,
     profileCard: Boolean = false, selected: Int? = null, prefix: String = "stage",
-    insetLayout: Boolean = false, onChoose: ((Int) -> Unit)? = null) {
+    insetLayout: Boolean = false, captionBelow: Boolean = false, onChoose: ((Int) -> Unit)? = null) {
     val tokens = paletteTokens
     val bars = remember(plan, tokens) { tonightBarSegments(plan, tokens) }
-    if (byDuration || bars.size !in 1..7 || LocalDensity.current.fontScale > 1.2f) {
-        NightBar(plan, activeStep, fahrenheit = fahrenheit, byDuration = byDuration, mini = profileCard)
-        if (onChoose != null) StageIndex(plan, bars, activeStep, fahrenheit, selected, prefix, onChoose)
-        return
-    }
+    if (bars.isEmpty()) return
+    val separateTargets = byDuration || bars.size > 7 || LocalDensity.current.fontScale > 1.2f
     val labels = spokenStages(plan, bars, activeStep, fahrenheit)
     val style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = if (insetLayout) 15.sp else 16.sp,
         fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold)
@@ -185,11 +182,19 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
         fun fits(text: String, target: Boolean = false) =
             measurer.measure(text, if (target) targetStyle else style, maxLines = 1).size.width <= room
         val wrapModes = values.any { !fits(it[1]) }
-        if ((onChoose != null && maxWidth < 48.dp * bars.size) || values.any { (start, mode, target, fan) ->
+        if (separateTargets || (onChoose != null && maxWidth < 48.dp * bars.size) || values.any { (start, mode, target, fan) ->
                 !fits(start) || !fits(target, true) || !fits(fan) || mode.split(' ').any { !fits(it) }
             }) {
-            NightBar(plan, activeStep, fahrenheit = fahrenheit, mini = profileCard)
-            if (onChoose != null) StageIndex(plan, bars, activeStep, fahrenheit, selected, prefix, onChoose)
+            // Siblings of BoxWithConstraints share the same origin. Stack both pieces explicitly
+            // and let the interactive, numbered stage labels serve as the only legend.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                if (!captionBelow && !profileCard && onChoose != null)
+                    Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
+                        color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
+                NightBar(plan, activeStep, fahrenheit = fahrenheit, byDuration = byDuration,
+                    mini = profileCard || onChoose != null)
+                if (onChoose != null) StageIndex(plan, bars, activeStep, selected, prefix, labels, values, onChoose)
+            }
             return@BoxWithConstraints
         }
         Column(Modifier.fillMaxWidth().testTag("night-bar"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -247,21 +252,49 @@ private fun Modifier.stageButton(prefix: String, number: Int, label: String, isO
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
 }
 
-/** A short proportional STEP can be far narrower than a finger. Give it a separate named target. */
-@OptIn(ExperimentalLayoutApi::class)
+/** One continuous plot, with the readable stage controls underneath. Never let the chart and
+ * its controls occupy the same Box. Group by measured label width rather than mode name. */
 @Composable
-private fun StageIndex(plan: Plan, bars: List<BarSegment>, active: Int?, fahrenheit: Boolean,
-    selected: Int?, prefix: String, choose: (Int) -> Unit) {
-    val labels = spokenStages(plan, bars, active, fahrenheit)
+private fun StageIndex(plan: Plan, bars: List<BarSegment>, active: Int?, selected: Int?, prefix: String,
+    labels: List<String>, values: List<List<String>>, choose: (Int) -> Unit) {
     val tokens = paletteTokens
-    FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        bars.forEachIndexed { i, bar ->
-            val n = plan.firstStageNumber + bar.index
-            val time = Format.clock(bar.planned.startsAt)
-            Column(Modifier.stageButton(prefix, n, labels[i], selected == bar.index, tokens.accent) { choose(bar.index) }
-                .padding(horizontal = 6.dp), verticalArrangement = Arrangement.Center) {
-                Text("$n · "+modeName(bar.planned.step.mode), color = tokens.ink, style = MaterialTheme.typography.labelMedium)
-                Text(time, color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
+    val style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp, fontFeatureSettings = "tnum")
+    val modeStyle = style.copy(fontWeight = FontWeight.Bold)
+    val cells = values.mapIndexed { i, (start, mode, target, fan) ->
+        val stage = bars[i].planned
+        val value = if (stage.step.mode.usesFan && !stage.step.mode.usesTemperature && stage.minutes < 60)
+            stringResource(R.string.stage_minutes_compact, stage.minutes) else target
+        Triple("${plan.firstStageNumber + i} · $start", mode, "$value · $fan")
+    }
+    val measurer = rememberTextMeasurer(cacheSize = 48)
+    val minTextWidth = cells.maxOf { (time, mode, reading) ->
+        maxOf(measurer.measure(time, style, maxLines = 1).size.width,
+            measurer.measure(mode, modeStyle, maxLines = 1).size.width,
+            measurer.measure(reading, style, maxLines = 1).size.width)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cellWidth = with(LocalDensity.current) { maxOf(48.dp.roundToPx(), minTextWidth + 6.dp.roundToPx()) }
+        val columns = (constraints.maxWidth / cellWidth).coerceIn(1, minOf(4, bars.size))
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            for (row in bars.indices.chunked(columns)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    for (i in row) {
+                        val bar = bars[i]
+                        val (time, mode, reading) = cells[i]
+                        val tone = if (tokens.dark && bar.planned.step.mode.usesFan)
+                            tokens.modeTileInk(bar.planned.step.mode) else bar.colour
+                        Column(Modifier.weight(1f)
+                            .stageButton(prefix, plan.firstStageNumber + i, labels[i], selected == i, tokens.accent) { choose(i) }
+                            .then(if (active == i) Modifier.border(1.dp, tokens.ink, RoundedCornerShape(8.dp)) else Modifier)
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(time, style = style, color = tokens.ink2)
+                            Text(mode, style = modeStyle, color = tokens.readableText(tone, tokens.surface))
+                            Text(reading, style = style, color = tokens.ink)
+                        }
+                    }
+                    if (row.size < columns) Spacer(Modifier.weight((columns - row.size).toFloat()))
+                }
             }
         }
     }

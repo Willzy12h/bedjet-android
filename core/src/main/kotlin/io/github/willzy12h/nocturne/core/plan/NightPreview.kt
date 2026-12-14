@@ -66,7 +66,20 @@ class AlarmPolicy(private val settings: Settings = Settings()) {
 }
 
 data class Preview(val plan: Plan?, val wake: WakeChoice, val refusalReason: String?,
-    val durationProblem: NightDurationProblem? = null)
+    val durationProblem: NightDurationProblem? = null) {
+    /** A review draft is never a start decision. A guarded Start still needs the explicit wake
+     * confirmation. Both display and local slider saves must use the same dated, viable plan. */
+    fun planForEditing(profile: Profile, now: ZonedDateTime, settings: Settings): Plan? {
+        plan?.let { return it }
+        if (durationProblem != NightDurationProblem.CONFIRM_WAKE) return null
+        val length = Duration.between(now, wake.time)
+        if (length < WakeResolver.MIN_NIGHT || length > WakeResolver.MAX_NIGHT) return null
+        return try {
+            val base = PlanCompiler.compile(profile, now, wake.time)
+            settings.tonightStageFans?.applyTo(base, profile, settings) ?: base
+        } catch (_: PlanException) { null }
+    }
+}
 object NightPreview {
     fun forStartNow(profile: Profile, now: ZonedDateTime, alarm: ZonedDateTime?, override: TonightOverride? = null,
         settings: Settings = Settings(), alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null, tonightFans: Boolean = false): Preview {

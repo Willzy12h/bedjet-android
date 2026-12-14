@@ -109,6 +109,9 @@ data class Settings(
     /** Explicit mode overrides; absent entries retain legacy Warm/Cool values losslessly. */
     val quickDefaults: List<ActionPreset> = emptyList(),
     val manualControls: List<ManualControls> = emptyList(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val gradualFan: Boolean = false,
     val setupChecklistCompleted: Boolean = false,
     val setupDismissedOptional: Set<String> = emptySet(),
     /** Collapsing content never removes the section's accessible header. */
@@ -245,6 +248,7 @@ data class Settings(
             // As a new install has them: none saved, so each is its built-in (Extend is back to its default too).
             quickDefaults = defaults.quickDefaults,
             manualControls = emptyList(),
+            gradualFan = defaults.gradualFan,
         )
     }
 

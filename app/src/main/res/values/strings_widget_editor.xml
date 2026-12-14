@@ -1,0 +1,36 @@
+<resources>
+    <string name="widget_editor_size">Size</string>
+    <string name="widget_editor_buttons">Buttons</string>
+    <string name="widget_editor_style">Style</string>
+    <string name="widget_editor_shortcut">Single action</string>
+    <string name="widget_editor_multi">Quick controls</string>
+    <string name="widget_editor_remote">Quick controls · Remote</string>
+    <string name="widget_editor_sample">Preview status</string>
+    <string name="widget_editor_current">In app</string>
+    <string name="widget_editor_night">Night</string>
+    <string name="widget_editor_lost">Offline</string>
+    <string name="widget_editor_follow">Follow app</string>
+    <string name="widget_editor_dark">Dark</string>
+    <string name="widget_editor_light">Light</string>
+    <string name="widget_editor_save">Save layout</string>
+    <string name="widget_editor_saved">Layout saved</string>
+    <string name="widget_editor_reset">Reset layout</string>
+    <string name="widget_editor_preview">Preview only · Your launcher sets the actual size.</string>
+    <string name="widget_editor_single_help">One column shows one shortcut. Choose two or more columns for Quick controls.</string>
+    <string name="widget_editor_defaults">Saved choices apply to new widgets. To change a widget already on your home screen, edit it below.</string>
+    <string name="widget_editor_pin">Changes only this widget. Resize it on your home screen.</string>
+    <string name="widget_editor_demo">Demo layout only. Your home screen widgets stay unchanged.</string>
+    <string name="widget_editor_hidden">Hidden at this size · %1$s</string>
+    <string name="widget_editor_drag">Hold and drag a button, or tap two to swap them. Off always stays available.</string>
+    <string name="widget_editor_selected">%1$s selected. Choose a button to swap.</string>
+    <string name="widget_editor_select">Select to swap</string>
+    <string name="widget_editor_keep">Keep editing</string>
+    <string name="widget_editor_discard">Discard layout changes?</string>
+    <string name="widget_editor_discard_yes">Discard</string>
+    <string name="widget_editor_unavailable">A saved action is no longer available. Choose another button.</string>
+    <string name="widget_editor_failed">Couldn’t update this widget. Check it is still on your home screen and try again.</string>
+    <string name="widget_editor_offline">Disconnected</string>
+    <string name="widget_editor_preview_only">Layout preview</string>
+    <string name="widget_editor_sample_wake">Usual wake %1$s</string>
+    <string name="widget_editor_button_hint">Choose the buttons to show, in order. Smaller sizes keep Off and your first choices.</string>
+</resources>

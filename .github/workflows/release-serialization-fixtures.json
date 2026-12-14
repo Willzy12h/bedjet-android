@@ -265,6 +265,7 @@
       ],
       "sleepRangeDays": 30,
       "historyKeepDays": 365,
+      "gradualFan": true,
       "manualControls": [
         {
           "$ref": "manualControls"

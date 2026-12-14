@@ -9,19 +9,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.willzy12h.nocturne.R
-import kotlin.math.sin
 
 @Composable
 internal fun LakeDisclosure(open: Boolean, body: @Composable () -> Unit) {
@@ -59,45 +57,47 @@ internal class LakeTaps {
 }
 
 @Composable
-internal fun LakeMoment(close: () -> Unit) {
+internal fun LakeMoment(scene: LakeScene, close: () -> Unit) {
     val motion = rememberMotionAllowed()
-    val phase = remember { Animatable(0f) }
-    LaunchedEffect(motion) { if (motion) phase.animateTo(1f, tween(3200)) else phase.snapTo(1f) }
-    val caption = stringResource(R.string.lake_moon)
+    val painter = remember(scene) { LakeIllustration(scene) }
+    val seconds = remember(scene) { Animatable(0f) }
+    var playing by remember { mutableStateOf(true) }
+    var finished by remember { mutableStateOf(false) }
+    LaunchedEffect(motion, playing) {
+        if (!motion || !playing) return@LaunchedEffect
+        if (finished) {
+            seconds.snapTo(0f)
+            finished = false
+        }
+        val duration = ((scene.duration - seconds.value) * 1000).toInt().coerceAtLeast(1)
+        seconds.animateTo(scene.duration, tween(duration, easing = LinearEasing))
+        finished = true
+        playing = false
+    }
+    val caption = stringResource(scene.description)
     AlertDialog(onDismissRequest = close, modifier = Modifier.testTag("lake-moment"),
-        title = { Text(stringResource(R.string.lake_name)) },
+        title = { Text(stringResource(scene.title)) },
         text = {
-            Canvas(Modifier.fillMaxWidth().aspectRatio(1.5f).semantics { contentDescription = caption }) {
-                val w = size.width
-                val h = size.height
-                val p = if (motion) phase.value else 1f
-                drawRect(Brush.verticalGradient(listOf(Color(0xff11172d), Color(0xff725d8c), Color(0xff273252))))
-                repeat(32) { i ->
-                    drawCircle(Color.White.copy(alpha = .38f + .34f * sin(i + p * 7f)),
-                        (1 + i % 3 * .45f).dp.toPx(), Offset(w * ((i * 47) % 103) / 103, h * ((i * 13) % 39) / 100))
-                }
-                val moon = Offset(.64f * w, h * (.58f - .35f * p))
-                drawCircle(Brush.radialGradient(listOf(Color(0x99ffdfc3), Color.Transparent), moon, h * .39f), h * .39f, moon)
-                drawCircle(Color(0xffffeed6), h * .099f, moon)
-                for (layer in 0..1) {
-                    val path = Path().apply {
-                        moveTo(0f, h)
-                        for (i in 0..40) lineTo(w * i / 40, h * (.46f + layer * .09f +
-                            .08f * sin(i * .24f + layer * 2) + .026f * sin(i * .61f)))
-                        lineTo(w, h)
-                        this.close()
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.widthIn(max = 420.dp).heightIn(max = 480.dp)
+                    .aspectRatio(390f / 490f).clip(RoundedCornerShape(22.dp))
+                    .semantics { contentDescription = caption }) {
+                    drawIntoCanvas {
+                        painter.paintFrame(it.nativeCanvas, size.width, size.height,
+                            if (motion) seconds.value else scene.still)
                     }
-                    drawPath(path, if (layer == 0) Color(0xff3d3b5d) else Color(0xff202640))
                 }
-                drawRect(Brush.verticalGradient(listOf(Color(0xff51557f), Color(0xff11172d)), h * .6f, h),
-                    Offset(0f, h * .60f), Size(w, h * .40f))
-                repeat(18) { i ->
-                    val y = (.61f + .021f * i) * h
-                    val x = moon.x + .021f * w * sin(i * 7f + p * 10f)
-                    val width = w * (.026f + .052f * p + .031f * sin(i + p * 12f))
-                    drawLine(Color(0xffffdec8).copy(alpha = p * (.62f - i * .03f)),
-                        Offset(x - width, y), Offset(x + width, y), 1.6.dp.toPx(), StrokeCap.Round)
-                }
+            }
+        },
+        dismissButton = {
+            if (motion) TextButton(onClick = {
+                playing = !playing
+            }) {
+                Text(stringResource(when {
+                    finished -> R.string.lake_replay
+                    playing -> R.string.lake_pause
+                    else -> R.string.lake_continue
+                }))
             }
         },
         confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.lake_close)) } })

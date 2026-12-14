@@ -245,6 +245,21 @@ class QuickTargetsAndSetupTest {
         }
     }
 
+    @Test fun keepingAnOptionalAlarmChoiceChangesOnlyTheReviewMarker() {
+        val model = model(false)
+        compose.setContent {
+            val settings by model.settings.collectAsState()
+            NocturneTheme(settings, model.now()) { Box(Modifier.requiredSize(320.dp, 640.dp)) { SetupChecklistCard(model) } }
+        }
+        compose.waitUntil(5_000) { model.settings.value.setupChecklistCompleted }
+        val original = model.settings.value
+        assertFalse(original.alarmAppsChosen)
+        compose.onNodeWithTag("setup-alarm-keep").assertIsDisplayed().performTouchInput { click() }
+        compose.waitUntil(5_000) { model.settings.value.alarmAppsChosen }
+        compose.onNodeWithTag("setup-checklist").assertDoesNotExist()
+        assertEquals(original.copy(alarmAppsChosen = true), model.settings.value)
+    }
+
     @Test fun theAlarmAppChoiceStaysOnTheSetupCardUntilMade() {
         val model = model(false)
         assertFalse(model.settings.value.alarmAppsChosen)

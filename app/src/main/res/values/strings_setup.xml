@@ -4,15 +4,15 @@
     <string name="uat_alarm_unidentified">Phone alarm (app not identified)</string>
     <string name="uat_alarm_raw_creator">Raw alarm creator: %1$s</string>
     <string name="uat_alarm_null_creator">&lt;null&gt;</string>
-    <string name="uat_setup_title">Finish setting up</string>
+    <string name="uat_setup_title">Setup checklist</string>
     <string name="uat_setup_pair">Choose your BedJet</string>
     <string name="uat_setup_bluetooth">Bluetooth and Nearby devices</string>
     <string name="uat_setup_notifications">Notifications</string>
     <string name="uat_setup_exact">Alarms &amp; reminders</string>
-    <string name="uat_setup_battery">Unrestricted battery</string>
+    <string name="uat_setup_battery">Background activity</string>
     <string name="uat_setup_health">Health Connect (optional)</string>
     <string name="uat_setup_widget">Home-screen widget (optional)</string>
-    <string name="uat_setup_complete">All required setup is complete.</string>
+    <string name="uat_setup_complete">Your phone checks are complete.</string>
     <string name="uat_setup_fix">Set up</string>
     <string name="uat_setup_skip">Skip</string>
     <string name="uat_setup_dismiss_item">Skip %1$s</string>
@@ -35,4 +35,16 @@
     <string name="first_run_demo">Try demo</string>
     <string name="first_run_nearby_access">Allow Nearby devices to find your BedJet, or try the demo.</string>
     <string name="first_run_app_settings">Open app settings</string>
+    <string name="setup_welcome">Choose your BedJet or try Demo. You can finish setup later in Settings.</string>
+    <string name="setup_profiles_times">Default profile and weekly schedule</string>
+    <string name="setup_your_night">Your night</string>
+    <string name="setup_connection">BedJet controls</string>
+    <string name="setup_scheduled">Scheduled starts and reminders</string>
+    <string name="setup_extras">Optional extras</string>
+    <string name="setup_keep_alarm_choice">Keep current choice</string>
+    <string name="setup_arrange">Arrange buttons</string>
+    <string name="setup_checked">Already set up</string>
+    <string name="setup_paired">BedJet selected</string>
+    <string name="setup_done_row">✓\u00a0 %1$s</string>
+    <string name="setup_other_controller">Choose one BedJet. Pairing does not start a programme.</string>
 </resources>

@@ -28,7 +28,8 @@ import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.NightActions.Command
 
 @Composable
-internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGuard, canRequest: Boolean, modifier: Modifier = Modifier) {
+internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGuard, canRequest: Boolean, modifier: Modifier = Modifier,
+    stopping: io.github.willzy12h.nocturne.night.ConnectingCommand? = null) {
     val tokens = paletteTokens
     val context = LocalContext.current
     var reviewed by remember { mutableStateOf<CapturedQuickAction?>(null) }
@@ -36,7 +37,10 @@ internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGu
     Row(modifier.heightIn(min = 48.dp).testTag("remote-boost-details").nocturneFocusRing(16.dp)
         .modeTileSurface(tokens, tokens.accent, false, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.remote_boost_details)) {
-            reviewed = model.quickAction(Command.BOOST).takeIf { it.end.deviceId == settings.deviceId() }
+            fun review() { reviewed = model.quickAction(Command.BOOST).takeIf { it.end.deviceId == settings.deviceId() } }
+            val target = settings.deviceId()
+            if (stopping != null && target != null) model.selectAfterOff(stopping, target, context.getString(R.string.shortcut_boost)) { review() }
+            else review()
         }.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_nc_ramp), null, Modifier.size(20.dp), tint = tokens.visible(tokens.accent))

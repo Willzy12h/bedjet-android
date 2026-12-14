@@ -119,7 +119,6 @@ import io.github.willzy12h.nocturne.night.isStrayAlarm
 import io.github.willzy12h.nocturne.night.NightActions.Command
 import io.github.willzy12h.nocturne.night.ConnectingCommand
 import io.github.willzy12h.nocturne.core.plan.NightDurationProblem
-import io.github.willzy12h.nocturne.core.plan.PlanCompiler
 import io.github.willzy12h.nocturne.core.plan.TonightStageFans
 import kotlinx.coroutines.delay
 import java.time.ZonedDateTime
@@ -222,7 +221,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
         night != null -> remember(night, profiles) { model.activePlan() }
         resuming != null -> runCatching { resuming.night.applied.plan() }.getOrNull()
         reviewingUsual && profile != null ->
-            runCatching { PlanCompiler.compile(profile, now, preview.wake.time) }.getOrNull()
+            preview.planForEditing(profile, now, settings)
         else -> preview?.plan
     }
     val plannedWake = when {
@@ -680,7 +679,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 val choose: ((Int) -> Unit)? = if (night?.isTestRun == true) null else { i -> review.select(owner, p.firstStageNumber + i) }
                 TonightProgrammeBar(p, runningEvidence.stepIndex.takeIf { runningEvidence.confirmedPlan == p },
                     fahrenheit = settings.fahrenheit, byDuration = settings.stageBarsByDuration,
-                    selected = index, insetLayout = insetLayout, onChoose = choose)
+                    selected = index, insetLayout = insetLayout, captionBelow = compactIdle, onChoose = choose)
                 // Keep the closing frame on its own stage. During exit it cannot submit an edit.
                 var closingNumber by remember(owner) { mutableStateOf<Int?>(null) }
                 if (index != null) androidx.compose.runtime.SideEffect { closingNumber = p.firstStageNumber + index }
@@ -688,7 +687,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     val shown = index ?: closingNumber?.minus(p.firstStageNumber)?.takeIf { it in p.steps.indices }
                     if (shown != null) androidx.compose.runtime.key(owner, p.firstStageNumber + shown) {
                         StageBreakdown(model, p, profile, night, runningEvidence, settings,
-                            index = shown, allowPlanned = !needsWake && !awaiting, open = index != null)
+                            index = shown, allowPlanned = (!needsWake || reviewingUsual) && !awaiting, open = index != null)
                     }
                 }
                 if (index != null && needsWake) Note(stringResource(R.string.lake_confirm_stage))
@@ -731,18 +730,21 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     verticalArrangement = Arrangement.Center) {
                     val link = tokens.readableText(tokens.accent, tokens.surface)
                     val smallPad = PaddingValues(horizontal = 4.dp, vertical = 5.dp)
+                    val actionStyle = if (LocalConfiguration.current.screenWidthDp < 390)
+                        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    else MaterialTheme.typography.labelLarge
                     if (choose != null) TextButton({
                         review.select(owner, if (index != null) null else p.firstStageNumber + (runningEvidence.stepIndex ?: 0))
                     }, modifier = Modifier.heightIn(min = 48.dp).testTag("stage-open"), contentPadding = smallPad) {
                         Text(stringResource(if (index != null) R.string.uat_setup_done else R.string.studio_stage_editor),
-                            color = link)
+                            style = actionStyle, color = link)
                     }
                     Row(Modifier.nocturneFocusRing(12.dp, inside = true).clip(RoundedCornerShape(12.dp))
                         .testTag("tonight-detail-toggle").clickable(role = Role.Button,
                             onClickLabel = detailAction) { review.details = !showDetail }.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
                         .semantics(mergeDescendants = true) { stateDescription = detailState },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(stringResource(R.string.lake_details), style = MaterialTheme.typography.labelLarge, color = link)
+                        Text(stringResource(R.string.lake_details), style = actionStyle, color = link)
                         Icon(painterResource(R.drawable.ic_nc_chevron_down), null,
                             Modifier.size(18.dp).rotate(turn).testTag("tonight-detail-chevron"), tint = tokens.ink2)
                     }
@@ -753,13 +755,13 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                                     saved.copy(tonightStageFans = null) else saved
                             }
                         }, Modifier.heightIn(min = 48.dp).testTag("stage-reset"), enabled = !busy, contentPadding = smallPad) {
-                            Text(stringResource(R.string.lake_reset_tonight), color = link)
+                            Text(stringResource(R.string.lake_reset_tonight), style = actionStyle, color = link)
                         }
                     }
                     if (profile != null && night == null && (!modified || index == null)) {
                         TextButton({ onEdit(profile) }, Modifier.heightIn(min = 48.dp)
                             .testTag(if (index == null) "lake-edit-saved-preview" else "lake-edit-saved"), enabled = !busy, contentPadding = smallPad) {
-                            Text(stringResource(R.string.lake_saved), color = link)
+                            Text(stringResource(R.string.lake_saved), style = actionStyle, color = link)
                         }
                     }
                 }

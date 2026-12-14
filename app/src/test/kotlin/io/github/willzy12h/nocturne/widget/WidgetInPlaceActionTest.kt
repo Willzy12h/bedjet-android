@@ -102,10 +102,14 @@ class WidgetInPlaceActionTest : io.github.willzy12h.nocturne.platform.PlatformGr
 
     @Test fun onlyTheTemperatureAndStatusAreaOpensTheApp() = runBlocking {
         val root = rendered("TURBO,HEAT,COOL")
-        val header = widgetControls(root).single { widgetDescription(it).endsWith("Opens Nocturne.") }
+        val header = widgetControls(root).single { widgetDescription(it).endsWith("Opens Remote.") }
         header.performClick()
-        assertEquals("io.github.willzy12h.nocturne.ui.MainActivity",
-            shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity?.component?.className)
+        val navigation = requireNotNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity)
+        assertEquals("io.github.willzy12h.nocturne.ui.MainActivity", navigation.component?.className)
+        assertTrue(navigation.getBooleanExtra("openRemote", false))
+        assertFalse(navigation.hasExtra("editPresets"))
+        assertFalse(navigation.hasExtra("openTonight"))
+        assertNotEquals(widgetSection(context, remote = false).data, navigation.data)
         // One row at this size: two presets and Off.
         for (label in listOf("Turbo", "Heat", "Off")) {
             widgetControl(root, label)!!.performClick()

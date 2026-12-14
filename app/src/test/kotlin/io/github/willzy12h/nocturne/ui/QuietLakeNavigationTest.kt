@@ -30,6 +30,21 @@ class QuietLakeNavigationTest {
         c.waitForIdle()
     }
 
+    @Test fun setupOpensTheWidgetEditorWithoutPinningOrChangingEarlierChoices() {
+        val repo = ui.graph.repository
+        val original = repo.settings.value
+        ui.tab("Settings")
+        tap("settings-page-setup")
+        tap("setup-arrange-widget")
+        tag("sample-size").assertIsDisplayed()
+        tag("setup-checklist").assertDoesNotExist()
+        back()
+        tag("setup-checklist").assertExists()
+        tag("setup-arrange-widget").assertIsDisplayed()
+        assertEquals(original, repo.settings.value)
+        assertNull(repo.activeNight.value)
+    }
+
     @Test fun reviewingFirstRunNeverUndoesEarlierSkipsAndBackClosesTheReview() {
         val skipped = setOf("health", "widget")
         val repo = ui.graph.repository

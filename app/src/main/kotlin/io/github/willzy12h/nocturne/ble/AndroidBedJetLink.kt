@@ -41,6 +41,7 @@ class AndroidBedJetLink(private val context: Context, radio: GattRadio? = null, 
         noTargetMessage = { context.getString(io.github.willzy12h.nocturne.R.string.ble_no_target) })
 
     override val state: StateFlow<LinkState> get() = engine.state
+    override val readySession: Any? get() = engine.readySession
     override val status: StateFlow<DeviceStatus?> get() = engine.status
     override val sourcedStatus: StateFlow<SourcedStatus?> get() = engine.sourcedStatus
     override fun latestSourcedStatus(): SourcedStatus? = engine.latestSourcedStatus()

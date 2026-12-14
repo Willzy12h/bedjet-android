@@ -77,6 +77,7 @@ class GattLink(
     private val operations = Mutex()
     private val connecting = Mutex()
     @Volatile private var current: Session? = null
+    override val readySession: Any? get() = current?.continuity?.takeIf { state.value == LinkState.READY }
     /** Set by [connect], cleared by [disconnect]: whether an operation may reconnect a retired session. */
     @Volatile private var wanted = false
     /** Progress from a previous programme must not confirm a newly prepared start, even across reconnects. */
@@ -476,6 +477,7 @@ class GattLink(
 
     /** One connection attempt and everything that belongs to it. Its callbacks arrive on a binder thread. */
     private inner class Session(val address: String) : GattSink {
+        val continuity = Any()
         val scope = CoroutineScope(SupervisorJob() + dispatcher)
         val services = CompletableDeferred<Boolean>()
         val pending = AtomicReference<Pending?>(null)

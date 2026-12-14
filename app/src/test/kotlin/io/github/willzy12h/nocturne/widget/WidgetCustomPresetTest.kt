@@ -22,6 +22,29 @@ class WidgetCustomPresetTest : PlatformGraphFixture() {
         QuickPreset.defaultStep(it)
     })
 
+    @Test fun pinOrderAndThemeRoundTripWithoutRewritingOrSubstitutingAnotherPinsActions() {
+        val existing = androidx.datastore.preferences.core.mutablePreferencesOf(
+            QuickControlsWidget.KEY_PRESETS to "COOL,HEAT",
+            QuickControlsWidget.KEY_LAYOUT to QuickControlsWidget.LAYOUT_NIGHT)
+        val untouched = existing.toPreferences()
+        val draft = WidgetDraft.fromPin(app, existing)
+        draft.copy(skin = WidgetSkin.LIGHT).writePin(existing)
+        assertNull(existing[QuickControlsWidget.KEY_ORDER])
+        for (remote in listOf(false, true))
+            assertEquals(pinButtons(app, untouched, remote), pinButtons(app, existing, remote))
+        val reordered = draft.swap("COOL", PRESET_OFF).copy(skin = WidgetSkin.DARK)
+        reordered.writePin(existing)
+        val restored = WidgetDraft.fromPin(app, existing)
+        assertEquals(reordered.buttons, restored.buttons)
+        assertEquals(WidgetSkin.DARK, restored.skin)
+        assertEquals(PRESET_OFF, restored.buttons.first())
+        assertEquals(1, restored.buttons.count { it == PRESET_OFF })
+        assertEquals(restored, restored.toggle(PRESET_OFF))
+        assertEquals(listOf("COOL", "HEAT", PRESET_OFF), pinButtons(app, untouched, false))
+        assertEquals(listOf(PRESET_OFF, "COOL"), orderedButtons(app,
+            encodeButtons(listOf(PROFILE_PREFIX + "missing", PRESET_OFF, "COOL", PRESET_OFF))))
+    }
+
     @Test fun aMissingProfileKeyCannotResolveToStartTonightOrToADifferentLegacyProfile() {
         val profile = app.graph.repository.profiles.value.first()
         val key = PROFILE_PREFIX + "no-longer-in-library"

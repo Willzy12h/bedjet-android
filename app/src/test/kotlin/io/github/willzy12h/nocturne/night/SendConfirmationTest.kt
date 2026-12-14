@@ -45,10 +45,12 @@ class SendConfirmationTest {
     private var headsOnly = false
     private var reportStatus: (DeviceStatus) -> DeviceStatus = { it }
     private var disconnects = 0
+    private var connectionIdentity = Any()
     private var afterSend: suspend (ByteArray) -> Unit = {}
     private val link: BedJetLink by lazy {
         demo = DemoBedJet(now = { graph.now() })
         object : BedJetLink by demo {
+            override val readySession: Any? get() = connectionIdentity.takeIf { demo.state.value == LinkState.READY }
             override suspend fun send(command: ByteArray) {
                 sent += command
                 if (!swallow(command)) demo.send(command)
@@ -753,6 +755,118 @@ class SendConfirmationTest {
         assertEquals(OutcomeKind.UNKNOWN, outcome.kind)
         assertEquals(Confidence.UNKNOWN, graph.repository.runtime.value.slotWrite?.confidence)
     }
+    private fun requested() = graph.actions.capture(NightActions.Command.OFF, requireIdentity = true)
+    private fun fanCommands() = sent.filter { it.firstOrNull()?.toInt() == 7 }.map { it[1].toInt() }
+
+    private suspend fun startManualCool(step: Int = 7) {
+        useRealHistory()
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.selectRemoteMode("Cool", requested(), Mode.COOL).kind)
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, step).kind)
+        sent.clear()
+    }
+
+    @Test fun gradualFanIsOptInAndOnlySavesTheFinalConfirmedTarget() = runBlocking {
+        startManualCool()
+        assertFalse(graph.repository.settings.value.gradualFan)
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 19).kind)
+        assertEquals(listOf(19), fanCommands())
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        sent.clear()
+        val timer = demo.status.value!!.remainingSeconds
+        afterSend = { assertEquals(19, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep) }
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 7).kind)
+        assertEquals(listOf(16, 13, 10, 7), fanCommands())
+        assertEquals(7, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
+        assertEquals(timer, demo.status.value!!.remainingSeconds)
+        afterSend = {}
+        sent.clear()
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 19).kind)
+        assertEquals(listOf(10, 13, 15, 17, 19), fanCommands())
+        assertEquals(fanCommands().size, sent.size)
+        assertEquals(19, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
+    }
+
+    @Test fun gradualOffInterruptsWhileWaitingAndThereIsNoFanReplay() = runBlocking {
+        startManualCool()
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        val first = CompletableDeferred<Unit>()
+        val blocked = CompletableDeferred<Unit>()
+        afterSend = { if (it.contentEquals(Codec.setFan(10))) { first.complete(Unit); blocked.await() } }
+        val rise = async { graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 19) }
+        try {
+            withTimeout(5_000) { first.await() }
+            val stopped = withTimeout(3_000) { run(NightActions.Command.OFF) }
+            assertEquals(OutcomeKind.CONFIRMED, stopped.kind)
+            assertEquals(OutcomeKind.CANCELLED, rise.await().kind)
+        } finally { blocked.complete(Unit) }
+        assertEquals(listOf(10), fanCommands())
+        assertEquals(Mode.STANDBY, demo.status.value!!.mode)
+        assertEquals(7, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
+        assertTrue(press(Mode.STANDBY)(sent.last()))
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.selectRemoteMode("Dry", requested(), Mode.DRY).kind)
+        assertEquals(listOf(10), fanCommands())
+    }
+
+    @Test fun gradualFanRefusesAnUnsafeHeatDestinationBeforeEvenOneIntermediateWrite() = runBlocking {
+        useRealHistory()
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.selectRemoteMode("Heat", requested(), Mode.HEAT).kind)
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        // Two hours is allowed at 40 °C and 20% but too long at full speed.
+        graph.controller().runManual(Mode.HEAT, 80, 3, 120)
+        assertEquals(7_200, demo.status.value!!.remainingSeconds)
+        sent.clear()
+        val result = graph.actions.adjustRemoteControl("Fan", requested(), Mode.HEAT, null, 19)
+        assertFalse(result.succeeded)
+        assertTrue(sent.isEmpty())
+        assertEquals(3, demo.status.value!!.fanStep)
+        assertEquals(7_200, demo.status.value!!.remainingSeconds)
+        assertNull(graph.repository.settings.value.manualFor(target, Mode.HEAT))
+    }
+
+    @Test fun gradualMissingReceiptNeverAdvancesOrCommitsAnUnconfirmedSpeed() = runBlocking {
+        startManualCool()
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        val initialDisconnects = disconnects
+        swallow = { it.contentEquals(Codec.setFan(10)) }
+        assertFalse(graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 19).succeeded)
+        assertEquals(listOf(10), fanCommands())
+        assertEquals(initialDisconnects, disconnects)
+        assertEquals(7, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
+    }
+
+    @Test fun gradualPresetDoesNotContinueAfterConnectionReplacementEvenWithIdenticalStatus() = runBlocking {
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        afterSend = { if (it.contentEquals(Codec.setRuntime(15))) connectionIdentity = Any() }
+        val request = graph.actions.capture(NightActions.Command.COOL).copy(actionPreset = ActionPreset(Mode.COOL, 44, 65, 15))
+        assertFalse(graph.actions.execute(request).succeeded)
+        assertEquals(listOf(7), fanCommands())
+        assertEquals(1, sent.count { it.contentEquals(Codec.setRuntime(15)) })
+    }
+
+    @Test fun gradualFanDoesNotFollowAReconnectedUnitOrAnotherManualRun() = runBlocking {
+        startManualCool()
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        afterSend = { if (it.contentEquals(Codec.setFan(10))) demo.disconnect() }
+        assertFalse(graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 19).succeeded)
+        assertEquals(listOf(10), fanCommands())
+        afterSend = {}
+        demo.connect()
+        assertEquals(7, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
+        assertEquals(listOf(10), fanCommands())
+    }
+
+    @Test fun gradualPresetSetsItsTimerOnceAndTurboRemainsOneFullStep() = runBlocking {
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        val preset = ActionPreset(Mode.COOL, 44, 65, 15)
+        val request = graph.actions.capture(NightActions.Command.COOL).copy(actionPreset = preset)
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.execute(request).kind)
+        assertEquals(listOf(7, 10, 12), fanCommands())
+        assertEquals(1, sent.count { it.contentEquals(Codec.setRuntime(15)) })
+        sent.clear()
+        assertEquals(OutcomeKind.CONFIRMED, run(NightActions.Command.TURBO).kind)
+        assertEquals(listOf(19), fanCommands())
+    }
+
     @Test fun manualRemoteRemembersOnlyConfirmedChoicesAndReappliesOnModeSelection() = runBlocking {
         useRealHistory()
         fun request() = graph.actions.capture(NightActions.Command.OFF, requireIdentity = true)

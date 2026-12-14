@@ -364,8 +364,11 @@ private fun Tile(context: Context, control: Control, widthDp: Float, heightDp: F
     val wraps = !fits(control.action.label) && tall && words.size > 1 && words.all(fits) &&
         heightDp >= (2 * 21f + 16f) * scale
     val label = if (fits(control.action.label) || wraps) control.action.label else control.brief
+    // Keep a fitting mode glyph when the wider last row can also show an optional detail.
+    val detailRoom = if (!marked && !control.asleep && !control.moon && labelWidthDp(context, label) + 24f <= room)
+        room - 24f else room
     val detail = if (!tall || wraps) null else listOfNotNull(control.detail, control.short)
-        .firstOrNull { labelWidthDp(context, it, bold = false) <= room }
+        .firstOrNull { labelWidthDp(context, it, bold = false) <= detailRoom }
     // The dot gives way to the name: the tint, the ring and the spoken description still say it is running.
     val dotted = marked && labelWidthDp(context, if (wraps) words.maxBy { labelWidthDp(context, it) } else label) <= room - 14f
     val dot = when {
@@ -448,9 +451,9 @@ internal fun widgetReadAge(context: Context, long: Boolean): String? {
 }
 
 /** Tonight at a glance: the running night and its wake, else tonight's profile and when it starts by itself. */
-private data class NightSummary(val name: String, val running: Boolean, val time: String)
+internal data class NightSummary(val name: String, val running: Boolean, val time: String)
 
-private fun nightSummary(context: Context, active: ActiveNight?, reading: WidgetReading, runtime: io.github.willzy12h.nocturne.night.RuntimeState): NightSummary? {
+internal fun nightSummary(context: Context, active: ActiveNight?, reading: WidgetReading, runtime: io.github.willzy12h.nocturne.night.RuntimeState): NightSummary? {
     val graph = context.graph
     if (active != null) {
         val name = active.profile?.name ?: graph.repository.profile(active.profileId)?.name
@@ -464,7 +467,7 @@ private fun nightSummary(context: Context, active: ActiveNight?, reading: Widget
     return NightSummary(profile.name, false, time)
 }
 
-/** Room temperature, the BedJet's status and when it was read; tapping it opens Nocturne. */
+/** Room temperature and the latest reading. The header opens Remote without a command. */
 @Composable
 private fun Header(context: Context, prefs: Preferences, reading: WidgetReading, active: ActiveNight?, layout: ControlsLayout,
     night: NightSummary?, modifier: GlanceModifier, settings: Settings, at: java.time.ZonedDateTime) {
@@ -473,11 +476,11 @@ private fun Header(context: Context, prefs: Preferences, reading: WidgetReading,
     val temperature = report?.let { Format.temp(it.ambientTemperature, settings.fahrenheit, words) }
         ?: context.getString(R.string.widget_temperature_unknown_short)
     val style = layout.header
-    val (status, statusDescription) = statusLine(context, prefs, report, active, withNight = style == HeaderStyle.STACKED)
+    val (status, statusDescription) = statusLine(context, prefs, report, active, withNight = false)
     val sending = WidgetFeedback.visible(context, prefs)?.state == WidgetFeedbackState.PENDING
     val running = reading.fresh?.mode?.usesFan == true
     val age = report?.let { widgetReadAge(context, long = style == HeaderStyle.WIDE && layout.columns >= 3) }
-    val open = actionStartActivity(Intent(context, MainActivity::class.java))
+    val open = actionStartActivity(widgetSection(context, remote = true))
     val description = context.getString(R.string.widget_header_description,
         if (report == null) context.getString(R.string.widget_temperature_unknown) else context.getString(R.string.widget_room_temperature, temperature),
         age?.let { context.getString(R.string.widget_read_description, statusDescription, it) } ?: statusDescription)
@@ -503,20 +506,19 @@ private fun Header(context: Context, prefs: Preferences, reading: WidgetReading,
         val shortRead = widgetReadAge(context, long = false)
         val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
         val height = if (layout.rows == 0) LocalSize.current.height.value - 2 * layout.padding else layout.headerDp
-        val first = listOfNotNull(shortRead?.let { "$summary · $it" }, summary,
-            shortRead?.let { "$temperature · $it" }, temperature)
+        // Keep the clock in the quiet second line. Its width must never change the primary reading.
+        val first = listOf(summary, temperature)
             .firstOrNull { labelWidthDp(context, it) * 1.25f <= available }
         val compactNumber = temperature.substringBefore('°')
         val splitTemperature = first == null && height >= 36f * scale &&
             labelWidthDp(context, compactNumber, bold = false) <= available
         val details = buildList {
             if (first?.contains(status) != true) add(status)
-            if (shortRead != null && first?.endsWith(shortRead) != true) add(requireNotNull(age))
-            if (style == HeaderStyle.STRIP && night != null) add(night.name)
+            if (age != null) add(age)
         }
-        val second = (listOf(details.joinToString(" · ")) + details)
+        val second = (listOfNotNull(details.joinToString(" · ")) + details + listOfNotNull(shortRead))
             .firstOrNull { it.isNotEmpty() && labelWidthDp(context, it, bold = false) <= available }
-        val spoken = if (night != null && style == HeaderStyle.STRIP) "${night.name}. ${night.time}. $description" else description
+        val spoken = if (night != null && layout.card == NightCard.NONE) "${night.name}. ${night.time}. $description" else description
         Column(modifier.clickable(open).semantics { contentDescription = spoken }, verticalAlignment = Alignment.CenterVertically) {
             if (first != null) {
                 Text(first, maxLines = 1, style = TextStyle(color = GlanceTheme.colors.onSurface,
@@ -546,17 +548,9 @@ private fun Header(context: Context, prefs: Preferences, reading: WidgetReading,
                 if (age != null) Text(age, maxLines = 1, style = quiet)
             }
         }
-        HeaderStyle.STRIP -> Row(tappable, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Value()
-                if (age != null) Text(age, maxLines = 1, style = quiet)
-            }
-            Spacer(GlanceModifier.width(12.dp))
-            Column(GlanceModifier.defaultWeight()) {
-                Status(GlanceModifier.fillMaxWidth())
-                if (night != null) Text(if (active != null) night.name else context.getString(R.string.widget_night_line, night.name, night.time),
-                    maxLines = 1, style = quiet)
-            }
+        HeaderStyle.STRIP -> Column(tappable, verticalAlignment = Alignment.CenterVertically) {
+            Value()
+            Status(GlanceModifier.fillMaxWidth())
         }
     }
 }
@@ -587,7 +581,7 @@ private fun NightCardView(context: Context, kind: NightCard, night: NightSummary
     val strong = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     val quiet = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 16.sp)
     val card = modifier.cornerRadius(14.dp).background(surface).padding(horizontal = 10.dp)
-        .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
+        .clickable(actionStartActivity(widgetSection(context, remote = false)))
         .semantics {
             val nameAndTime = context.getString(R.string.widget_night_description, night.name, night.time)
             contentDescription = if (active == null) nameAndTime else "${widgetPhase(context, active)}. $nameAndTime"
@@ -768,23 +762,35 @@ internal enum class HeaderStyle {
     STACKED,
     /** The temperature beside the status and when it was read. */
     WIDE,
-    /** The temperature with its read age under it, beside the status and tonight's night. */
+    /** Narrow remote. The programme has its own row when it fits. */
     STRIP,
 }
 
 /**
  * How Controls fills the space it has, as agreed for each size: buttons only at two cells high; at 2 × 3 a night
- * card above four buttons (or six buttons, by choice); at 3 × 3 the night in the header; from 4 × 3 a night line,
+ * card above four buttons (or six buttons, by choice); a separate full-width programme strip on taller remotes and from 4 × 3,
  * with the plan graph while a night runs. Buttons are at least 56dp tall and grow to fill the rest.
  */
 internal data class ControlsLayout(val columns: Int, val rows: Int, val header: HeaderStyle, val card: NightCard,
     val headerDp: Float, val cardDp: Float, val tileDp: Float, val padding: Float = PADDING) {
-    /** Off's place: the last column of the last row used, with any gap before it. */
-    fun arrange(presets: List<String>): List<List<String?>> {
+    /** Truncate by identity, then balance short rows. An explicit Off slot wins when it fits. */
+    fun arrange(buttons: List<String>, legacyRemote: Boolean = false): List<List<String>> {
         if (rows == 0) return emptyList()
-        val chosen = presets.take(columns * rows - 1)
-        val used = (chosen.size + columns) / columns
-        return (chosen + List(used * columns - 1 - chosen.size) { null } + PRESET_OFF).chunked(columns)
+        val capacity = columns * rows
+        val ordered = (buttons + PRESET_OFF).distinct()
+        val shown = when {
+            legacyRemote && capacity >= 2 ->
+                ordered.filter { it != PRESET_OFF && it != "LONG_HEAT" }.take(capacity - 2) + "LONG_HEAT" + PRESET_OFF
+            ordered.indexOf(PRESET_OFF) >= capacity -> ordered.take(capacity - 1) + PRESET_OFF
+            else -> ordered.take(capacity)
+        }
+        val rowCount = (shown.size + columns - 1) / columns
+        var start = 0
+        return List(rowCount) { index ->
+            val left = rowCount - index
+            val width = ((shown.size - start) + left - 1) / left
+            shown.subList(start, start + width).also { start += width }
+        }
     }
 
     companion object {
@@ -797,11 +803,11 @@ internal data class ControlsLayout(val columns: Int, val rows: Int, val header: 
         private const val HEADER = 56f
 
         /** The card's height, or 0 for none. */
-        private fun cardHeight(card: NightCard, scale: Float) = scale * when (card) {
+        private fun cardHeight(card: NightCard, scale: Float) = when (card) {
             NightCard.NONE -> 0f
-            NightCard.LINE -> 37f
-            NightCard.TIMELINE -> 56f
-            NightCard.TWO -> 60f
+            NightCard.LINE -> maxOf(48f, 37f * scale)
+            NightCard.TIMELINE -> 56f * scale
+            NightCard.TWO -> 60f * scale
         }
 
         fun of(widthDp: Float, heightDp: Float, fontScale: Float, nightRunning: Boolean, presetCount: Int,
@@ -816,20 +822,32 @@ internal data class ControlsLayout(val columns: Int, val rows: Int, val header: 
                 else -> HeaderStyle.WIDE
             }
             val wanted = when {
+                remote && cellsWide == 3 && heightDp >= 265f && !large ->
+                    if (nightRunning) NightCard.TIMELINE else NightCard.LINE
                 !tall || cellsWide == 3 -> NightCard.NONE
                 cellsWide == 2 -> if (sixButtons) NightCard.NONE else NightCard.TWO
                 nightRunning -> NightCard.TIMELINE
                 else -> NightCard.LINE
             }
-            val columns = if (remote && large) 2 else (if (cellsWide == 4) 3 else 2).let { if (large) (it - 1).coerceAtLeast(1) else it }
+            val columns = when {
+                remote && large -> 2
+                remote && widthDp >= 280f && heightDp >= 345f && presetCount >= 9 -> 4
+                cellsWide == 4 -> if (large) 2 else 3
+                else -> if (large) 1 else 2
+            }
             val headerDp = when {
                 remote && cellsWide == 3 && large && heightDp >= 240f -> 44f * scale
-                remote -> maxOf(if (nightRunning) 44f else 48f, 27f * scale)
+                remote -> maxOf(48f, 27f * scale)
                 else -> HEADER * scale
             }
             val tile = if (remote) TILE else maxOf(TILE, 44f * fontScale)
             // Two cells wide, a narrower edge leaves each button room for its name.
-            val padding = if (cellsWide == 2) NARROW_PADDING else PADDING
+            val padding = when {
+                cellsWide == 2 -> NARROW_PADDING
+                // Budget for a 48 dp header, one full programme strip and one 56 dp row at 4 × 3.
+                remote && nightRunning && heightDp < 198f -> 10f
+                else -> PADDING
+            }
             fun space(card: NightCard) = heightDp - 2 * padding - headerDp - GAP -
                 cardHeight(card, scale).let { if (it > 0f) it + GAP else 0f }
             fun fit(card: NightCard) = floor((space(card) + GAP) / (tile + GAP)).toInt().coerceAtLeast(0)
@@ -871,7 +889,7 @@ class QuickControlsWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.graph.repository
         provideContent {
-            val settings by repo.settings.collectAsState()
+            val baseSettings by repo.settings.collectAsState()
             val active by repo.activeNight.collectAsState()
             val observed by repo.automation.collectAsState()
             val profiles by repo.profiles.collectAsState()
@@ -880,23 +898,23 @@ class QuickControlsWidget : GlanceAppWidget() {
             val runtime by repo.runtime.collectAsState()
             val ownerStatus by context.graph.actions.status.collectAsState()
             val prefs = currentState<Preferences>()
+            val settings = WidgetSkin.from(prefs[KEY_SKIN]).applyTo(baseSettings)
             val size = LocalSize.current
             val at = context.graph.now()
             // Each value must be read here to redraw a running widget: an update() of a live Glance session only
             // recomposes when observed state changes. Status triggers a fresh read of the owner's uncertainty; the
             // link and read time come from WidgetLink, which is not Compose state itself.
             key(ownerStatus, linkChanges, observed, profiles) {
-                val keys = controlKeys(context, prefs[KEY_PRESETS])
-                val remoteSize = size.width.value >= 200f && size.height.value >= 270f
-                val gridKeys = if (remoteSize) keys + "LONG_HEAT" else keys
+                val remoteSize = WidgetBoard.remoteAt(size.width.value, size.height.value)
+                val buttons = pinButtons(context, prefs, remoteSize)
                 val link = widgetLink(context)
                 val reading = widgetReading(context, active, link)
                 val asleep = link != WidgetLinkState.AWAKE
                 val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
-                val phaseHeight = if (remoteSize && active != null && !asleep) 21f * scale else 0f
-                val layout = ControlsLayout.of(size.width.value,
-                    size.height.value - (if (remoteSize) 62f else 0f) - phaseHeight, scale,
-                    active != null, gridKeys.size, prefs[KEY_LAYOUT] == LAYOUT_SIX, remote = remoteSize)
+                val board = WidgetBoard.measure(size.width.value, size.height.value, scale, active != null, asleep,
+                    buttons, prefs[KEY_LAYOUT] == LAYOUT_SIX, legacy = prefs[KEY_ORDER] == null)
+                val layout = board.layout
+                val phaseHeight = board.phaseHeight
                 val night = nightSummary(context, active, reading, runtime)
                 fun controlFor(key: String) = widgetPreset(context, key)?.let { control(context, it, WidgetActionCallback.QUICK, id, prefs, active, reading, link) }
                 // Asleep, the reconnect card takes the night card's place.
@@ -939,22 +957,18 @@ class QuickControlsWidget : GlanceAppWidget() {
                                     settings.deviceId(), runtime.generation)
                                 Spacer(GlanceModifier.height(ControlsLayout.GAP.dp))
                             }
-                            val rows = if (remoteSize && layout.columns >= 2) {
-                                val cells = layout.columns * layout.rows
-                                (keys.take(cells - 2) + List((cells - 2 - keys.size).coerceAtLeast(0)) { null } +
-                                    listOf("LONG_HEAT", PRESET_OFF)).chunked(layout.columns)
-                            } else layout.arrange(gridKeys)
-                            val tileWidth = (size.width.value - 2 * layout.padding - ControlsLayout.GAP * (layout.columns - 1)) / layout.columns
+                            val rows = board.rows
                             // Without a night to show, the card's space goes to the buttons.
                             val tileHeight = layout.tileDp + if (layout.card != NightCard.NONE && !cardShown)
                                 (layout.cardDp + ControlsLayout.GAP) / rows.size else 0f
                             Column(GlanceModifier.fillMaxWidth().defaultWeight()) {
                                 rows.forEachIndexed { index, row ->
                                     if (index > 0) Spacer(GlanceModifier.height(ControlsLayout.GAP.dp))
+                                    val tileWidth = (size.width.value - 2 * layout.padding - ControlsLayout.GAP * (row.size - 1)) / row.size
                                     Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
                                         row.forEachIndexed { column, key ->
                                             if (column > 0) Spacer(GlanceModifier.width(ControlsLayout.GAP.dp))
-                                            val control = key?.let(::controlFor)
+                                            val control = controlFor(key)
                                             if (control == null) Spacer(GlanceModifier.defaultWeight().fillMaxHeight())
                                             else Tile(context, control, tileWidth, tileHeight,
                                                 GlanceModifier.defaultWeight().fillMaxHeight(), settings, at)
@@ -969,7 +983,10 @@ class QuickControlsWidget : GlanceAppWidget() {
         }
     }
     companion object {
-        /** The chosen presets in order, comma separated. Absent means [defaultControls]. */
+        /** Versioned independently of legacy presets, so a resize never writes the truncated subset. */
+        val KEY_ORDER = stringPreferencesKey("widget_button_order")
+        val KEY_SKIN = stringPreferencesKey("widget_skin")
+        /** Legacy list excludes Off. */
         val KEY_PRESETS = stringPreferencesKey("widget_presets")
         /** The 2 × 3 layout: [LAYOUT_NIGHT] (the default) or [LAYOUT_SIX]. */
         val KEY_LAYOUT = stringPreferencesKey("widget_layout")
@@ -1006,7 +1023,7 @@ class SingleActionWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.graph.repository
         provideContent {
-            val settings by repo.settings.collectAsState()
+            val baseSettings by repo.settings.collectAsState()
             val active by repo.activeNight.collectAsState()
             val observed by repo.automation.collectAsState()
             val profiles by repo.profiles.collectAsState()
@@ -1014,6 +1031,7 @@ class SingleActionWidget : GlanceAppWidget() {
             val linkChanges by WidgetLink.changes.collectAsState()
             val ownerStatus by context.graph.actions.status.collectAsState()
             val prefs = currentState<Preferences>()
+            val settings = WidgetSkin.from(prefs[QuickControlsWidget.KEY_SKIN]).applyTo(baseSettings)
             val size = LocalSize.current
             val at = context.graph.now()
             // Read every value so a running widget redraws when it changes (see QuickControlsWidget).

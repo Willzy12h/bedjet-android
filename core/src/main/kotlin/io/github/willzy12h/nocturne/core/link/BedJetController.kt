@@ -143,14 +143,25 @@ class BedJetController(private val link: BedJetLink, private val now: () -> Zone
             throw BedJetError.ProgramTooLong()
         link.send(Codec.setTemperature(halfDegrees))
     }
-    suspend fun setFan(step: Int) {
+    fun validateFan(step: Int) {
         val status = currentStatus()
         requireSafe(CommandSafety.controls(status.mode, status.targetTemperature, step))
         // Standby fan preferences support the non-heating setup check; no mode is started here.
         if (status.mode.usesFan && status.remainingSeconds >
             ProgramStep.longestMinutes(status.mode, status.targetTemperature, step) * 60)
             throw BedJetError.ProgramTooLong()
+    }
+    suspend fun setFan(step: Int) {
+        validateFan(step)
         link.send(Codec.setFan(step))
+    }
+    /** Revalidate a paced change at the transport boundary, after any queue wait. */
+    suspend fun setFanGuarded(step: Int, beforeWrite: () -> Unit) {
+        validateFan(step)
+        link.sendGuarded(Codec.setFan(step)) {
+            validateFan(step)
+            beforeWrite()
+        }
     }
     suspend fun setRuntime(minutes: Int) {
         if (minutes !in 1..CommandSafety.manualMaximum(currentStatus())) throw BedJetError.ProgramTooLong()

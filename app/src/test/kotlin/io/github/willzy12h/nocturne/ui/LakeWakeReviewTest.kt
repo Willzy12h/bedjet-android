@@ -94,6 +94,34 @@ class LakeWakeReviewTest {
         tag("tonight-resume").assertTextContains(Format.clock(monday))
     }
 
+    @Test fun aGuardedSummerCoolFanCanBeEditedWithoutAcceptingOrChangingTheWake() {
+        val original = requireNotNull(repo.tonightsProfile())
+        val summer = io.github.willzy12h.nocturne.core.plan.Presets.summerCool.copy(
+            id = original.id, wakeSource = original.wakeSource, days = original.days)
+        runBlocking { repo.saveProfile(summer) }
+        nextAlarm(sunday.withHour(23).withMinute(0).withSecond(3))
+        val before = repo.profiles.value
+        val reading = ui.graph.link.status.value
+        tag("tonight-start").assertTextEquals(ui.s(R.string.quiet_confirm_wake))
+        tap("stage-select-1")
+        val slider = tag("stage-slider-1").performScrollTo().assertIsEnabled()
+        slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(65f) }
+        ui.waitUntil { ui.model.settings.value.tonightStageFans?.values?.get(0) == 65 }
+        assertNull(ui.model.startPreview(summer).plan)
+        assertNull(repo.settings.value.tonightOverride)
+        assertEquals(before, repo.profiles.value)
+        assertEquals(reading, ui.graph.link.status.value)
+        assertNull(repo.activeNight.value)
+        ui.capture("summer-planning")
+        tap("tonight-start")
+        assertNull(repo.activeNight.value)
+        c.onNodeWithText(ui.s(R.string.guard_confirm_time, Format.dayClock(monday))).assertIsDisplayed()
+        dialogChoice(R.string.tonight_start_now)
+        confirmed()
+        assertEquals(12, requireNotNull(repo.activeNight.value).applied.programSteps.first().fanStep)
+        assertEquals(before, repo.profiles.value)
+    }
+
     @Test fun sundayAlarmChangedRemovedAndRevealedCannotRewriteMondaysReviewedNight() {
         val profiles = repo.profiles.value
         assertEquals(sunday, ui.graph.now())
