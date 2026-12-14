@@ -88,10 +88,17 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
         val confirmed = remoteReportIsCurrent(state, live, settings.demoMode, recent, released, bluetoothOff)
         val canControl = confirmed && !busy
         val canRequest = canRequestBedJet(model)
+        val tap by model.connectingCommand.collectAsStateWithLifecycle()
+        val stopping = tap?.takeIf { it.off && confirmed && it.target == device && device != null }
+        DisposableEffect(model, device) { onDispose { model.leaveRemote() } }
+        LaunchedEffect(state, released, bluetoothOff) {
+            if (state != LinkState.READY || released || bluetoothOff) model.leaveRemote()
+        }
         val guard = rememberNightGuard(model)
         val tokens = paletteTokens
         val offLabel = stringResource(R.string.guard_turn_off)
         val off = {
+            model.leaveRemote()
             val request = model.graph.actions.capture(Command.OFF, requireIdentity = true).copy(deviceId = device)
             guard.confirm(offLabel) { model.runCaptured(request.copy(replacementConfirmed = request.expected != null)) }
         }
@@ -116,7 +123,14 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                 val name = modeName(mode)
                 val what = stringResource(R.string.guard_switch_to, name)
                 return {
-                    if (mode == Mode.STANDBY) off() else {
+                    if (mode == Mode.STANDBY) off()
+                    else if (stopping != null) {
+                        model.selectAfterOff(stopping, device, name) { allowed ->
+                            val request = model.graph.actions.capture(Command.OFF, requireIdentity = true)
+                            if (request.deviceId == device && request.expected == null)
+                                model.remoteCaptured(name, request, mode, afterOff = allowed)
+                        }
+                    } else {
                         val captured = captureRemoteTemporary(model.graph, mode, s.takeIf { confirmed })
                         if (captured.request.deviceId == device) guard.confirm(what, captured) {
                             model.remoteCaptured(name, captured.request, mode)
@@ -135,7 +149,7 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                     REMOTE_MODES.chunked(columns).forEach { row ->
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { mode ->
-                                RemoteModeTile(mode, confirmed && s?.mode == mode, canRequest && (!busy || mode == Mode.STANDBY), settings.fahrenheit,
+                                RemoteModeTile(mode, confirmed && s?.mode == mode, canRequest && (!busy || mode == Mode.STANDBY || stopping != null), settings.fahrenheit,
                                     Modifier.weight(1f).fillMaxHeight(),
                                     rememberedMinutes = settings.manualFor(device, mode)?.minutes, retainColour = confirmed && busy,
                                     liveCoolMax = s?.takeIf { it.mode == Mode.COOL }
@@ -183,11 +197,11 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth / LocalDensity.current.fontScale >= 308.dp) {
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RemoteBoost(model, settings, guard, canRequest && !busy, Modifier.weight(1f).fillMaxHeight())
+                        RemoteBoost(model, settings, guard, canRequest && !busy, Modifier.weight(1f).fillMaxHeight(), stopping)
                         timer(Modifier.weight(2f).fillMaxHeight())
                     }
                 } else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    RemoteBoost(model, settings, guard, canRequest && !busy, Modifier.fillMaxWidth())
+                    RemoteBoost(model, settings, guard, canRequest && !busy, Modifier.fillMaxWidth(), stopping)
                     timer(Modifier.fillMaxWidth())
                 }
             }
@@ -275,7 +289,10 @@ private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: Head
                     Text(stringResource(R.string.remote_title), Modifier.weight(1f).semantics { heading() },
                         color = tokens.ink2, style = MaterialTheme.typography.labelMedium, letterSpacing = 1.sp,
                         fontWeight = FontWeight.Bold)
-                        operationText(tap)?.let { wording ->
+                    val next by model.nextRemoteLabel.collectAsStateWithLifecycle()
+                    val text = next?.takeIf { tap?.off == true }?.let { stringResource(R.string.remote_after_off, it) }
+                        ?: operationText(tap)
+                    text?.let { wording ->
                         Text(wording, Modifier.testTag("remote-progress").semantics {
                             liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
                         }, color = tokens.ink, style = MaterialTheme.typography.labelMedium)

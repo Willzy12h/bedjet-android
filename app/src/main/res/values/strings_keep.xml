@@ -22,7 +22,7 @@
     <!-- Settings, Notifications: Boost, the Remote's quick settings and snooze or extend. -->
     <string name="settings_reset_controls">Reset controls to defaults</string>
     <string name="settings_reset_controls_title">Reset controls to defaults?</string>
-    <string name="settings_reset_controls_body">Boost, the Remote\'s quick settings, snooze, extend and the notification buttons go back to their defaults. Your profiles, alarms, theme and BedJet stay as they are. A snapshot is saved first, so you can undo this from Settings, Backups.</string>
+    <string name="settings_reset_controls_body">Boost, fan changes, the Remote\'s quick settings, snooze, extend and the notification buttons go back to their defaults. Your profiles, alarms, theme and BedJet stay as they are. A snapshot is saved first, so you can undo this from Settings, Backups.</string>
     <string name="settings_reset_controls_confirm">Reset</string>
     <string name="reset_controls_done">Controls reset to defaults. A snapshot was saved first.</string>
 
@@ -35,4 +35,5 @@
     <string name="restore_offer_body">If you exported a backup file before uninstalling, restore it to get your profiles and settings back.</string>
     <string name="restore_offer_restore">Restore from a backup file</string>
     <string name="restore_offer_dismiss">Start fresh</string>
+    <string name="remote_after_off">Next · %1$s</string>
 </resources>

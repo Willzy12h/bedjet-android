@@ -254,6 +254,35 @@ class RemoteReconnectPresentationTest {
         }
     }
 
+    private fun modeRequestedDuringOff(replaceSession: Boolean) {
+        compose.openRemote()
+        assertReadings("25°C")
+        graph.actions.confirmMs = 40
+        graph.actions.freshStatusMs = 60
+        val release = CompletableDeferred<Unit>()
+        link.holdWrite = release
+        try {
+            compose.onNodeWithTag("remote-mode-STANDBY").assertIsEnabled().performTouchInput { click() }
+            waitUntil { link.writes.isNotEmpty() }
+            compose.onNodeWithTag("remote-mode-COOL").assertIsEnabled().performTouchInput { click() }
+            waitUntil { model.nextRemoteLabel.value != null }
+            if (replaceSession) {
+                // Even the right device and a matching Standby cannot transfer the tap to a new link.
+                link.session = Any()
+                link.publish(50, true, Mode.STANDBY)
+            }
+        } finally { release.complete(Unit) }
+        waitUntil { !model.busy.value && model.nextRemoteLabel.value == null }
+        assertEquals(1, link.writes.size)
+        assertArrayEquals(io.github.willzy12h.nocturne.core.protocol.Codec.setMode(Mode.STANDBY), link.writes.single())
+        assertEquals(replaceSession, outcomes.any { it.kind == io.github.willzy12h.nocturne.night.OutcomeKind.CONFIRMED })
+        assertNull(graph.repository.activeNight.value)
+    }
+
+    @Test fun afterOffNoMatchingReportMeansNoRestart() = modeRequestedDuringOff(false)
+
+    @Test fun afterOffAReplacedConnectionDropsTheNextModeEvenWithStandby() = modeRequestedDuringOff(true)
+
     private fun openRemoteAndReconnect() {
         compose.openRemote()
         assertReadings("25°C")
@@ -294,7 +323,13 @@ class RemoteReconnectPresentationTest {
         override fun latestSourcedStatus() = sourcedStatus.value
         override suspend fun connect() { gate?.await(); state.value = LinkState.READY }
         override suspend fun disconnect() { state.value = LinkState.SEARCHING; status.value = null; sourcedStatus.value = null }
-        override suspend fun send(command: ByteArray) { writes += command.copyOf() }
+        var holdWrite: CompletableDeferred<Unit>? = null
+        var session: Any = Any()
+        override val readySession: Any? get() = session.takeIf { state.value == LinkState.READY }
+        override suspend fun send(command: ByteArray) {
+            writes += command.copyOf()
+            holdWrite?.await()
+        }
         override suspend fun query(request: Int) = byteArrayOf()
     }
 }

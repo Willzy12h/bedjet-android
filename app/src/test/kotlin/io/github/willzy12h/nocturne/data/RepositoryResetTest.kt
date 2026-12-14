@@ -81,7 +81,7 @@ class RepositoryResetTest {
         val device = "ble:AA:BB:CC:DD:EE:FF"
         val remembered = ManualControls(device, Mode.COOL, temperature = 46, fanStep = 10)
         repo.updateSettings { it.copy(fahrenheit = true, targetDevice = device, boostMinutes = 25,
-            snoozeWarm = it.snoozeWarm.copy(minutes = 3), manualControls = listOf(remembered)) }
+            snoozeWarm = it.snoozeWarm.copy(minutes = 3), manualControls = listOf(remembered), gradualFan = true) }
         val before = repo.settings.value
         repo.snapshotBeforeReset()
         repo.updateSettings(Settings::withDefaultControls)
@@ -90,10 +90,12 @@ class RepositoryResetTest {
         assertTrue(settings.fahrenheit)
         assertEquals(device, settings.targetDevice)
         assertTrue(settings.manualControls.isEmpty())
+        assertFalse(settings.gradualFan)
         val snapshot = repo.snapshotList.value.single { it.manual }
         assertEquals(before, repo.snapshots.load(snapshot.id)!!.settings)
         assertTrue(repo.restoreSnapshot(snapshot.id))
         assertEquals(listOf(remembered), repo.settings.value.manualControls)
+        assertTrue(repo.settings.value.gradualFan)
         assertEquals(25, repo.settings.value.boostMinutes)
     }
 }

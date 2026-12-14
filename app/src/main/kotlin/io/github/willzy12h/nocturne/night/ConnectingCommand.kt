@@ -24,7 +24,7 @@ import kotlin.coroutines.CoroutineContext
 internal class ConnectingCommand(
     val label: String,
     val off: Boolean,
-    private val target: String?,
+    internal val target: String?,
     private val seen: DeviceStatus?,
     val startsNight: Boolean,
     val resumesNight: Boolean = false,

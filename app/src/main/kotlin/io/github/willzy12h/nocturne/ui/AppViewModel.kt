@@ -388,6 +388,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onScreenHidden() {
+        leaveRemote()
         _tonightResume.value = null
         screenVisible = false
         _hasLiveStatus.value = false
@@ -608,10 +609,62 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal fun quickAction(command: NightActions.Command): CapturedQuickAction =
         requireNotNull(captureQuickAction(graph, graph.actions.capture(command, requireIdentity = true)))
 
+    // A deliberate second tap on the same visible Remote belongs to this Off alone.
+    // Never persist it, replay a pre-Off command, or grant replacement consent.
+    private class AfterOff(
+        val stop: ConnectingCommand, val device: String, val session: Any, val at: Long,
+        val start: (stillCurrent: () -> Boolean) -> Unit,
+    )
+    private var afterOff: AfterOff? = null
+    private val _nextRemoteLabel = MutableStateFlow<String?>(null)
+    internal val nextRemoteLabel = _nextRemoteLabel.asStateFlow()
+    private fun clearAfterOff() {
+        afterOff = null
+        _nextRemoteLabel.value = null
+    }
+    @Volatile private var remoteVisit = Any()
+    internal fun leaveRemote() {
+        remoteVisit = Any()
+        clearAfterOff()
+    }
+
+    internal fun selectAfterOff(stop: ConnectingCommand, device: String, label: String, start: (stillCurrent: () -> Boolean) -> Unit) {
+        if (!screenVisible || stop !== _connectingCommand.value || !stop.off || stop.target != device ||
+            device != repo.settings.value.deviceId() || graph.sessions.released.value || bluetoothOff.value) return
+        val session = graph.link.readySession ?: return
+        val next = AfterOff(stop, device, session, graph.actions.elapsedMs(), start)
+        afterOff = next
+        _nextRemoteLabel.value = label
+        viewModelScope.launch {
+            delay(2_000L)
+            if (afterOff === next) clearAfterOff()
+        }
+    }
+
+    private fun completeOff(stop: ConnectingCommand, confirmed: Boolean) {
+        val next = afterOff?.takeIf { it.stop === stop } ?: return
+        clearAfterOff()
+        if (!confirmed || pendingCommands != 0 || !screenVisible) return
+        val visit = remoteVisit
+        val generation = repo.runtime.value.generation
+        val eligible = {
+            val report = graph.link.latestStatusFrom(next.device)
+            visit === remoteVisit && graph.actions.elapsedMs() - next.at in 0L until 2_000L &&
+                graph.link.readySession === next.session && !graph.sessions.released.value && !bluetoothOff.value &&
+                repo.settings.value.deviceId() == next.device && repo.activeNight.value == null &&
+                repo.runtime.value.generation == generation && report?.mode == io.github.willzy12h.nocturne.core.protocol.Mode.STANDBY &&
+                (report.extra?.programStep ?: 0) == 0
+        }
+        if (eligible()) next.start(eligible)
+    }
+
     internal fun remoteCaptured(label: String, request: io.github.willzy12h.nocturne.night.CommandRequest,
         mode: io.github.willzy12h.nocturne.core.protocol.Mode,
-        idleCool: io.github.willzy12h.nocturne.core.store.ActionPreset? = null) {
-        act(tap = connectingCommand(request, label)) { graph.actions.selectRemoteMode(label, request, mode, idleCool) }
+        idleCool: io.github.willzy12h.nocturne.core.store.ActionPreset? = null, afterOff: (() -> Boolean)? = null) {
+        act(tap = connectingCommand(request, label)) {
+            if (afterOff?.invoke() == false) CommandOutcome(OutcomeKind.CANCELLED, text(R.string.remote_custom_changed), announceInApp = false)
+            else graph.actions.selectRemoteMode(label, request, mode, idleCool, afterOff)
+        }
     }
 
     internal fun adjustRemoteControl(label: String, mode: io.github.willzy12h.nocturne.core.protocol.Mode, device: String,
@@ -672,6 +725,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         tap: ConnectingCommand? = null, onSuccess: (() -> Unit)? = null, work: suspend () -> CommandOutcome) {
         if (tap != null) {
             val prior = _connectingCommand.value
+            if (tap.off) leaveRemote()
             if (prior != null && (!tap.off || prior.off)) { onFinished(); return }
             if (tap.off) prior?.cancelWaiting()
         }
@@ -681,6 +735,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             onFinished()
             return
         }
+        if (tap?.off == true) graph.actions.interruptFanChanges()
         val pending = lastSave
         pendingCommands++
         _busy.value = true
@@ -688,6 +743,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val feedback = if (hardware) tapHaptics.capture() else null
         if (tap != null) _connectingCommand.value = tap
         var succeeded = false
+        var offConfirmed = false
         val job = viewModelScope.launch {
             var radio: BluetoothAdmission? = null
             try {
@@ -715,6 +771,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     else CommandOutcome(OutcomeKind.UNKNOWN, text(R.string.runtime_no_answer), origin = CommandOrigin.APP)
                 } catch (e: CancellationException) { throw e
                 } catch (e: Exception) { CommandOutcome(OutcomeKind.FAILED, e.planMessage(getApplication()) ?: text(R.string.runtime_something_wrong), origin = CommandOrigin.APP) }
+                offConfirmed = outcome.kind == OutcomeKind.CONFIRMED
                 feedback?.complete(outcome)
                 report(outcome)
                 succeeded = outcome.kind == OutcomeKind.LOCAL || outcome.kind == OutcomeKind.CONFIRMED
@@ -725,7 +782,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             admission.close()
             pendingCommands--
             _busy.value = pendingCommands > 0
-            if (tap != null) _connectingCommand.compareAndSet(tap, null)
+            if (tap != null && _connectingCommand.compareAndSet(tap, null) && tap.off)
+                completeOff(tap, failure == null && offConfirmed)
             onFinished()
             if (failure == null && succeeded) onSuccess?.invoke()
         }

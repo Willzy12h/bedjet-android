@@ -86,28 +86,33 @@ import kotlinx.serialization.decodeFromString
 class MainActivity : ComponentActivity() {
     // Built from this activity's own Application rather than the process-wide default factory, which keeps the first one it saw.
     private val model: AppViewModel by viewModels { viewModelFactory { initializer { AppViewModel(application) } } }
-    private var tonightRequest by mutableIntStateOf(0)
-    private var requestedPresets by mutableStateOf(false)
+    private var tabRequest by mutableIntStateOf(0)
+    private var requestedRemote by mutableStateOf(false)
 
-    private fun consumeTonightRequest(intent: Intent?) {
+    private fun consumeTabRequest(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_REMOTE, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_REMOTE)
+            requestedRemote = true
+            tabRequest++
+        }
         if (intent?.getBooleanExtra(EXTRA_EDIT_PRESETS, false) == true) {
             intent.removeExtra(EXTRA_EDIT_PRESETS)
             model.presetSheetRequest.value = PresetSheetRequest(intent.getStringExtra(EXTRA_REVIEW_PRESET))
             intent.removeExtra(EXTRA_REVIEW_PRESET)
-            requestedPresets = true
-            tonightRequest++
+            requestedRemote = true
+            tabRequest++
         }
         if (intent?.getBooleanExtra("openTonight", false) == true) {
             intent.removeExtra("openTonight")
-            requestedPresets = false
-            tonightRequest++
+            requestedRemote = false
+            tabRequest++
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) consumeTonightRequest(intent)
+        if (savedInstanceState == null) consumeTabRequest(intent)
         setContent {
             val settings by model.settings.collectAsStateWithLifecycle()
             val theme = rememberThemePresentation(settings, model::now)
@@ -121,7 +126,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             NocturneTheme(settings, theme.at, paletteOverride = theme.palette) {
-                NocturneApp(model, tonightRequest, requestedPresets)
+                NocturneApp(model, tabRequest, requestedRemote)
                 ThemeDuePrompt(theme)
             }
         }
@@ -129,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /** Opens Remote with its saved presets, for the widgets' "Edit presets in Nocturne". */
+        const val EXTRA_OPEN_REMOTE = "openRemote"
         const val EXTRA_EDIT_PRESETS = "editPresets"
         const val EXTRA_REVIEW_PRESET = "reviewPreset"
     }
@@ -136,7 +142,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeTonightRequest(intent)
+        consumeTabRequest(intent)
     }
 
     override fun onStart() {
@@ -163,15 +169,15 @@ private data class ProfileDraft(val original: Profile, val edited: Profile, val 
     val futureStartsOnly: Boolean = false)
 
 @androidx.compose.runtime.Composable
-private fun NocturneApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean) {
+private fun NocturneApp(model: AppViewModel, tabRequest: Int, requestedRemote: Boolean) {
     val settings by model.settings.collectAsStateWithLifecycle()
     // Editor drafts and captured dialogues belong to their real or disposable demo session.
-    key(settings.demoMode) { SessionApp(model, tonightRequest, requestedPresets, rememberIdleCoolDraft(settings.deviceId())) }
+    key(settings.demoMode) { SessionApp(model, tabRequest, requestedRemote, rememberIdleCoolDraft(settings.deviceId())) }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @androidx.compose.runtime.Composable
-private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPresets: Boolean, coolDraft: IdleCoolDraft) {
+private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Boolean, coolDraft: IdleCoolDraft) {
     val configuration = LocalConfiguration.current
     val compactNavigation = configuration.fontScale >= 1.5f && configuration.screenWidthDp < 400
     val view = LocalView.current
@@ -262,15 +268,15 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
             }
         }
     }
-    LaunchedEffect(tonightRequest) {
-        if (tonightRequest > 0) {
+    LaunchedEffect(tabRequest) {
+        if (tabRequest > 0) {
             draftJson?.let {
                 parkedDrafts = parkedDrafts + it
                 draftJson = null
             }
             closeSchedule()
             model.closeSetupChecklist()
-            tab = if (requestedPresets) Tab.REMOTE else Tab.TONIGHT
+            tab = if (requestedRemote) Tab.REMOTE else Tab.TONIGHT
         }
     }
 
@@ -299,21 +305,21 @@ private fun SessionApp(model: AppViewModel, tonightRequest: Int, requestedPreset
         if (weeklyPicker != null) { weeklyPicker = null; weeklySelection = null }
         else closeSchedule()
     }
-    var lakeOpen by remember { mutableStateOf(false) }
+    var scene by rememberSaveable { mutableStateOf<LakeScene?>(null) }
     val lakeTaps = remember { LakeTaps() }
-    if (lakeOpen) LakeMoment { lakeOpen = false }
+    scene?.let { LakeMoment(it) { scene = null } }
     Scaffold(
         topBar = {
             Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val tokens = paletteTokens
                 androidx.compose.foundation.layout.FlowRow(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth()
                     .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(Modifier.heightIn(min = 56.dp).testTag("lake-brand").nocturneFocusRing(inside = true).clickable(role = Role.Button,
-                        onClickLabel = stringResource(R.string.tab_tonight)) {
-                            closeSchedule()
-                            model.closeSetupChecklist()
-                            tab = Tab.TONIGHT
-                            if (lakeTaps.tap(android.os.SystemClock.elapsedRealtime())) lakeOpen = true
+                    Row(Modifier.heightIn(min = 56.dp).testTag("lake-brand").nocturneFocusRing(inside = true).clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null, role = Role.Button, onClickLabel = stringResource(R.string.lake_hint)) {
+                            if (lakeTaps.tap(android.os.SystemClock.elapsedRealtime())) {
+                                scene = LakeScene.draw(kotlin.random.Random.nextInt(10))
+                            }
                         },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(32.dp).background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),

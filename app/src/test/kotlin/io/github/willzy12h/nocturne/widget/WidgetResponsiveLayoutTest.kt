@@ -73,7 +73,7 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
     private fun sp16() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, context.resources.displayMetrics)
     /** Glance puts the click on a wrapper and the spoken description on the view inside it. */
     private fun described(view: View) = widgetDescription(view)
-    private fun isControl(view: View) = view.hasOnClickListeners() && !described(view).endsWith("Opens Nocturne.")
+    private fun isControl(view: View) = view.hasOnClickListeners() && !described(view).endsWith("Opens Remote.") && !described(view).endsWith("Opens Tonight.")
 
     /** Whether [label] is laid out whole: no ellipsis, nothing pushed past its last line, every line inside its width. */
     private fun whole(label: TextView): Boolean {
@@ -152,6 +152,9 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
                     assertTrue("Measured room and operating mode together: ${lines.map { it.text }}",
                         lines.any { it.text.contains("°") && it.text.contains("Demo") })
                     assertTrue("Visible report time", lines.any { it.text.contains(clock) })
+                    val timestamp = lines.first { it.text.contains(clock) }
+                    assertFalse("The read time never joins the bold temperature", timestamp.text.contains("°"))
+                    assertTrue(bounds(root, lines.first()).bottom <= bounds(root, timestamp).top)
                 }
                 if (width == 146) assertNotNull(widgetControl(root, "Off"))
             }
@@ -223,13 +226,52 @@ class WidgetResponsiveLayoutTest : io.github.willzy12h.nocturne.platform.Platfor
         }
         assertEquals("Rows stop when every preset is shown", 2, ControlsLayout.of(292f, 460f, 1f, false, 4).rows)
         val grid = ControlsLayout.of(292f, 368f, 1f, false, 4)
-        assertEquals("Off ends the last row, after any gap", listOf(listOf("TURBO", "HEAT", "COOL"), listOf("DRY", null, PRESET_OFF)),
+        assertEquals("Off ends the last row without an empty space", listOf(listOf("TURBO", "HEAT", "COOL"), listOf("DRY", PRESET_OFF)),
             grid.arrange(listOf("TURBO", "HEAT", "COOL", "DRY")))
-        assertEquals("Off alone when nothing is chosen", listOf(listOf(null, null, PRESET_OFF)), grid.arrange(emptyList()))
+        assertEquals("Off alone when nothing is chosen", listOf(listOf(PRESET_OFF)), grid.arrange(emptyList()))
         assertEquals("Too short for a row: the header and Off share the strip", 0, ControlsLayout.of(146f, 60f, 1f, false, 5).rows)
         val large = ControlsLayout.of(292f, 368f, 2f, false, 7)
         assertTrue("Large text gets wider buttons", large.columns <= 2)
         assertTrue("Large text gets taller buttons", large.tileDp >= 88f)
+    }
+
+    @Test fun fullRemoteBalancesRowsAndRestoresTheMovedOffAfterShrinking() {
+        fun board(width: Float, height: Float, order: List<String>) =
+            WidgetBoard.measure(width, height, 1f, active = true, asleep = false, order, six = false)
+        val expected = listOf(listOf("TURBO", "HEAT", "COOL"), listOf("DRY", "BOOST"), listOf("LONG_HEAT", PRESET_OFF))
+        val large = board(292f, 460f, STANDARD_BUTTONS)
+        assertEquals(expected, large.rows)
+        assertEquals(NightCard.TIMELINE, large.layout.card)
+        val moved = STANDARD_BUTTONS.swapButtons(PRESET_OFF, "COOL")
+        assertEquals(moved, orderedButtons(context, encodeButtons(moved)))
+        assertEquals(PRESET_OFF, board(292f, 460f, moved).rows.first().last())
+        for (width in listOf(146f, 219f, 292f)) for (height in listOf(92f, 184f, 276f, 368f, 460f)) {
+            val compact = board(width, height, moved)
+            val visible = compact.rows.flatten()
+            if (compact.layout.rows != 0) {
+                assertEquals(1, visible.count { it == PRESET_OFF })
+                assertEquals(visible.distinct(), visible)
+                assertEquals(moved.filter { it in visible }, visible)
+            }
+        }
+        assertEquals(moved, board(292f, 460f, moved).rows.flatten())
+    }
+
+    @Test fun aReorderedFourByFivePinPutsOffTopRightAndKeepsTheNightAboveTheFan() {
+        val order = STANDARD_BUTTONS.swapButtons(PRESET_OFF, "COOL")
+        val root = rendered(DpSize(292.dp, 460.dp), QuickControlsWidget(),
+            preferencesOf(QuickControlsWidget.KEY_ORDER to encodeButtons(order)))
+        fun pos(label: String) = bounds(root, requireNotNull(widgetControl(root, label)) { label })
+        val off = pos("Off")
+        assertEquals(pos("Turbo").top, off.top)
+        assertTrue(pos("Heat").right < off.left)
+        val header = widgetControls(root).first { described(it).endsWith("Opens Remote.") }
+        val programme = widgetControls(root).first { described(it).endsWith("Opens Tonight.") }
+        val fan = widgetDescendants(root).filterIsInstance<TextView>().first { it.text.toString() == "Fan +" }
+        assertTrue(bounds(root, header).bottom <= bounds(root, programme).top)
+        assertTrue(bounds(root, programme).bottom <= bounds(root, fan).top)
+        assertTrue(bounds(root, fan).bottom <= off.top)
+        assertTrue(dp(programme.width) >= 266f)
     }
 
     @Test fun savedPresetsAreReadInOrderWithoutOffOrUnknownKeys() {

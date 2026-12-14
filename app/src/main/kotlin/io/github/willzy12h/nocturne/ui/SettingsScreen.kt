@@ -209,14 +209,25 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
     // A review launched here should return to the same settings row, including its scroll position.
     val reviewingSetup by model.setupChecklistOpen.collectAsStateWithLifecycle()
     if (reviewingSetup) {
-        BackHandler(onBack = model::closeSetupChecklist)
-        Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val label = if (page == "home") R.string.tab_settings else pageTitle(page)
-            AccentLink("‹ " + stringResource(label), model::closeSetupChecklist,
-                Modifier.testTag("settings-review-back"), fontSize = 15.sp)
-            SetupChecklistCard(model)
+        val request by model.setupChecklistRequest.collectAsStateWithLifecycle()
+        var arranging by rememberSaveable(request) { mutableStateOf(false) }
+        val review = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        if (arranging) {
+            LakeWidgetPreview(settings.demoMode, modifier) { arranging = false }
+        } else review.SaveableStateProvider("review") {
+            BackHandler(onBack = model::closeSetupChecklist)
+            Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val label = if (page == "home") R.string.tab_settings else pageTitle(page)
+                AccentLink("‹ " + stringResource(label), model::closeSetupChecklist,
+                    Modifier.testTag("settings-review-back"), fontSize = 15.sp)
+                SetupChecklistCard(model, onWidgets = { arranging = true })
+            }
         }
+        return
+    }
+    if (page == "widgets") {
+        LakeWidgetPreview(settings.demoMode, modifier, ::back)
         return
     }
     var settingsViewportHeight by remember { mutableIntStateOf(0) }
@@ -241,7 +252,6 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             }
         }
         if (page == "wake-protection") WakeProtectionSettings(model, settings)
-        if (page == "widgets") LakeWidgetPreview(settings.demoMode, standalone = true)
         if (page == "permissions") OutlinedButton(onClick = model::openSetupChecklist, modifier = Modifier.testTag("open-setup-checklist")) {
             Text(stringResource(R.string.uat_setup_title))
         }
@@ -304,6 +314,11 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
         if (page == "bedjet") Group(stringResource(R.string.settings_bedjet)) {
             Text(stringResource(R.string.settings_connected_unit, if (settings.demoMode) stringResource(R.string.status_demo_device) else selectedName ?: stringResource(R.string.settings_none_yet)), style = MaterialTheme.typography.bodyMedium)
             DeviceControls(model, settingsScroll, settingsViewportHeight)
+            SwitchRow(stringResource(R.string.fan_gradual), stringResource(if (settings.gradualFan)
+                R.string.fan_gradual_on else R.string.fan_gradual_off), settings.gradualFan,
+                Modifier.testTag("fan-gradual")) { gradual ->
+                model.updateSettings { it.copy(gradualFan = gradual) }
+            }
             Text(stringResource(R.string.settings_slot_title), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.settings_slot_help), style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

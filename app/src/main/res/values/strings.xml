@@ -16,7 +16,7 @@
     <string name="shortcut_boost">Boost</string>
     <string name="shortcut_off">BedJet off</string>
     <string name="setup_choose_title">Choose your BedJet 3</string>
-    <string name="setup_choose_help">Finish the phone checks above, then choose the BedJet you want this phone to control. Keep the other phone’s BedJet app closed during the check.</string>
+    <string name="setup_choose_help">Choose the BedJet to control. If it is busy, release the connection in the other app or on the other phone, then try again.</string>
     <string name="setup_selected">Selected: %1$s</string>
     <string name="setup_none">none</string>
     <string name="setup_searching">Looking for BedJets…</string>

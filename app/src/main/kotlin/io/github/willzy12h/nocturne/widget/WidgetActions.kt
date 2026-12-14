@@ -197,7 +197,9 @@ internal object WidgetDelivery {
         // Invalidate before the first suspension, even if a connection or a fresh Off receipt never arrives.
         val stopOrder = if (stopping && request.deviceId == context.graph.repository.settings.value.deviceId() &&
             request.expected == context.graph.repository.activeNight.value?.identity &&
-            (request.expected == null || request.replacementConfirmed)) context.graph.actions.recordStopIntent() else null
+            (request.expected == null || request.replacementConfirmed)) context.graph.actions.recordStopIntent().also {
+                context.graph.actions.interruptFanChanges()
+            } else null
         return submitOwned(context, id, kind, WidgetFeedback.stamp(context, request), request.command != Command.STOP_TRACKING) {
             if (request.expected != null && !request.replacementConfirmed &&
                 request.command in setOf(Command.OFF, Command.END_NIGHT, Command.STOP_TRACKING)) {

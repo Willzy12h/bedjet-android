@@ -37,6 +37,8 @@ import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.widget.QuickControlsReceiver
+import io.github.willzy12h.nocturne.widget.SingleActionReceiver
 import io.github.willzy12h.nocturne.ble.BluetoothAvailability
 import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.SetupItem
@@ -50,8 +52,8 @@ internal fun setupSnapshot(context: Context, settings: Settings, healthGranted: 
     val nearby = BluetoothAvailability.permissions.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     val bluetooth = nearby && runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true }.getOrDefault(false)
     val widgets = AppWidgetManager.getInstance(context)
-    val hasWidget = listOf("QuickControlsReceiver", "SingleActionReceiver").any {
-        widgets.getAppWidgetIds(ComponentName(context.packageName, "${context.packageName}.widget.$it")).isNotEmpty()
+    val hasWidget = listOf(QuickControlsReceiver::class.java, SingleActionReceiver::class.java).any {
+        widgets.getAppWidgetIds(ComponentName(context, it)).isNotEmpty()
     }
     return SetupSnapshot(buildSet {
         if (!settings.demoMode && settings.targetDevice?.matches(Regex("ble:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")) == true) add(SetupItem.PAIR)
@@ -83,13 +85,14 @@ internal fun setupItemWhy(item: SetupItem): Int? = when (item) {
     SetupItem.EXACT_ALARMS -> R.string.setup_checks_alarms_why
     SetupItem.BATTERY -> R.string.setup_checks_battery_why
     SetupItem.HEALTH -> R.string.setup_health_optional
-    SetupItem.PAIR, SetupItem.WIDGET -> null
+    SetupItem.PAIR -> R.string.setup_other_controller
+    SetupItem.WIDGET -> null
 }
 
 /** Re-samples OS authority on every resume. Persisted completion never overrides revoked permissions. */
 @Composable
 internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
-    onSchedule: () -> Unit = {}, onReminders: () -> Unit = {}) {
+    onSchedule: () -> Unit = {}, onReminders: () -> Unit = {}, onWidgets: (() -> Unit)? = null) {
     val context = LocalContext.current
     val settings by model.settings.collectAsStateWithLifecycle()
     val forced by model.setupChecklistOpen.collectAsStateWithLifecycle()
@@ -148,7 +151,7 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
     if (choosingAlarmApps) AlarmAppsDialog(model, onDismiss = { choosingAlarmApps = false })
     // Android 16+: the one-time "Allow" that lets the BedJet coming into range wake the widget.
     val presencePending = remember(refresh, settings.targetDevice, settings.demoMode) { presenceSetupPending(context) }
-    if (shown.isEmpty() && !forced && !alarmPending && !presencePending) return
+    if (!firstRun && shown.isEmpty() && !forced && !alarmPending && !presencePending) return
     fun open(intent: Intent) {
         try { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         catch (_: Exception) { note = context.getString(R.string.uat_setup_unavailable) }
@@ -181,8 +184,39 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
             SetupItem.WIDGET -> {
                 val manager = AppWidgetManager.getInstance(context)
                 val accepted = runCatching { manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(
-                    ComponentName(context.packageName, "${context.packageName}.widget.QuickControlsReceiver"), null, null) }.getOrDefault(false)
+                    ComponentName(context, QuickControlsReceiver::class.java), null, null) }.getOrDefault(false)
                 if (!accepted) note = context.getString(R.string.uat_setup_widget_help)
+            }
+        }
+    }
+    @Composable fun headingLabel(label: Int) {
+        Text(stringResource(label), style = MaterialTheme.typography.titleSmall,
+            color = paletteTokens.ink2, modifier = Modifier.semantics { heading() })
+    }
+    @Composable fun alarmChoice() {
+        // Acknowledge just the choice shown. Keep never expands the list of trusted sources.
+        val current = alarmAppsSummary(settings)
+        StripeTile(
+            stripe = paletteTokens.cool,
+            title = stringResource(R.string.setup_alarm_title),
+            subtitle = stringResource(R.string.setup_alarm_value, current),
+            modifier = Modifier.fillMaxWidth().testTag("setup-alarm-apps"),
+            trailing = {
+                OutlinedButton(onClick = { choosingAlarmApps = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("setup-alarm-apps-choose")) {
+                    Text(stringResource(if (settings.alarmAppsChosen) R.string.alarm_apps_change else R.string.setup_alarm_choose))
+                }
+            },
+        ) {
+            if (!settings.alarmAppsChosen) Column {
+                Text(stringResource(R.string.setup_alarm_body), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = {
+                    model.updateSettings { live ->
+                        if (live.alarmApps == settings.alarmApps && live.alarmPackages == settings.alarmPackages &&
+                            live.unnamedAlarms == settings.unnamedAlarms) live.copy(alarmAppsChosen = true) else live
+                    }
+                }, modifier = Modifier.heightIn(min = 48.dp).testTag("setup-alarm-keep")) {
+                    Text(stringResource(R.string.setup_keep_alarm_choice))
+                }
             }
         }
     }
@@ -191,6 +225,7 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
             if (firstRun) {
                 Text(stringResource(R.string.first_run_title), style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.semantics { heading() })
+                Text(stringResource(R.string.setup_welcome), style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = { fix(SetupItem.PAIR) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("setup-pair")) {
                     Text(stringResource(R.string.first_run_connect))
                 }
@@ -208,16 +243,18 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
                     Text(stringResource(R.string.lake_preconfigure))
                 }
                 LakeDisclosure(planning) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        headingLabel(R.string.setup_your_night)
                         Text(stringResource(R.string.lake_first_help), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onSchedule, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.weekly_schedule)) }
-                        TextButton({ choosingAlarmApps = true }, Modifier.heightIn(min = 48.dp)) {
-                            Text(stringResource(R.string.setup_alarm_title))
+                        TextButton(onSchedule, Modifier.heightIn(min = 48.dp).testTag("setup-schedule")) {
+                            Text(stringResource(R.string.setup_profiles_times))
                         }
                         if (settings.validWakeProtection() == null)
                             TextButton({ wakeSetup = true }, Modifier.heightIn(min = 48.dp).testTag("setup-wake")) {
                                 Text(stringResource(R.string.wake_protection_setup))
                             }
+                        alarmChoice()
+                        headingLabel(R.string.setup_extras)
                         TextButton(onReminders, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.lake_wake_group)) }
                         TextButton(model::openSetupChecklist, Modifier.heightIn(min = 48.dp)) {
                             Text(stringResource(R.string.lake_phone_setup))
@@ -229,19 +266,15 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
             Text(stringResource(R.string.uat_setup_title), style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() })
             if (snapshot.requiredComplete) Text(stringResource(R.string.uat_setup_complete), style = MaterialTheme.typography.bodySmall)
-            if (alarmPending || forced) StripeTile(
-                stripe = paletteTokens.cool,
-                title = stringResource(R.string.setup_alarm_title),
-                subtitle = if (settings.alarmAppsChosen) stringResource(R.string.setup_alarm_value, alarmAppsSummary(settings))
-                    else stringResource(R.string.setup_alarm_body),
-                modifier = Modifier.fillMaxWidth().testTag("setup-alarm-apps"),
-                trailing = {
-                    OutlinedButton(onClick = { choosingAlarmApps = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("setup-alarm-apps-choose")) {
-                        Text(stringResource(if (settings.alarmAppsChosen) R.string.alarm_apps_change else R.string.setup_alarm_choose))
-                    }
-                },
+            if (alarmPending || forced) alarmChoice()
+            if (forced && settings.validWakeProtection() == null)
+                TextButton(onClick = { wakeSetup = true }) { Text(stringResource(R.string.wake_protection_setup)) }
+            val groups = listOf(
+                R.string.setup_connection to listOf(SetupItem.BLUETOOTH, SetupItem.PAIR),
+                R.string.setup_scheduled to listOf(SetupItem.NOTIFICATIONS, SetupItem.EXACT_ALARMS, SetupItem.BATTERY),
+                R.string.setup_extras to listOf(SetupItem.HEALTH, SetupItem.WIDGET),
             )
-            shown.forEach { item ->
+            @Composable fun check(item: SetupItem) {
                 val title = stringResource(setupItemTitle(item))
                 StripeTile(
                     stripe = paletteTokens.cool,
@@ -254,6 +287,10 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
                         }
                     },
                 ) {
+                    if (item == SetupItem.WIDGET && onWidgets != null)
+                        TextButton(onClick = onWidgets, modifier = Modifier.heightIn(min = 48.dp).testTag("setup-arrange-widget")) {
+                            Text(stringResource(R.string.setup_arrange))
+                        }
                     if (!item.required) {
                         val dismiss = stringResource(R.string.uat_setup_dismiss_item, title)
                         TextButton(onClick = { skipOptional(item) },
@@ -263,8 +300,24 @@ internal fun SetupChecklistCard(model: AppViewModel, firstRun: Boolean = false,
                     }
                 }
             }
-            if (forced && settings.validWakeProtection() == null)
-                TextButton(onClick = { wakeSetup = true }) { Text(stringResource(R.string.wake_protection_setup)) }
+            groups.forEach { (label, items) ->
+                val missing = items.filter { it in shown }
+                if (missing.isNotEmpty()) {
+                    headingLabel(label)
+                    missing.forEach { item -> key(item) { check(item) } }
+                }
+            }
+            if (forced && snapshot.complete.isNotEmpty()) {
+                headingLabel(R.string.setup_checked)
+                snapshot.complete.forEach { item ->
+                    val text = stringResource(if (item == SetupItem.PAIR) R.string.setup_paired else setupItemTitle(item))
+                    Text(stringResource(R.string.setup_done_row, text), style = MaterialTheme.typography.bodyMedium)
+                }
+                if (SetupItem.WIDGET in snapshot.complete && onWidgets != null)
+                    TextButton(onClick = onWidgets, modifier = Modifier.heightIn(min = 48.dp).testTag("setup-arrange-widget")) {
+                        Text(stringResource(R.string.lake_widgets))
+                    }
+            }
             if (presencePending || forced) WidgetPresenceRow(inSetup = true, onChanged = { refresh++ })
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             if (forced) TextButton(onClick = model::closeSetupChecklist) { Text(stringResource(R.string.uat_setup_done)) }

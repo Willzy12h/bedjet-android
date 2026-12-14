@@ -51,14 +51,64 @@ class QuietLakeRoundTripTest {
         ui.compose.onNodeWithTag("editor-timing").assertExists()
     }
 
+    @Test fun everyLakeSceneHasADistinctReducedMotionFrameThatReplayCanRestore() {
+        val stills = mutableSetOf<Int>()
+        val bitmap = android.graphics.Bitmap.createBitmap(390, 490, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val pixels = IntArray(390 * 490)
+        val directory = System.getenv("LAKE_SCENES_DIR")?.let { java.io.File(it).apply { mkdirs() } }
+        try {
+            for (scene in LakeScene.entries) {
+                val art = LakeIllustration(scene)
+                fun frame(time: Float): Int {
+                    bitmap.eraseColor(android.graphics.Color.TRANSPARENT)
+                    art.paintFrame(canvas, 390f, 490f, time)
+                    bitmap.getPixels(pixels, 0, 390, 0, 0, 390, 490)
+                    return pixels.contentHashCode()
+                }
+                val still = frame(scene.still)
+                assertTrue(scene.name, stills.add(still))
+                if (directory != null) java.io.File(directory, "${scene.name}.png").outputStream().use {
+                    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+                }
+                assertNotEquals(scene.name, still, frame(.2f))
+                assertEquals(scene.name, still, frame(scene.still))
+            }
+        } finally { bitmap.recycle() }
+    }
+
     @Test fun eightTapsAreLocalAndDismissible() {
-        repeat(7) { ui.compose.onNodeWithTag("lake-brand").performClick() }
+        ui.tab("Remote")
+        val remote = ui.compose.onNodeWithTag("remote-landscape")
+        remote.assertExists()
+        ui.compose.onNodeWithTag("lake-brand").performClick()
+        remote.assertExists()
+        repeat(6) { ui.compose.onNodeWithTag("lake-brand").performClick() }
         ui.compose.onNodeWithTag("lake-moment").assertDoesNotExist()
         ui.compose.onNodeWithTag("lake-brand").performClick()
         ui.compose.onNodeWithTag("lake-moment").assertExists()
         ui.compose.onNodeWithText(ui.s(R.string.lake_close)).performClick()
         ui.compose.onNodeWithTag("lake-moment").assertDoesNotExist()
+        remote.assertExists()
         assertNull(ui.graph.repository.activeNight.value)
+    }
+
+    @Test fun gradualFanIsAnExplicitPreferenceAndEditingItCannotStartARun() {
+        val c = ui.compose
+        val repo = ui.graph.repository
+        val initial = ui.graph.link.status.value
+        assertFalse(repo.settings.value.gradualFan)
+        ui.tab("Settings")
+        c.openSettingsPage("bedjet")
+        val row = c.onNodeWithTag("fan-gradual").performScrollTo().assertIsDisplayed()
+        row.performTouchInput { click() }
+        ui.waitUntil { ui.model.settings.value.gradualFan }
+        c.activityRule.scenario.recreate()
+        c.onNodeWithTag("fan-gradual").performScrollTo().assertIsDisplayed()
+        c.onNodeWithText(c.activity.getString(R.string.fan_gradual_on), useUnmergedTree = true).assertExists()
+        assertTrue(repo.settings.value.gradualFan)
+        assertEquals(initial, ui.graph.link.status.value)
+        assertNull(repo.activeNight.value)
     }
 
     @Test fun appearancePreviewsTilesWithoutStartingAnything() {
@@ -338,6 +388,78 @@ class QuietLakeRoundTripTest {
         assertNotEquals(offer.night.recordId, replacement.recordId)
         assertEquals(next.toInstant(), ZonedDateTime.parse(replacement.wakeAt).toInstant())
         assertTrue(replacement.wakeLocked)
+    }
+
+    private fun remoteMode(mode: Mode) {
+        ui.compose.onNodeWithTag("remote-mode-${mode.name}").performScrollTo().assertIsEnabled().performTouchInput { click() }
+    }
+
+    /** Hold the real command lock so the taps arrive while Off is pending, without sleeps. */
+    private fun pendingRemoteOff(whileStopped: () -> Unit) {
+        val graph = ui.graph
+        ui.compose.openRemote()
+        remoteMode(Mode.COOL)
+        ui.waitUntil { !ui.model.busy.value && graph.link.status.value?.mode == Mode.COOL }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = graph.scope.launch { graph.actions.exclusive { entered.complete(Unit); release.await() } }
+        try {
+            ui.waitUntil { entered.isCompleted }
+            remoteMode(Mode.STANDBY)
+            ui.waitUntil { ui.model.connectingCommand.value?.off == true }
+            whileStopped()
+            assertEquals(Mode.COOL, graph.link.status.value?.mode)
+            assertEquals(1, graph.actions.busy.value.queuedCount)
+        } finally {
+            release.complete(Unit)
+            ui.waitUntil { holder.isCompleted }
+        }
+        ui.waitUntil { !ui.model.busy.value && ui.model.connectingCommand.value == null }
+    }
+
+    @Test fun afterOffTheLastDeliberateTapCanRunOnceWithoutReplayingThePreviousOne() {
+        val graph = ui.graph
+        val before = graph.repository.runtime.value.generation
+        pendingRemoteOff {
+            remoteMode(Mode.HEAT)
+            remoteMode(Mode.DRY)
+            ui.compose.onNodeWithTag("remote-progress").assertTextEquals(ui.s(R.string.remote_after_off, ui.s(Format.modeNameRes(Mode.DRY))))
+        }
+        ui.waitUntil { !ui.model.busy.value && graph.link.status.value?.mode == Mode.DRY }
+        // Exactly Cool, Off, Dry. No Heat or duplicate starting command.
+        assertEquals(before + 3, graph.repository.runtime.value.generation)
+        assertNull(graph.repository.activeNight.value)
+    }
+
+    @Test fun afterOffASecondOffCancelsTheNewIntent() {
+        pendingRemoteOff {
+            remoteMode(Mode.HEAT)
+            remoteMode(Mode.STANDBY)
+        }
+        assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+    }
+
+    @Test fun afterOffTheNewIntentCannotFollowTheUserOutOfRemote() {
+        pendingRemoteOff {
+            remoteMode(Mode.HEAT)
+            ui.tab("Tonight")
+            ui.compose.onNodeWithTag("remote-mode-HEAT").assertDoesNotExist()
+        }
+        assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+    }
+
+    @Test fun afterOffASlowStopDoesNotLeadToAnUnexpectedRestart() {
+        val actions = ui.graph.actions
+        val actual = actions.elapsedMs
+        try {
+            var clock = actual()
+            actions.elapsedMs = { clock }
+            pendingRemoteOff {
+                remoteMode(Mode.DRY)
+                clock += 2_000L
+            }
+            assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+        } finally { actions.elapsedMs = actual }
     }
 
     @Test fun pendingOffWinsOverRepeatedStartAndAllowsANewRequest() {

@@ -317,7 +317,7 @@
     <string name="setup_checks_alarms">Alarms &amp; reminders</string>
     <string name="setup_checks_alarms_why">So the wake-up notification appears on the minute.</string>
     <string name="setup_checks_battery">Unrestricted battery</string>
-    <string name="setup_checks_battery_why">Android can stop background apps to save battery. Without this, an alarm change overnight may not reach the BedJet.</string>
+    <string name="setup_checks_battery_why">Android may delay reminders or background checks. Review battery settings if these run late.</string>
     <!-- Units and the simple-view timeline, read through Format.Words (fix round 1). minutes_short is shared. -->
     <string name="duration_hours">%1$d h</string>
     <string name="duration_hours_minutes">%1$d h %2$d min</string>

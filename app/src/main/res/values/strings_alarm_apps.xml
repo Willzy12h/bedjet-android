@@ -49,8 +49,8 @@
     <string name="alarm_source_reason_alarms_off">alarms are off</string>
     <string name="alarm_source_reason_other_app">from %1$s, not one of your alarm apps</string>
     <!-- Setup. -->
-    <string name="setup_alarm_title">Choose your alarm app</string>
-    <string name="setup_alarm_body">Nocturne can wake you with your alarm. Choose which alarms it follows.</string>
+    <string name="setup_alarm_title">Phone alarm (optional)</string>
+    <string name="setup_alarm_body">Android reports only the next alarm. Choose No alarms to use your profile wake time.</string>
     <string name="setup_alarm_choose">Choose</string>
-    <string name="setup_alarm_value">Alarms: %1$s</string>
+    <string name="setup_alarm_value">Current choice: %1$s</string>
 </resources>

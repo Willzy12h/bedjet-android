@@ -59,6 +59,8 @@ private object DefaultStatusReports {
 /** A connection to one BedJet 3. The Android transport talks to hardware; [DemoBedJet] simulates a unit. */
 interface BedJetLink {
     val state: StateFlow<LinkState>
+    /** Opaque lifetime for a manual adjustment. A physical reconnect must get a new token. */
+    val readySession: Any? get() = this.takeIf { state.value == LinkState.READY }
     /** The most recent status the unit reported. */
     val status: StateFlow<DeviceStatus?>
     /** [status] with the unit that reported it. A link that can reach more than one BedJet must override this. */
