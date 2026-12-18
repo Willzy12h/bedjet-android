@@ -58,9 +58,9 @@ data class AlarmExplanation(
             val reason = when {
                 night?.isTestRun == true -> AlarmReason.TEST_RUN
                 origin == WakeOrigin.OVERRIDE -> AlarmReason.OVERRIDE
-                origin == WakeOrigin.AUTO_START -> AlarmReason.AUTO_START
+                origin == WakeOrigin.AUTO_START && night?.autoFollowAlarm != true -> AlarmReason.AUTO_START
                 effectiveProfile == null -> AlarmReason.NO_PROFILE
-                !effectiveProfile.wakeSource.useAlarm && !policy.hasGlobalProtection -> AlarmReason.PROFILE_ALARMS_OFF
+                !(night?.autoFollowAlarm ?: effectiveProfile.wakeSource.useAlarm) && !policy.hasGlobalProtection -> AlarmReason.PROFILE_ALARMS_OFF
                 settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE -> AlarmReason.ALARMS_OFF
                 alarm == null -> AlarmReason.NO_ALARM
                 sourceAccepted == false && alarm.creator == null -> AlarmReason.UNKNOWN_SOURCE

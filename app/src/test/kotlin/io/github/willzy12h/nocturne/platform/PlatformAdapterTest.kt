@@ -59,6 +59,59 @@ class PlatformAdapterTest : io.github.willzy12h.nocturne.platform.PlatformGraphF
         }
         assertEquals(Instant.parse("2026-12-04T22:00:00Z").toEpochMilli(), reminder.triggerAtMs)
     }
+    @Test fun reminderAtMidnightUsesThatWeekdayAndOneClaimForTheWholeEvening() = runBlocking {
+        val repo = context.graph.repository
+        val friday = repo.profiles.value.first().copy(bedtimeMinute = 30)
+        val saturday = repo.profiles.value[1].copy(bedtimeMinute = 45)
+        val list = listOf(friday, saturday)
+        val settings = repo.settings.value.let { it.copy(platform = it.platform.copy(bedtimeReminder = true),
+            weeklySchedule = io.github.willzy12h.nocturne.core.store.WeeklySchedule()
+                .withProfile(DayOfWeek.FRIDAY, friday.id).withProfile(DayOfWeek.SATURDAY, saturday.id)) }
+        val start = ZonedDateTime.parse("2026-10-22T23:00Z")
+        val reminder = BedtimeReminders.next(settings, list, start, emptyList())!!
+        assertEquals(friday.id, reminder.profile)
+        assertEquals("reminder:2026-10-22", reminder.claim)
+        val late = friday.copy(bedtimeMinute = 1350)
+        val other = BedtimeReminders.next(settings, listOf(late, saturday), start, listOf(reminder.claim))!!
+        assertEquals("reminder:2026-10-23", other.claim)
+        assertEquals(other.claim, BedtimeReminders.occurrence(settings, listOf(late, saturday), saturday,
+            LocalDate.parse("2026-10-24"), ZoneOffset.UTC)!!.claim)
+    }
+
+    @Test fun changingClocksKeepTheSameBookedOccurrenceAndOnlyAConfirmedNightSuppressesIt() = runBlocking {
+        val graph = context.graph
+        val zone = ZoneId.of("Europe/London")
+        val repo = graph.repository
+        val profile = repo.profiles.value.first().copy(bedtimeMinute = 90)
+        repo.saveProfile(profile)
+        repo.setWeeklyProfile(DayOfWeek.SUNDAY, profile.id)
+        repo.updateSettings { it.copy(platform = it.platform.copy(bedtimeReminder = true)) }
+        val settings = repo.settings.value
+        fun at(date: String) = BedtimeReminders.occurrence(settings, repo.profiles.value, profile, LocalDate.parse(date), zone)!!
+        assertEquals("2026-03-29T02:30+01:00[Europe/London]", at("2026-03-29").bedtime.toString())
+        val reminder = at("2026-10-25")
+        assertEquals("2026-10-25T01:30+01:00[Europe/London]", reminder.bedtime.toString())
+        val now = reminder.due
+        graph.clock = Clock.fixed(now.toInstant(), zone)
+        val end = now.plusHours(7).toString()
+        val night = io.github.willzy12h.nocturne.core.night.ActiveNight("running", profile.id, now.minusHours(1).toString(),
+            end, false, 1, end, end, confidence = io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED)
+        assertTrue(BedtimeReminders.alreadyStarted(night, reminder, now))
+        assertFalse(BedtimeReminders.alreadyStarted(night.copy(isNap = true), reminder, now))
+        assertFalse(BedtimeReminders.alreadyStarted(night.copy(trackingManual = true), reminder, now))
+        assertFalse(BedtimeReminders.alreadyStarted(night.copy(confidence =
+            io.github.willzy12h.nocturne.core.night.Confidence.UNKNOWN), reminder, now))
+        PlatformNotifications.channel(context)
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        repo.setActiveNight(night)
+        assertFalse(BedtimeReminders.deliver(graph, profile.id, reminder.bedtime))
+        assertFalse(reminder.claim in repo.automation.value.claims)
+        repo.setActiveNight(null)
+        assertFalse(BedtimeReminders.deliver(graph, profile.id, reminder.bedtime.withLaterOffsetAtOverlap()))
+        assertTrue(BedtimeReminders.deliver(graph, profile.id, reminder.bedtime))
+        assertFalse(BedtimeReminders.deliver(graph, profile.id, reminder.bedtime))
+    }
+
     @Test fun fullBatteryWithoutPowerIsNotCharging() {
         // Seed the system-only sticky battery broadcast; Robolectric has no public replacement setter.
         @Suppress("DEPRECATION")

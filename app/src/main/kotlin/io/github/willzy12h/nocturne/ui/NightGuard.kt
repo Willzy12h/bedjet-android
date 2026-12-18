@@ -70,9 +70,12 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
             onDismissRequest = { pending = null },
             title = { Text(stringResource(when { resume -> R.string.guard_resume_title; temporary == null -> if (fixedProgramme) stopLabel else R.string.guard_title; else -> R.string.temporary_title })) },
             text = {
-                if (temporary == null) Text(if (resume) stringResource(R.string.guard_resume_body)
-                    else replacement)
-                else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (temporary == null) Column(Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (resume) stringResource(R.string.guard_resume_body) else replacement)
+                    if (!fixedProgramme && !running.trackingManual && !running.isTestRun)
+                        Text(stringResource(R.string.confirmed_schedule, name, Format.clock(running.wakeAt), Format.clock(running.endsAt)))
+                } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(useTemporary, { useTemporary = true }, label = { Text(stringResource(R.string.temporary_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
                     FilterChip(!useTemporary, { useTemporary = false }, label = { Text(stringResource(R.string.temporary_end_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
                     if (useTemporary) {

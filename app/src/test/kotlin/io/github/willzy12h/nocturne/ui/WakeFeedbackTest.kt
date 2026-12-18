@@ -64,7 +64,7 @@ class WakeFeedbackTest {
         compose.runOnUiThread { runBlocking { graph.repository.updateSettings { it.setWakeOverride(at, now) } } }
     }
     private fun startNight() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitUntil {
             graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED && graph.actions.busy.value.runningLabel == null
         }
@@ -76,7 +76,7 @@ class WakeFeedbackTest {
     }
 
     @Test fun theNoAlarmNoteDoesNotContradictATonightOnlyWake() {
-        waitFor("Start night now")
+        waitFor("Start night")
         setOverride(graph.now().plusHours(8))
         waitFor(s(R.string.wake_origin_override))
         compose.onNodeWithTag("tonight-wake-source").performClick()

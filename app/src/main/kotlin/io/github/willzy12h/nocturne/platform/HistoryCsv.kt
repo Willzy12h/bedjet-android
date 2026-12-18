@@ -48,7 +48,7 @@ object HistoryCsv {
                 row(cells, numeric)
             }
             fun step(s: RecordedStep, revision: String) = emit("step", s.startsAt, revision=revision, mode=s.mode.name,
-                temp=s.temperature, fan=s.fanPercent.toString(), minutes=s.minutes.toString(), detail=s.block.name)
+                temp=s.targetTemperature, fan=s.outputPercent?.toString().orEmpty(), minutes=s.minutes.toString(), detail=s.block.name)
             val timing = when {
                 n.isNap && n.wakeFromAlarm -> "Accepted phone alarm at start"
                 n.isNap -> "Fixed nap timing"
@@ -56,7 +56,7 @@ object HistoryCsv {
                 else -> "Profile or override"
             }
             emit(if (n.isNap) "nap" else "night", n.startedAt, n.wakeAt, detail = timing)
-            n.steps.forEach { step(it, "0") }
+            if (n.revisions.none { it.revision == 0 && it.steps == n.steps }) n.steps.forEach { step(it, "0") }
             n.revisions.forEach { r ->
                 emit("revision", r.start, r.wake, r.revision.toString())
                 r.steps.forEach { step(it, r.revision.toString()) }

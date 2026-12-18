@@ -25,13 +25,16 @@ class HomeLayoutTest {
         assertTrue("Tonight's Start should precede Quick nap", startBounds.bottom < quickBounds.top)
     }
 
-    @Test fun liveTemperatureIsCompactAndTheWakeTimeLeads() {
+    @Test fun liveTemperatureIsCompactWithTheWakeAndOffTimesTogether() {
         ui.waitUntil { ui.model.hasLiveStatus.value && ui.model.status.value != null }
         ui.compose.onNodeWithTag("header-readings").assertIsDisplayed().assertHasClickAction()
         val wakeLayouts = mutableListOf<TextLayoutResult>()
         ui.compose.onNodeWithTag("tonight-hero-wake").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
             it(wakeLayouts)
         }
-        assertEquals(41f, wakeLayouts.single().layoutInput.style.fontSize.value, .01f)
+        assertEquals(16f, wakeLayouts.single().layoutInput.style.fontSize.value, .01f)
+        val wake = ui.compose.onNodeWithTag("tonight-hero-wake").getUnclippedBoundsInRoot()
+        val off = ui.compose.onNodeWithTag("tonight-hero-off").getUnclippedBoundsInRoot()
+        assertTrue(wake.right <= off.left && wake.top < off.bottom && off.top < wake.bottom)
     }
 }

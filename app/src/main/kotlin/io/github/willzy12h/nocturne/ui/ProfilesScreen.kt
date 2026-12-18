@@ -404,10 +404,21 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         Text(if (fallback == null) stringResource(R.string.profiles_delete_unscheduled, weekdays)
                             else stringResource(R.string.profiles_delete_fallback, weekdays, fallback.name))
                     }
-                    if (!settings.demoMode) Text(stringResource(R.string.profiles_delete_text))
+                    val automatic = settings.platform.autoStart
+                    if (automatic?.profileId == profile.id || automatic == null && settings.platform.chargerAutoStart &&
+                        settings.resolveBedtimeProfile(profiles, model.graph.now())?.id == profile.id)
+                        Text(stringResource(R.string.profile_remove_automatic))
+                    if (settings.resolveTonightChoice(model.graph.now())?.profileId == profile.id)
+                        Text(stringResource(R.string.profile_remove_choice))
+                    if (!settings.demoMode) {
+                        io.github.willzy12h.nocturne.night.ScheduledNap.pending(model.graph)?.takeIf { it.usesOpening(profile) }
+                            ?.let { ticket -> Text(stringResource(R.string.profile_remove_nap,
+                                Format.dayClock(java.time.ZonedDateTime.parse(ticket.start)))) }
+                        Text(stringResource(R.string.profiles_delete_text))
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { model.deleteProfile(profile.id); deleting = null }) { Text(stringResource(R.string.profiles_delete)) } },
+            confirmButton = { TextButton(onClick = { model.deleteProfile(profile); deleting = null }) { Text(stringResource(R.string.profiles_delete)) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.feature_cancel)) } },
         )
     }

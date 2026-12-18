@@ -75,10 +75,14 @@ first, so you can compare and download it; the app never checks or downloads any
   alongside if you turn that on. You choose how long nights are kept (7 days to 1 year); they are stored only on the phone.
 - **Palettes and themes**: seven colour palettes, separate night and day palettes on a schedule, and Light, Dark or
   System theme.
-- **Backups**: automatic and manual snapshots, and export/import to a file you choose.
+- **My programme** lets you tap a step to edit it, tap again to collapse it or set its fan to 0% to skip
+  airflow until the next step. Quiet limits the fan until wake. Rehearse previews the night without sending commands.
+- **Backups** include automatic and manual snapshots and file export with a restore review. Large histories can
+  use a segmented backup that requires Nocturne 2.1.0 or later to restore.
 
 If a full backup cannot be saved, keep the existing installation. Very large libraries from earlier versions
-may exceed the 5 MiB archive limit or another import limit. Share individual profiles from Profiles, and use
+may exceed the 5 MiB archive limit or another import limit. Save a separate settings and profiles file, or
+share individual profiles from Profiles. Those copies exclude history and original BedJet slots. Use
 Night history to export a readable history CSV. The CSV cannot restore nights, settings or original BedJet slot contents.
 
 ## Permissions

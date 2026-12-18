@@ -97,6 +97,7 @@ internal fun QuickDefaultsSection(model: AppViewModel, settings: Settings) {
             title = quickModeLabel(context, preset, settings.fahrenheit),
             subtitle = stringResource(R.string.quick_summary, tempText(preset.temperature, settings.fahrenheit),
                 preset.fanPercent, runLengthText(preset.minutes)), modifier = Modifier.fillMaxWidth().testTag("quick-default-${mode.name}")) {
+                if (mode == Mode.COOL) QuickCoolLink(model, settings)
                 if (!QuickDefaults.valid(preset)) Text(stringResource(R.string.uat_quick_invalid),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 TextButton(onClick = { editing = preset }) {
@@ -119,6 +120,32 @@ internal fun QuickDefaultsSection(model: AppViewModel, settings: Settings) {
  * Boost's editor: Turbo always runs for the BedJet's ten-minute limit; the person chooses how long Heat
  * follows it (none to twenty minutes). Saving changes only the setting and never sends anything.
  */
+@Composable
+internal fun QuickCoolLink(model: AppViewModel, settings: Settings) {
+    val choice = QuickDefaults.selection(settings, Mode.COOL)
+    val independent = choice.source == QuickDefaults.Source.OVERRIDE
+    val source = stringResource(when (choice.source) {
+        QuickDefaults.Source.BUILT_IN -> R.string.quick_cool_factory
+        QuickDefaults.Source.EXTEND_WARM -> R.string.quick_cool_link_warm
+        QuickDefaults.Source.EXTEND_COOL -> R.string.quick_cool_link_cool
+        QuickDefaults.Source.OVERRIDE -> R.string.quick_cool_independent
+    })
+    val preview = if (independent) QuickDefaults.resolve(QuickDefaults.withoutOverride(settings, Mode.COOL), Mode.COOL)
+        else choice.preset
+    Text(source, Modifier.testTag("quick-cool-source"), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.quick_cool_impact, tempText(preview.temperature, settings.fahrenheit),
+        preview.fanPercent, runLengthText(preview.minutes)), style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = {
+        model.updateSettings { current ->
+            if (QuickDefaults.selection(current, Mode.COOL) != choice) current
+            else if (independent) QuickDefaults.withoutOverride(current, Mode.COOL)
+            else QuickDefaults.withPreset(current, choice.preset)
+        }
+    }, enabled = QuickDefaults.valid(preview), modifier = Modifier.testTag("quick-cool-link")) {
+        Text(stringResource(if (independent) R.string.quick_cool_reset else R.string.quick_cool_freeze))
+    }
+}
+
 @Composable
 internal fun BoostEditor(model: AppViewModel, settings: Settings, onClose: () -> Unit) {
     val context = LocalContext.current

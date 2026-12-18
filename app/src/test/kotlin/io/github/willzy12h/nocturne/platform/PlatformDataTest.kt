@@ -24,6 +24,21 @@ class PlatformDataTest {
         assertFalse(csv.contains("AA:BB"))
         assertTrue(HistoryCsv.encode(listOf(record()), false, true).contains("ble:AA:BB:CC:DD:EE:FF"))
     }
+    @Test fun waitHasNoTargetAndRealFivePercentIsPreservedWithoutRepeatingTheFirstRevision() {
+        val steps = listOf(
+            RecordedStep(Block.MIDDLE, Mode.WAIT, 80, 5, at, 20),
+            RecordedStep(Block.MIDDLE, Mode.COOL, 44, 5, at, 20),
+            RecordedStep(Block.MIDDLE, Mode.STANDBY, 80, 5, at, 20),
+        )
+        val n = record().copy(steps = steps, revisions = listOf(io.github.willzy12h.nocturne.core.night.AppliedProgram(steps)))
+        val rows = cells(HistoryCsv.encode(listOf(n), true, false)).filter { it.first() == "step" }
+        assertEquals(3, rows.size)
+        assertEquals(listOf("WAIT", "", "", "0", "20"), rows[0].subList(7, 12))
+        assertEquals(listOf("COOL", "22.0", "71.6", "5", "20"), rows[1].subList(7, 12))
+        assertEquals(listOf("STANDBY", "", "", "", "20"), rows[2].subList(7, 12))
+        assertEquals(5, steps.first().fanPercent)
+    }
+
     /** Parse the exported RFC4180 cells, so quoting alone cannot make this test pass. */
     private fun cells(csv: String): List<List<String>> {
         val rows=mutableListOf<List<String>>();val row=mutableListOf<String>();val cell=StringBuilder()

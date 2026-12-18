@@ -39,13 +39,19 @@ data class SlotBackup(
 )
 
 @Serializable
-data class BackupBundle(
+enum class BackupScope { FULL, SETTINGS_AND_PROFILES, PROFILE }
+
+@Serializable
+data class BackupBundle @JvmOverloads constructor(
     val schema: Int = BackupCodec.SCHEMA,
     val createdAt: String,
     val profiles: List<Profile>,
     val settings: Settings,
     val slotBackups: List<SlotBackup> = emptyList(),
     val history: List<NightRecord> = emptyList(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val scope: BackupScope = BackupScope.FULL,
 )
 
 /** A backup that can't be used. [errors] lists every problem found, each a sentence a person can act on. */
@@ -80,6 +86,29 @@ object BackupCodec {
 
     fun encode(bundle: BackupBundle): String = json.encodeToString(BackupBundle.serializer(), bundle)
 
+    /** Keep small files readable on older phones. Leave room for the snapshot header above the same payload. */
+    fun portable(bundle: BackupBundle): String {
+        val plain = encode(bundle)
+        return if (needsArchive(plain, bundle)) HistoryArchive.pack(bundle) else plain
+    }
+
+    /** A snapshot also counts its header against the same parser and size limits. */
+    internal fun needsArchive(plain: String, bundle: BackupBundle): Boolean {
+        if (bundle.history.isEmpty() || plain.length < MAX_TOKENS - 64) return false
+        val fits = try {
+            plain.toByteArray().size <= BackupValidator.MAX_BYTES - 4096 && checkStructure(plain) <= MAX_TOKENS - 64
+        } catch (e: BackupException) {
+            if (e.message != "BACKUP_COLLECTION_LIMIT") throw e
+            false
+        }
+        return !fits
+    }
+
+    internal fun <T> strictObject(serializer: kotlinx.serialization.KSerializer<T>, obj: JsonObject): T {
+        requireExactTypes(obj, serializer.descriptor)
+        return strictJson.decodeFromJsonElement(serializer, obj)
+    }
+
     /** Validate the exact share/export payload through the importer's UTF-8, size, schema and field checks. */
     fun verifiedBytes(encoded: String): ByteArray = encoded.toByteArray(Charsets.UTF_8).also { bytes ->
         val decoded = decode(BackupValidator.readWithinLimit(bytes.inputStream()))
@@ -105,6 +134,7 @@ object BackupCodec {
             if (number.isString) throw BackupException("BACKUP_SCHEMA_INVALID")
             number.intOrNull ?: throw BackupException("BACKUP_SCHEMA_INVALID")
         }
+        if (schema == HistoryArchive.SCHEMA && "archiveVersion" in obj) return@checked HistoryArchive.unpack(obj)
         if (schema > SCHEMA) throw BackupException(NEWER, failure = BackupFailure.NEWER_SCHEMA)
         if (schema < 1) throw BackupException("BACKUP_SCHEMA_INVALID")
         val migrated = Migrations.bundle(obj)
@@ -117,8 +147,7 @@ object BackupCodec {
             val restored = if (platform == null) cleaned else cleaned + ("platform" to JsonObject(platform - "lullHandover"))
             JsonObject(migrated + ("settings" to JsonObject(restored)))
         }
-        requireExactTypes(compatible, BackupBundle.serializer().descriptor)
-        strictJson.decodeFromJsonElement(BackupBundle.serializer(), compatible)
+        strictObject(BackupBundle.serializer(), compatible)
     }
 
     /** Tree decoding otherwise accepts quoted numbers/booleans; import field types must match their schema. */
@@ -183,7 +212,7 @@ object BackupCodec {
      * A non-recursive preflight limits allocation/depth and rejects duplicate keys before JsonObject can erase
      * their ambiguity. The JSON decoder still owns grammar/type validation. Escaped keys compare decoded values.
      */
-    private fun checkStructure(text: String) {
+    internal fun checkStructure(text: String): Int {
         val objects = ArrayDeque<MutableSet<String>?>()
         var index = 0
         var tokens = 0
@@ -234,5 +263,6 @@ object BackupCodec {
             index++
         }
         if (objects.isNotEmpty()) throw BackupException("BACKUP_STRUCTURE_INVALID")
+        return tokens
     }
 }

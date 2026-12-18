@@ -313,9 +313,13 @@ class BedJetService : Service() {
             if (e is BluetoothCommandException) Notifications.showBluetoothFailure(context, origin, e)
             else if (notifyFailures) Notifications.showError(context, context.getString(R.string.runtime_failed), lastResult.orEmpty())
         }
-        fun pendingIntent(context: Context, command: NightActions.Command, profileId: String? = null): PendingIntent {
+        fun pendingIntent(context: Context, command: NightActions.Command, profileId: String? = null,
+            preset: ActionPreset? = null): PendingIntent {
             val captured = intent(context, command, profileId, requireIdentity = true).putExtra(EXTRA_ORIGIN, CommandOrigin.NOTIFICATION.name)
-            val key = "${command.name}:$profileId:${captured.getStringExtra(NightAlarms.EXTRA_NIGHT)}:${captured.getIntExtra(NightAlarms.EXTRA_REVISION, -1)}"
+            val snapshot = preset?.let { BackupCodec.json.encodeToString(ActionPreset.serializer(), it) }
+            if (snapshot != null) captured.putExtra(EXTRA_PRESET, snapshot)
+            // Distinct snapshots must not replace the extras of an older notification button.
+            val key = "${command.name}:$profileId:$snapshot:${captured.getStringExtra(EXTRA_TARGET)}:${captured.getStringExtra(NightAlarms.EXTRA_NIGHT)}:${captured.getIntExtra(NightAlarms.EXTRA_REVISION, -1)}"
             return PendingIntent.getService(context, key.hashCode(), captured,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }

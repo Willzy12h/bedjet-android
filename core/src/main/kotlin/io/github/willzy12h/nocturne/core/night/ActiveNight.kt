@@ -25,19 +25,30 @@ import java.time.ZonedDateTime
     val programSteps: List<ProgramStep> = emptyList(),
     val fanSources: Map<Int, ProgramStep> = emptyMap(),
     val firstStageNumber: Int = 1,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val quietLimit: Int? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val beforeQuiet: Map<Int, Int> = emptyMap(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val skippedControls: Map<Int, ProgramStep> = emptyMap(),
 ) {
     fun plan(): Plan? {
         if (start.isEmpty() || wake.isEmpty()) return null
         return Plan(ZonedDateTime.parse(start), ZonedDateTime.parse(wake), steps.mapIndexed { i, s ->
             PlannedStep(s.block, programSteps.getOrNull(i) ?: ProgramStep(s.mode, s.fanPercent / 5 - 1,
-                s.temperature, s.minutes / 60, s.minutes % 60), ZonedDateTime.parse(s.startsAt), s.minutes, fanSources[i])
-        }, firstStageNumber)
+                s.temperature, s.minutes / 60, s.minutes % 60), ZonedDateTime.parse(s.startsAt), s.minutes, fanSources[i], beforeQuiet[i], skippedControls[i])
+        }, firstStageNumber, quietLimit)
     }
     companion object {
         fun from(plan: Plan, revision: Int = 0) = AppliedProgram(plan.steps.map {
             RecordedStep(it.block, it.step.mode, it.step.temperature, (it.step.fanStep + 1) * 5, it.startsAt.toString(), it.minutes)
         }, plan.start.toString(), plan.wake.toString(), revision, plan.programSteps,
-            plan.steps.mapIndexedNotNull { i, s -> s.fanSource?.let { i to it } }.toMap(), plan.firstStageNumber)
+            plan.steps.mapIndexedNotNull { i, s -> s.fanSource?.let { i to it } }.toMap(), plan.firstStageNumber,
+            plan.quietLimit, plan.steps.mapIndexedNotNull { i, s -> s.beforeQuiet?.let { i to it } }.toMap(),
+            plan.steps.mapIndexedNotNull { i, s -> s.skippedControls?.let { i to it } }.toMap())
     }
 }
 
@@ -71,6 +82,10 @@ import java.time.ZonedDateTime
     val isNap: Boolean = false,
     val isQuickPreset: Boolean = false,
     val wakeLocked: Boolean = false,
+    /** A scheduled run keeps its consent even if tomorrow’s schedule is edited. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autoFollowAlarm: Boolean? = null,
 ) {
     val identity: NightIdentity get() = NightIdentity(recordId, revision)
     /** Resume rebuilds remaining steps as durations. A nap that depends on a fixed clock must retain its wake. */

@@ -10,6 +10,8 @@ import io.github.willzy12h.nocturne.core.link.DemoBedJet
 import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.protocol.Mode
+import io.github.willzy12h.nocturne.core.store.ActionPreset
+import io.github.willzy12h.nocturne.core.store.WakeAction
 import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.night.OutcomeKind
 import kotlinx.coroutines.runBlocking
@@ -55,6 +57,17 @@ class ManualWakeTitleTest {
     }
 
     private fun title() = notification().extras.getString(Notification.EXTRA_TITLE)
+
+    @Test fun invalidSavedWakeActionIsOmittedUntilRepairedAndOffIsStillAvailable() {
+        val imported = Settings(notificationActions = listOf(WakeAction.EXTEND_WARM, WakeAction.OFF),
+            extendWarm = ActionPreset(Mode.TURBO, 80, 100, 15))
+        Notifications.showWakeUp(app, night, imported, logNotice = false)
+        assertEquals(app.getString(R.string.runtime_command_off), notification().actions.single().title)
+        val repaired = imported.copy(extendWarm = imported.extendWarm.copy(mode = Mode.HEAT))
+        Notifications.showWakeUp(app, night, repaired, logNotice = false)
+        assertEquals(listOf(app.getString(R.string.wake_extend_actual, app.getString(R.string.mode_heat), 15),
+            app.getString(R.string.runtime_command_off)), notification().actions.map { it.title.toString() })
+    }
 
     @Test fun lockedWakeShowsOnlyAnExplicitlyEnabledOffAction() {
         val actions = listOf(io.github.willzy12h.nocturne.core.store.WakeAction.EXTEND_WARM,

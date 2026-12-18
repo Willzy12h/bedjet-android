@@ -342,7 +342,7 @@ class LakeStageReferenceTest : LakeStages(411) {
         tag("stage-next").assertTextContains("03:30", substring = true)
         c.mainClock.autoAdvance = false
         try {
-            tag("stage-open").performClick()
+            tag("stage-select-4").performClick()
             c.mainClock.advanceTimeBy(48L)
             tag("stage-slider-1").assertDoesNotExist()
             tag("stage-temp-1").assertDoesNotExist()
@@ -433,7 +433,7 @@ class LakeStageReferenceTest : LakeStages(411) {
             ui.renderPendingFrames()
             tag("stage-next").assertTextContains("03:30", substring = true)
             c.mainClock.autoAdvance = false
-            tag("stage-open").performClick()
+            tag("stage-select-4").performClick()
             c.mainClock.advanceTimeByFrame()
             tag("stage-breakdown").assertDoesNotExist()
             tag("stage-next").assertDoesNotExist()

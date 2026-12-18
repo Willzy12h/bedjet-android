@@ -139,6 +139,9 @@ object BackupValidator {
             if (value.length > maximum || (!blank && value.isBlank()) || value.any { it.isISOControl() }) invalid(path)
         }
         fun count(size: Int, maximum: Int, path: String) { if (size > maximum) invalid(path) }
+        if (bundle.scope != BackupScope.FULL && (bundle.history.isNotEmpty() || bundle.slotBackups.isNotEmpty()))
+            invalid("scope")
+        if (bundle.scope == BackupScope.PROFILE && bundle.profiles.size != 1) invalid("scope.profile")
         count(bundle.profiles.size, MAX_PROFILES, "profiles")
         count(bundle.history.size, MAX_HISTORY, "history")
         count(bundle.slotBackups.size, MAX_ORIGINALS, "slotBackups")
@@ -178,6 +181,11 @@ object BackupValidator {
                 if (revision.wake.isNotEmpty() && runCatching { ZonedDateTime.parse(revision.wake) }.isFailure) invalid("history.revision.wake")
                 count(revision.steps.size, MAX_RECORDED_STEPS, "history.revision.steps")
                 count(revision.programSteps.size, Limits.STEPS_PER_PROGRAM, "history.revision.programSteps")
+                if (revision.quietLimit?.let { it !in 5..100 || it % 5 != 0 } == true ||
+                    revision.beforeQuiet.any { (i, speed) -> i !in revision.steps.indices || speed !in 5..100 || speed % 5 != 0 } ||
+                    revision.skippedControls.any { (i, control) -> i !in revision.steps.indices ||
+                        revision.steps[i].mode != Mode.WAIT || !control.mode.usesFan || !control.fitsUnitLimits })
+                    invalid("history.revision.stageControls")
                 if (revision.firstStageNumber !in 1..Limits.STEPS_PER_PROGRAM ||
                     revision.fanSources.any { (index, source) -> index !in revision.steps.indices ||
                         !source.mode.usesFan || !source.fitsUnitLimits })
@@ -204,6 +212,13 @@ object BackupValidator {
         if (!QuickDefaults.validOverrides(settings.quickDefaults)) invalid("settings.quickDefaults")
         if (settings.setupDismissedOptional.any { it !in setOf("health", "widget") }) invalid("settings.setupDismissedOptional")
         settings.tonightStageFans?.let { edits ->
+            if ((edits.originalWake == null) != (edits.evening == null) ||
+                edits.evening?.let { runCatching { java.time.LocalDate.parse(it) }.isFailure } == true ||
+                edits.originalWake?.let { it.length > 128 || runCatching { java.time.ZonedDateTime.parse(it) }.isFailure } == true)
+                invalid("settings.tonightStageFans.date")
+            if (edits.quietLimit?.let { it !in 5..100 || it % 5 != 0 } == true ||
+                edits.restoreFans.any { (i, speed) -> i !in 0 until Limits.STEPS_PER_PROGRAM ||
+                    edits.values[i] != 0 || speed !in 5..100 || speed % 5 != 0 }) invalid("settings.tonightStageFans.restore")
             if (!edits.signature.matches(Regex("[0-9a-f]{64}")) || edits.values.any { (index, fan) ->
                     index !in 0 until Limits.STEPS_PER_PROGRAM || fan !in 0..100 || fan % 5 != 0
                 } || edits.temperatures.any { (index, target) ->

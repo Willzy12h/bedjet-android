@@ -2,7 +2,7 @@ package io.github.willzy12h.nocturne.ui
 
 import android.Manifest
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.willzy12h.nocturne.App
@@ -31,7 +31,7 @@ import java.time.ZoneOffset
 
 /**
  * In Dry a real BedJet reports its lowest temperature moving with the room, 24.5 °C one second and 25 °C the next.
- * The Remote's bar, its labels and its thumb must stay exactly where they are while that happens.
+ * The bar's position stays fixed. Both endpoints and TalkBack follow the actual permitted interval.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -43,12 +43,13 @@ class RemoteSteadyTemperatureTest {
         it[9] = Mode.DRY.code.toByte(); it[10] = 7; it[11] = 11; it[12] = 59
         it[13] = min.toByte(); it[14] = 62; it[17] = 45
     }
+    private val sent = mutableListOf<ByteArray>()
     private val link = object : BedJetLink {
         override val state = MutableStateFlow(LinkState.READY)
         override val status = MutableStateFlow<DeviceStatus?>(Codec.parseStatus(dry(49)))
         override suspend fun connect() = Unit
         override suspend fun disconnect() = Unit
-        override suspend fun send(command: ByteArray) = Unit
+        override suspend fun send(command: ByteArray) { sent += command }
         override suspend fun query(request: Int) = ByteArray(0)
         fun receive(bytes: ByteArray) { Codec.parseStatus(bytes)?.let { status.value = it } }
     }
@@ -76,29 +77,39 @@ class RemoteSteadyTemperatureTest {
             node.config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString() to node.boundsInRoot
         } + compose.onNodeWithContentDescription(s(R.string.slider_temp)).fetchSemanticsNode().let { "slider" to it.boundsInRoot })
 
-    @Test fun theBarLabelsAndThumbStayPutWhileTheLowestTemperatureFlips() {
+    @Test fun theBarStaysPutAndCoversTheLiveRangeWhileTheLowestTemperatureFlips() {
         compose.openRemote()
-        compose.onNodeWithContentDescription(s(R.string.slider_temp)).performScrollTo()
+        val bar = compose.onNodeWithContentDescription(s(R.string.slider_temp)).performScrollTo()
         compose.waitForIdle()
-        val first = layout()
-        // Dry's own scale, 20 to 31 °C, not the BedJet's moving 24.5 °C.
-        assertEquals(listOf(temp(40), temp(51), temp(62)), first.take(3).map { it.first })
+        val initial = layout()
+        assertEquals(listOf(temp(49), temp(55), temp(62)), initial.take(3).map { it.first })
         repeat(6) { flip ->
-            compose.runOnIdle { link.receive(dry(if (flip % 2 == 0) 50 else 49)) }
+            val low = if (flip % 2 == 0) 50 else 49
+            compose.runOnIdle { link.receive(dry(low)) }
             compose.waitForIdle()
-            assertEquals("Report ${flip + 1} moved the temperature bar", first, layout())
+            val shown = layout()
+            assertEquals(listOf(temp(low), temp((low + 62) / 2), temp(62)), shown.take(3).map { it.first })
+            assertEquals("Report ${flip + 1} moved the temperature bar", initial.last(), shown.last())
+            assertEquals(initial.take(3).map { it.second.top }, shown.take(3).map { it.second.top })
+            val info = bar.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            assertEquals(low.toFloat()..62f, info.range)
+            assertEquals(58f, info.current, 0f)
         }
     }
 
-    @Test fun aTemperatureBelowWhatTheBedJetAllowsNowIsSetToItsLowestAndSaysSo() {
+    @Test fun aLimitChangeDuringADragCancelsItWithoutSendingASubstituteValue() {
         compose.openRemote()
+        val slider = compose.onNodeWithContentDescription(s(R.string.slider_temp)).performScrollTo()
+        val before = sent.size
+        slider.performTouchInput { down(center); moveTo(centerLeft, delayMillis = 120) }
+        compose.waitForIdle()
         compose.runOnIdle { link.receive(dry(50)) }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(s(R.string.slider_temp)).performScrollTo()
-            .performSemanticsAction(SemanticsActions.SetProgress) { it(44f) }
+        slider.performTouchInput { up() }
         compose.waitForIdle()
-        compose.onNodeWithText(s(R.string.remote_temperature_limited, temp(50), temp(62), s(R.string.mode_dry), temp(50)))
-            .assertExists()
+        compose.onNodeWithText(s(R.string.remote_limits_changed)).assertExists()
+        assertEquals(before, sent.size)
+        assertEquals(50f..62f, slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].range)
     }
 
     @Test fun runForOffersTheMaximumAndTheStatusSaysWhenTheRunEnds() {

@@ -37,6 +37,8 @@ import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.protocol.remoteTemperatureRange
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.core.store.manualFor
+import io.github.willzy12h.nocturne.core.store.rememberManual
+import io.github.willzy12h.nocturne.core.store.ManualControls
 import io.github.willzy12h.nocturne.core.store.ActionPreset
 import io.github.willzy12h.nocturne.core.store.QuickDefaults
 import io.github.willzy12h.nocturne.night.NightActions.Command
@@ -102,11 +104,52 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
             val request = model.graph.actions.capture(Command.OFF, requireIdentity = true).copy(deviceId = device)
             guard.confirm(offLabel) { model.runCaptured(request.copy(replacementConfirmed = request.expected != null)) }
         }
+        var review by remember { mutableStateOf<ManualControls?>(null) }
+        review?.let { saved ->
+            AlertDialog(onDismissRequest = { review = null },
+                title = { Text(stringResource(R.string.remote_review_saved)) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text(stringResource(R.string.remote_review_explain))
+                        saved.repairs().forEach { option ->
+                            val label = when {
+                                option.minutes != saved.minutes -> stringResource(R.string.remote_review_minutes,
+                                    durationText(requireNotNull(option.minutes)))
+                                option.temperature != saved.temperature -> stringResource(R.string.remote_review_temp,
+                                    tempText(requireNotNull(option.temperature), settings.fahrenheit))
+                                else -> stringResource(R.string.remote_review_fan, (requireNotNull(option.fanStep) + 1) * 5)
+                            }
+                            TextButton(onClick = {
+                                review = null
+                                model.updateSettings { current ->
+                                    if (device == current.deviceId() && current.manualFor(device, saved.mode) == saved)
+                                        current.rememberManual(option) else current
+                                }
+                            }) { Text(label) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { review = null }) { Text(stringResource(R.string.remote_review_cancel)) } })
+        }
         val s = status
         val connection = headerConnection(settings.demoMode, device != null, released, bluetoothOff, state, confirmed && s != null)
         val running = night?.takeUnless { it.trackingManual }
         val small = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 820
-        Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 15.dp)
+        Column(modifier.fillMaxSize()) {
+        val pinned = device != null && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 460 &&
+            LocalDensity.current.fontScale <= 1.35f
+        if (pinned) Box(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 5.dp)) {
+            RemoteBanner(model, s.takeIf { confirmed }, connection, settings.fahrenheit, running != null, canRequest, off)
+        } else if (device != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (confirmed && s != null) modeName(s.mode) else stringResource(connection.text),
+                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                NocturneTextButton(off, enabled = canRequest, modifier = Modifier.testTag("remote-pinned-off")) {
+                    Text(stringResource(R.string.remote_turn_off))
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 15.dp)
             .padding(top = 6.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (small) 6.dp else 9.dp)) {
             if (device == null) {
@@ -117,18 +160,22 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                 SavedPresets(model, settings, null, guard, false)
                 return@Column
             }
-            RemoteBanner(model, s.takeIf { confirmed }, connection, settings.fahrenheit, running != null)
+            if (!pinned) RemoteBanner(model, s.takeIf { confirmed }, connection, settings.fahrenheit, running != null, canRequest)
             BluetoothBanner(model)
             @Composable fun modeTap(mode: Mode): () -> Unit {
                 val name = modeName(mode)
                 val what = stringResource(R.string.guard_switch_to, name)
                 return {
+                    val memory = settings.manualFor(device, mode)
                     if (mode == Mode.STANDBY) off()
+                    else if (memory?.needsReview == true) { model.leaveRemote(); review = memory }
                     else if (stopping != null) {
                         model.selectAfterOff(stopping, device, name) { allowed ->
                             val request = model.graph.actions.capture(Command.OFF, requireIdentity = true)
                             if (request.deviceId == device && request.expected == null)
-                                model.remoteCaptured(name, request, mode, afterOff = allowed)
+                                model.remoteCaptured(name, request, mode, afterOff = { advanced ->
+                                    allowed(advanced) && model.graph.repository.settings.value.manualFor(device, mode) == memory
+                                })
                         }
                     } else {
                         val captured = captureRemoteTemporary(model.graph, mode, s.takeIf { confirmed })
@@ -251,6 +298,7 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                     enabled = canControl) { Text(stringResource(R.string.remote_clear_reminder)) }
             }
         }
+        }
     }
 }
 
@@ -260,7 +308,8 @@ internal fun remoteReportIsCurrent(state: LinkState, live: Boolean, demo: Boolea
     state == LinkState.READY && live && (demo || (recent && !released && !bluetoothOff))
 
 @Composable
-private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: HeaderConnection, f: Boolean, programme: Boolean) {
+private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: HeaderConnection, f: Boolean, programme: Boolean,
+    canRequest: Boolean, off: (() -> Unit)? = null) {
     val tokens = paletteTokens
     val title = when {
         s == null -> stringResource(if (connection == HeaderConnection.DEMO || connection == HeaderConnection.CONNECTED)
@@ -300,6 +349,10 @@ private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: Head
                 }
                 Text(title, color = tokens.ink, style = MaterialTheme.typography.headlineSmall)
                 Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (off != null && !cancellable) NocturneTextButton(onClick = off, enabled = canRequest,
+                modifier = Modifier.testTag("remote-pinned-off"), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(stringResource(R.string.remote_turn_off))
             }
             if (tap != null && cancellable) NocturneTextButton(onClick = { tap.cancelWaiting() },
                 modifier = Modifier.testTag("remote-cancel")) { Text(stringResource(android.R.string.cancel)) }

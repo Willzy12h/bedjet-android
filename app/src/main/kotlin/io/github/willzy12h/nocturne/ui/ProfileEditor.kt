@@ -117,7 +117,8 @@ private val PHASE_MODES = listOf(Mode.COOL, Mode.HEAT, Mode.EXTENDED_HEAT, Mode.
 @Composable
 fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
     initialDraft: Profile? = null, onDraftChange: (Profile) -> Unit = {}, initialPhase: EditorPhaseSelection? = null,
-    futureStartsOnly: Boolean = false, fromTonight: Boolean = false) {
+    futureStartsOnly: Boolean = false, fromTonight: Boolean = false,
+    editDay: java.time.DayOfWeek? = null, onEveningSaved: (String) -> Unit = {}) {
     var profile by remember(original.id) { mutableStateOf(initialDraft ?: original) }
     LaunchedEffect(profile) { onDraftChange(profile) }
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -233,6 +234,23 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                     style = MaterialTheme.typography.titleLarge)
                 if (trackingTonight) Text(stringResource(if (futureStartsOnly) R.string.weekly_active_edit else R.string.editor_running_tonight),
                     color = tokens.ink2, fontSize = 13.sp)
+                val assigned = settings.effectiveWeeklySchedule(profiles)
+                val evenings = java.time.DayOfWeek.entries.filter {
+                    (assigned.profileIdFor(it) ?: assigned.fallbackProfileId) == original.id
+                }
+                if (evenings.isNotEmpty()) Text(stringResource(R.string.profile_save_scope,
+                    evenings.joinToString(", ") { weekdayName(it, java.time.format.TextStyle.SHORT) }),
+                    Modifier.testTag("profile-save-scope"), style = MaterialTheme.typography.bodySmall, color = tokens.ink2)
+                if (settings.platform.autoStart?.let { it.enabled && it.profileId == original.id } == true)
+                    Text(stringResource(R.string.profile_save_automatic), style = MaterialTheme.typography.bodySmall, color = tokens.ink2)
+                if (editDay != null) {
+                    val day = weekdayName(editDay)
+                    val copyName = profile.name.trim().take((37 - day.length).coerceAtLeast(1))
+                        .trimEnd { it.isWhitespace() || it.isHighSurrogate() } + " · " + day
+                    AccentLink(stringResource(R.string.profile_copy_day, day), {
+                        model.saveEveningCopy(original, profile, editDay, assigned, copyName, onEveningSaved)
+                    }, Modifier.testTag("editor-copy-day"), enabled = preview.isSuccess && profile.name.isNotBlank() && validDurations)
+                }
                 // Season remains beside timing, below the editable programme.
                 OutlinedTextField(profile.name, { profile = profile.copy(name = it.take(40)) }, label = { Text(stringResource(R.string.editor_name)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneTextFieldColors())
                 Text(stringResource(R.string.scheduled_bedtime_preview), style = MaterialTheme.typography.labelLarge,
@@ -761,4 +779,3 @@ fun TimeRow(label: String, minuteOfDay: Int, onChange: (Int) -> Unit) {
 
 private fun Float.round5() = ((this / 5).roundToInt() * 5).coerceIn(5, 100)
 private fun Mode.clampTemp(value: Int) = value.coerceIn(temperatureRange)
-

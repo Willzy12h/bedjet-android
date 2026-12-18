@@ -69,9 +69,11 @@ internal class StageFanEdits(
                 sent.deviceId != change.deviceId)) return
         val prior = waiting?.takeIf { it.expected == change.expected && it.activeIndex == change.activeIndex && it.deviceId == change.deviceId }
         waiting = change.copy(values = prior?.values.orEmpty() + change.values,
-            temperatures = prior?.temperatures.orEmpty() + change.temperatures)
+            temperatures = prior?.temperatures.orEmpty() + change.temperatures,
+            changeQuiet = change.changeQuiet ?: prior?.changeQuiet)
         _runningDraft.value = change.copy(values = sent?.values.orEmpty() + waiting!!.values,
-            temperatures = sent?.temperatures.orEmpty() + waiting!!.temperatures)
+            temperatures = sent?.temperatures.orEmpty() + waiting!!.temperatures,
+            changeQuiet = waiting!!.changeQuiet ?: sent?.changeQuiet)
         if (sent == null) schedule()
     }
 

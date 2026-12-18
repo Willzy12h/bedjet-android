@@ -98,7 +98,8 @@ class NightActions(private val graph: Graph) {
                 if (command == Command.RESUME) validResumeOffer(repo.runtime.value)?.let(::resumeOfferHash) else null)
 
     internal data class NapStart(val request: CommandRequest, val preset: NapPreset, val slot: Int,
-        val profile: Profile?, val wake: ZonedDateTime?, val alarm: AlarmSource.NextAlarm?, val durationOverride: Int?) {
+        val profile: Profile?, val wake: ZonedDateTime?, val alarm: AlarmSource.NextAlarm?, val durationOverride: Int?,
+        val coolMinutes: Int = 0) {
         // The BedJet accepts whole minutes; never select a minute later than the reported alarm.
         val programmeWake get() = if (alarm != null) alarm.napWakeMinute() else wake
         val programmePreset: NapPreset
@@ -106,17 +107,17 @@ class NightActions(private val graph: Graph) {
     }
 
     internal fun captureNap(selectedProfile: Profile?, wake: ZonedDateTime? = null, alarm: AlarmSource.NextAlarm? = null,
-        durationOverride: Int? = null): NapStart {
+        durationOverride: Int? = null, coolMinutes: Int = 0): NapStart {
         require(durationOverride == null || (wake == null && alarm == null))
         val settings = repo.settings.value
         return NapStart(capture(Command.START_NIGHT, requireIdentity = true), settings.napPreset, settings.workingSlot,
-            selectedProfile.takeIf { settings.napPreset.useProfileOpening }, wake, alarm, durationOverride)
+            selectedProfile.takeIf { settings.napPreset.useProfileOpening }, wake, alarm, durationOverride, coolMinutes)
     }
 
-    internal fun napStillCurrent(nap: NapStart): Boolean {
+    internal fun napStillCurrent(nap: NapStart, at: ZonedDateTime = graph.now()): Boolean {
         val settings = repo.settings.value
-        if (settings.napPreset != nap.preset || settings.workingSlot != nap.slot) return false
-        if (nap.preset.useProfileOpening && (nap.profile == null || repo.tonightsProfile() != nap.profile)) return false
+        if (settings.napPreset != nap.preset || settings.workingSlot != nap.slot || settings.deviceId() != nap.request.deviceId) return false
+        if (nap.preset.useProfileOpening && (nap.profile == null || repo.tonightsProfile(at) != nap.profile)) return false
         return nap.alarm?.let { chosen ->
             val current = AlarmSource.describe(context, settings)
             chosen.time == nap.wake && chosen.time.isAfter(graph.now()) && current != null &&
@@ -146,7 +147,7 @@ class NightActions(private val graph: Graph) {
                 }
                 if (scheduled != null && (!scheduled.due(graph.now()) || !idle(freshReport()))) return@connected stale()
                 val prepared = graph.runner().prepareNap(text(R.string.nap_title), nap.programmePreset, nap.programmeWake, nap.alarm != null,
-                    nap.profile, nap.slot, target, request.expected, repo.activeNight.value)
+                    nap.profile, nap.slot, target, request.expected, repo.activeNight.value, nap.coolMinutes)
                 if (prepared is Preparation.Ready) {
                     if (scheduled != null && !scheduled.due(graph.now())) return@connected stale()
                     applying = true
@@ -290,6 +291,8 @@ class NightActions(private val graph: Graph) {
         if (reconnectSuperseded(reconnectTapOrder)) return@owned cancelledByStop()
         if (request.command == Command.OFF || request.command == Command.END_NIGHT) recordStopIntent()
         val manualPreset = timedPreset(request.command)
+        if (manualPreset != null && request.origin == CommandOrigin.NOTIFICATION &&
+            (!request.requireIdentity || request.actionPreset != manualPreset)) return@owned stale(R.string.wake_action_changed)
         manualPreset?.let { timedPresetRefusal(context, it) }?.let { reason ->
             return@owned CommandOutcome(OutcomeKind.REFUSED, reason)
         }
@@ -560,7 +563,7 @@ class NightActions(private val graph: Graph) {
         }
     }
     suspend fun savePlannedStageFans(profile: Profile, target: String?, signature: String, values: Map<Int, Int>,
-        temperatures: Map<Int, Int> = emptyMap()): CommandOutcome =
+        temperatures: Map<Int, Int> = emptyMap(), changeQuiet: Int? = null): CommandOutcome =
         owned(text(R.string.stage_fan_action), target) {
             if (repo.activeNight.value != null || repo.tonightsProfile() != profile) return@owned stale()
             val settings = repo.settings.value
@@ -570,9 +573,17 @@ class NightActions(private val graph: Graph) {
                 settings, alarm?.creator).planForEditing(profile, now, settings) ?: return@owned stale()
             if (TonightStageFans.signature(plan, profile, settings) != signature || (values.keys + temperatures.keys).any { it !in plan.steps.indices })
                 return@owned stale()
-            val previous = settings.tonightStageFans?.takeIf { it.signature == signature }
+            val previous = settings.tonightStageFans?.takeIf { it.appliesTo(plan, profile, settings) }
+            val restore = previous?.restoreFans.orEmpty().toMutableMap()
+            for ((i, percent) in values) {
+                val entry = plan.steps[i]
+                if (percent == 0) restore[i] = entry.beforeQuiet ?: entry.restorePercent ?: entry.fanPercent
+                else restore.remove(i)
+            }
             val edits = TonightStageFans(signature, previous?.values.orEmpty() + values,
-                previous?.temperatures.orEmpty() + temperatures)
+                previous?.temperatures.orEmpty() + temperatures,
+                (changeQuiet ?: previous?.quietLimit)?.takeIf { it > 0 }, restore, plan.wake.toString(),
+                settings.manualNightDate(plan.start).toString())
             try { edits.applyTo(plan, profile, settings) }
             catch (e: PlanException) { return@owned CommandOutcome(OutcomeKind.REFUSED, e.message.orEmpty()) }
             repo.updateSettings { it.copy(tonightStageFans = edits) }
@@ -590,10 +601,25 @@ class NightActions(private val graph: Graph) {
             slotWriteRefusal(Command.TEMPORARY)?.let { return@owned it }
             connected {
                 val plan = night.applied.plan() ?: return@connected refused(R.string.stage_fan_check)
-                val report = freshReport(ReportProgress.FRESH_PROGRESS)
-                if (!report.isFrom(change.deviceId)) return@connected stale()
-                val preparation = change.prepare(night, graph.now(), report.status)
-                if (preparation is Preparation.Ready) advanceGeneration()
+                val returning = night.temporary != null
+                if (returning) {
+                    graph.link.disconnect()
+                    graph.link.connect()
+                }
+                val session = graph.link.readySession
+                val boundary = StatusReceiptOrder.next()
+                val report = freshReport(ReportProgress.FRESH_PROGRESS, reconnect = !returning)
+                if (!report.isFrom(change.deviceId) || repo.activeNight.value != night ||
+                    repo.settings.value.deviceId() != change.deviceId ||
+                    (returning && (session == null || session !== graph.link.readySession))) return@connected stale()
+                val now = graph.now()
+                val editable = change.afterReturn(night, now, report, boundary)
+                    ?: return@connected refused(R.string.stage_fan_check)
+                val preparation = change.prepare(editable, now, report.status)
+                if (preparation is Preparation.Ready) {
+                    if (returning) repo.setActiveNight(editable)
+                    advanceGeneration()
+                }
                 var beforePrepare: SourcedStatus? = null
                 apply(preparation, R.string.stage_fan_updated, validate = {
                     val latest = graph.link.latestSourcedStatus()
@@ -624,6 +650,9 @@ class NightActions(private val graph: Graph) {
         onPrepared: (PreparedChange) -> Unit = {}, scheduledStart: ZonedDateTime? = null): CommandOutcome {
         if (request.deviceId != repo.settings.value.deviceId()) return stale(R.string.runtime_target_changed)
         val command = request.command
+        if (manualPreset != null && request.origin == CommandOrigin.NOTIFICATION &&
+            (request.expected != repo.activeNight.value?.identity || request.actionPreset != timedPreset(command)))
+            return stale(R.string.wake_action_changed)
         if (command == Command.RESUME) return resumeLocked(request)
         if (command == Command.START_NIGHT) {
             val profile = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
@@ -654,7 +683,12 @@ class NightActions(private val graph: Graph) {
                 old?.identity, old, override, s, alarm?.creator, scheduledStart)
             val attributed = if (explicit == null && automaticWake != null && prepared is Preparation.Ready)
                 Preparation.Ready(prepared.change.copy(intended = prepared.change.intended.copy(
-                    wakeOrigin = WakeOrigin.AUTO_START, wakeFromAlarm = automaticWake.fromAlarm))) else prepared
+                    wakeOrigin = WakeOrigin.AUTO_START, wakeFromAlarm = automaticWake.fromAlarm,
+                    autoFollowAlarm = when (s.platform.autoStart?.wakeMode) {
+                        ScheduledWake.ALARM -> true
+                        ScheduledWake.TIME, ScheduledWake.USUAL -> false
+                        else -> null
+                    }))) else prepared
             if (attributed is Preparation.Ready) {
                 graph.bugTrace.record(when {
                     explicit != null -> BugTrace.Event.MANUAL_WAKE
@@ -703,10 +737,12 @@ class NightActions(private val graph: Graph) {
             Command.WARM -> quick(request.actionPreset ?: repo.settings.value.extendWarm,
                 request.actionPreset?.let { capturedPresetMessage(context, it) } ?: text(R.string.runtime_warming))
             Command.BOOST -> boostLocked(request.actionPreset)
-            Command.SNOOZE_WARM -> timedManual(requireNotNull(manualPreset), EventKind.SNOOZED, text(R.string.runtime_snooze_warm))
-            Command.SNOOZE_COOL -> timedManual(requireNotNull(manualPreset), EventKind.SNOOZED, text(R.string.runtime_snooze_cool))
-            Command.EXTEND_WARM -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_warm))
-            Command.EXTEND_COOL -> timedManual(requireNotNull(manualPreset), EventKind.EXTENDED, text(R.string.runtime_extend_cool))
+            Command.SNOOZE_WARM, Command.SNOOZE_COOL, Command.EXTEND_WARM, Command.EXTEND_COOL -> {
+                val snooze = command == Command.SNOOZE_WARM || command == Command.SNOOZE_COOL
+                val preset = requireNotNull(manualPreset)
+                timedManual(preset, if (snooze) EventKind.SNOOZED else EventKind.EXTENDED,
+                    text(io.github.willzy12h.nocturne.ui.Format.modeNameRes(preset.mode)), request)
+            }
             else -> refused(R.string.runtime_ineligible)
         }
     }
@@ -915,10 +951,9 @@ class NightActions(private val graph: Graph) {
     }
     private suspend fun quick(preset: ActionPreset, message: String): CommandOutcome {
         if (!safePreset(preset)) return refused(R.string.runtime_command_out_of_range)
-        var sentAt = elapsedMs()
-        return manualChange(message, true, confirms = runs(preset) { sentAt }) {
-            sentAt = elapsedMs()
-            runPreset(preset)
+        val proof = TimerReceipt(graph.link, repo.settings.value.deviceId(), elapsedMs)
+        return manualChange(message, true, confirms = runs(preset, proof)) {
+            runPreset(preset, proof)
         }
     }
     private fun safePreset(preset: ActionPreset): Boolean {
@@ -926,7 +961,7 @@ class NightActions(private val graph: Graph) {
         return CommandSafety.manual(preset.mode, PlanCompiler.temperatureFor(preset.mode, preset.temperature, bounds),
             PlanCompiler.fanStepFor(preset.fanPercent, bounds), preset.minutes) == null
     }
-    private suspend fun runPreset(preset: ActionPreset) {
+    private suspend fun runPreset(preset: ActionPreset, proof: TimerReceipt, beforeMode: (() -> Unit)? = null) {
         val limits = limits()
         val controller = graph.controller()
         val mode = preset.mode
@@ -934,38 +969,37 @@ class NightActions(private val graph: Graph) {
         val fan = PlanCompiler.fanStepFor(preset.fanPercent, limits)
         val seed = fanChanges.seed(mode, temperature, fan, preset.minutes, PlanCompiler.fanStepFor(5, limits),
             PlanCompiler.fanStepFor(100, limits))
-        if (seed == fan) return controller.runManual(mode, temperature, fan, preset.minutes)
+        if (seed == fan) return controller.runManual(mode, temperature, fan, preset.minutes, proof::mark, beforeMode)
         val session = graph.link.readySession ?: throw BedJetError.NotConnected()
         // The original run owns its timer. Only the airflow changes after that initial batch.
         fanChanges.withinTurn { permit ->
             if (!sentAndConfirmed({ it.mode == mode && it.extra?.programStep == 0 &&
-                    it.fanStep == seed && it.targetTemperature == temperature && it.remainingSeconds > 0 },
+                    it.fanStep == seed && it.targetTemperature == temperature && proof.confirmBeforeRamp(it, preset.minutes) },
                     readBackOnTimeout = false) {
                     permit.check()
                     if (session !== graph.link.readySession) throw BedJetError.NotConnected()
-                    controller.runManual(mode, temperature, seed, preset.minutes)
+                    controller.runManual(mode, temperature, seed, preset.minutes, proof::mark, beforeMode)
                 }) throw BedJetError.Timeout()
         }
-        adjustFan(controller, mode, fan, session)
+        adjustFan(controller, mode, fan, session) { proof.matches(it, preset.minutes) }
     }
 
-    private suspend fun adjustFan(controller: BedJetController, mode: Mode, step: Int, seedSession: Any? = null) {
-        fanChanges.adjust(controller, mode, step, elapsedMs, seedSession) { matches, send ->
+    private suspend fun adjustFan(controller: BedJetController, mode: Mode, step: Int, seedSession: Any? = null,
+        timerProof: ((DeviceStatus) -> Boolean)? = null) {
+        fanChanges.adjust(controller, mode, step, elapsedMs, seedSession, timerProof) { matches, send ->
             // Never open a second connection to finish a live fan adjustment.
             sentAndConfirmed(matches, readBackOnTimeout = false, send = send)
         }
     }
     /** A complete manual run: controls, no programme step, and a timer consistent with monotonic time since sending. */
-    private fun runs(preset: ActionPreset, sentAt: () -> Long): (DeviceStatus) -> Boolean {
+    private fun runs(preset: ActionPreset, proof: TimerReceipt): (DeviceStatus) -> Boolean {
         val limits = limits()
         val temperature = PlanCompiler.temperatureFor(preset.mode, preset.temperature, limits).coerceIn(preset.mode.temperatureRange)
         val fan = PlanCompiler.fanStepFor(preset.fanPercent, limits)
         return { s ->
-            val elapsedSeconds = (elapsedMs() - sentAt()).coerceAtLeast(0) / 1_000
-            val remaining = (preset.minutes * 60L - elapsedSeconds).coerceAtLeast(0)
             s.extra?.programStep == 0 && s.mode == preset.mode &&
                 (!preset.mode.usesTemperature || s.targetTemperature == temperature) &&
-                (!preset.mode.usesFan || s.fanStep == fan) && kotlin.math.abs(s.remainingSeconds - remaining) <= 120
+                (!preset.mode.usesFan || s.fanStep == fan) && proof.matches(s, preset.minutes)
         }
     }
     /**
@@ -1097,14 +1131,17 @@ class NightActions(private val graph: Graph) {
             throw e
         }
     }
-    private suspend fun timedManual(preset: ActionPreset, kind: EventKind, label: String): CommandOutcome {
+    private suspend fun timedManual(preset: ActionPreset, kind: EventKind, label: String, request: CommandRequest): CommandOutcome {
         if (!safePreset(preset)) return refused(R.string.runtime_command_out_of_range)
         val old = repo.activeNight.value
         val message = text(R.string.runtime_timed, label, preset.minutes)
-        var sentAt = elapsedMs()
-        val result = manualChange(message, false, affectsProgramme = true, confirms = runs(preset) { sentAt }) {
-            sentAt = elapsedMs()
-            runPreset(preset)
+        val proof = TimerReceipt(graph.link, request.deviceId, elapsedMs)
+        val result = manualChange(message, false, affectsProgramme = true, confirms = runs(preset, proof)) {
+            runPreset(preset, proof) {
+                if (request.origin == CommandOrigin.NOTIFICATION &&
+                    (request.deviceId != repo.settings.value.deviceId() || request.expected != repo.activeNight.value?.identity ||
+                        preset != timedPreset(request.command))) throw BedJetError.InvalidProgram(text(R.string.wake_action_changed))
+            }
         }
         if (old != null) {
             val until = graph.now().plusMinutes(preset.minutes.toLong())
@@ -2311,6 +2348,28 @@ class NightActions(private val graph: Graph) {
         }
         reconcile()
     }
+    /** Commit both parts of the idle picker together. This operation can never retime a running night. */
+    internal suspend fun chooseTonight(profile: Profile, reviewed: Settings, at: ZonedDateTime,
+        wake: ZonedDateTime?, clear: Boolean): CommandOutcome = owned(text(R.string.runtime_override_label),
+        reviewed.deviceId(), origin = CommandOrigin.SETTINGS) {
+        val current = repo.settings.value
+        val now = graph.now()
+        if (repo.activeNight.value != null || current.deviceId() != reviewed.deviceId() ||
+            current.manualNightDate(now) != reviewed.manualNightDate(at) ||
+            current.tonightOverride != reviewed.tonightOverride || current.tonightWakeWindow != reviewed.tonightWakeWindow ||
+            current.tonightChoice != reviewed.tonightChoice || repo.profile(profile.id) != profile ||
+            (wake != null && (!wake.isAfter(now) || wake.zone != now.zone))) return@owned stale()
+        repo.updateSettings { saved ->
+            val chosen = saved.chooseTonight(profile.id, now)
+            when {
+                clear -> chosen.clearWakeOverride()
+                wake != null -> chosen.setWakeOverride(wake, now)
+                else -> chosen
+            }
+        }
+        local(R.string.runtime_settings_saved)
+    }
+
     suspend fun setWakeOverride(wake: ZonedDateTime?, expected: NightIdentity? = repo.activeNight.value?.identity,
         target: String? = repo.settings.value.deviceId(), startAfterSave: CommandRequest? = null): CommandOutcome =
         owned(text(R.string.runtime_override_label), target, if (expected != null) MIN_BUDGET_MS else 0) {
@@ -2552,19 +2611,17 @@ class NightActions(private val graph: Graph) {
                 if (preset.minutes !in 1..manualRuntimeMaximum(current))
                     return@connected refused(R.string.remote_custom_changed)
                 advanceGeneration(preserveOffer = repo.activeNight.value?.trackingManual != false)
-                var sentAt = elapsedMs()
-                manualChange(label, endsNight = true, affectsProgramme = true, confirms = { report ->
-                    val elapsedSeconds = (elapsedMs() - sentAt).coerceAtLeast(0) / 1_000
-                    val remaining = (preset.minutes * 60L - elapsedSeconds).coerceAtLeast(0)
-                    report.mode == preset.mode && (finishAt == null || report.extra?.programStep == 0) &&
-                        report.remainingSeconds.toLong() in (remaining - 5).coerceAtLeast(0)..remaining &&
+                val proof = TimerReceipt(graph.link, request.deviceId, elapsedMs)
+                manualChange(label, endsNight = true, affectsProgramme = true,
+                    unconfirmed = text(R.string.remote_timer_unconfirmed, label), confirms = { report ->
+                    report.mode == preset.mode && proof.matches(report, preset.minutes) &&
                         (!leaveProgramme || (report.extra?.programStep == 0 &&
                             (!preset.mode.usesTemperature || report.targetTemperature == preset.temperature) &&
                             (!preset.mode.usesFan || report.fanPercent == preset.fanPercent)))
                 }) {
-                    sentAt = elapsedMs()
-                    if (leaveProgramme) graph.controller().runManual(preset.mode, preset.temperature, (preset.fanPercent / 5) - 1, preset.minutes)
-                    else graph.controller().setRuntime(preset.minutes)
+                    if (leaveProgramme) graph.controller().runManual(preset.mode, preset.temperature,
+                        (preset.fanPercent / 5) - 1, preset.minutes, proof::mark)
+                    else graph.controller().setRuntimeGuarded(preset.minutes, proof::mark)
                 }.let { outcome ->
                     // Only deliberate, confirmed relative timers on a manual run are reusable.
                     // Absolute finishes, replacements and demo actions never seed a future start.
@@ -2585,44 +2642,54 @@ class NightActions(private val graph: Graph) {
         }
 
     suspend fun selectRemoteMode(label: String, request: CommandRequest, mode: Mode,
-        idleCool: ActionPreset? = null, afterOff: (() -> Boolean)? = null): CommandOutcome {
+        idleCool: ActionPreset? = null, afterOff: ((Boolean) -> Boolean)? = null,
+        selectionOrder: Long = StatusReceiptOrder.next()): CommandOutcome {
         // Only Start Cool can supply this unsaved draft. Never apply it to a newly running night or mode.
         if (idleCool != null && (request.expected != null || request.deviceId == null || mode != Mode.COOL ||
             idleCool.mode != mode || !QuickDefaults.valid(idleCool))) return refused(R.string.remote_custom_changed)
         var appliedFan: Int? = null
         var appliedTemperature: Int? = null
         var timer: Int? = null
-        var sentAt = 0L
+        val proof = TimerReceipt(graph.link, request.deviceId, elapsedMs)
+        var reviewed: ManualControls? = null
+        fun recalled() = if (idleCool == null) repo.settings.value.manualFor(request.deviceId, mode)
+            else ManualControls(requireNotNull(request.deviceId), mode, idleCool.temperature,
+                idleCool.fanPercent / 5 - 1, idleCool.minutes)
         fun matches(status: DeviceStatus) = status.mode == mode && status.extra?.programStep == 0 &&
             (appliedTemperature == null || status.targetTemperature == appliedTemperature) &&
             (appliedFan == null || status.fanStep == appliedFan)
         return remote(label, endsNight = true, target = request.deviceId, expected = request.expected,
+            stopOrder = selectionOrder,
             // The live Remote banner already shows this confirmed selection. Never suppress failures.
             announceConfirmation = request.expected != null,
             expectedMode = if (idleCool != null || afterOff != null) Mode.STANDBY else null,
-            admitChange = { afterOff?.invoke() != false },
+            admitChange = {
+                reviewed = recalled()
+                !reconnectSuperseded(selectionOrder) && afterOff?.invoke(false) != false && reviewed?.needsReview != true
+            },
             confirms = { it.mode == mode && (request.expected == null || it.extra?.programStep == 0) &&
                 (appliedTemperature == null || it.targetTemperature == appliedTemperature) &&
                 (appliedFan == null || it.fanStep == appliedFan) &&
-                (timer?.let { minutes ->
-                    val seconds = minutes * 60L - (elapsedMs() - sentAt).coerceAtLeast(0) / 1000
-                    matches(it) && it.remainingSeconds.toLong() in (seconds - 5).coerceAtLeast(0)..seconds
-                } ?: true) }) { controller ->
-            // Resolve after acquiring the command owner: an earlier slider may just have saved a new value.
-            val memory = if (idleCool == null) repo.settings.value.manualFor(request.deviceId, mode)
-                else ManualControls(requireNotNull(request.deviceId), mode, idleCool.temperature,
-                    idleCool.fanPercent / 5 - 1, idleCool.minutes)
+                (timer?.let { minutes -> matches(it) && proof.matches(it, minutes) } ?: true) }) { controller ->
+            val memory = reviewed
+            // Compare to the submitted choice, never a newer Stop observed after the connection wait.
+            suspend fun startMode() = controller.setModeGuarded(mode) {
+                if (lastStopOrder.get() != selectionOrder || request.deviceId != repo.settings.value.deviceId() ||
+                    memory != recalled() || afterOff?.invoke(true) == false) throw FanChanges.Stopped()
+            }
             appliedFan = memory?.fanStep
-            if (memory == null) controller.setMode(mode)
+            if (memory == null) startMode()
             else {
-                if (!sentAndConfirmed({ it.mode == mode && it.extra?.programStep == 0 }) { controller.setMode(mode) })
+                if (!sentAndConfirmed({ it.mode == mode && it.extra?.programStep == 0 }) { startMode() })
                     throw BedJetError.Timeout()
                 val live = graph.link.latestStatusFrom(request.deviceId) ?: throw BedJetError.NotConnected()
                 if (live.mode != mode) throw BedJetError.NotConnected()
                 val minimum = maxOf(mode.temperatureRange.first, live.minTemperature)
                 val maximum = minOf(mode.temperatureRange.last, live.maxTemperature)
                 if (memory.temperature != null && minimum > maximum) throw BedJetError.InvalidProgram(text(R.string.remote_custom_temperature))
-                appliedTemperature = memory.temperature?.coerceIn(minimum, maximum)
+                if (memory.temperature != null && memory.temperature !in minimum..maximum)
+                    throw BedJetError.InvalidProgram(text(R.string.remote_custom_temperature))
+                appliedTemperature = memory.temperature
                 val temperature = appliedTemperature ?: live.targetTemperature
                 val fan = memory.fanStep ?: live.fanStep
                 if (CommandSafety.controls(mode, temperature, fan) != null ||
@@ -2632,9 +2699,14 @@ class NightActions(private val graph: Graph) {
                 // Lower the fan first when both values change to avoid a hotter, faster intermediate pair.
                 // The second write uses the unit's confirmed first setting when it enforces its runtime limit.
                 val both = appliedTemperature != null && memory.fanStep != null
+                suspend fun applyFan(value: Int) {
+                    val requested = timer
+                    if (requested == null) adjustFan(controller, mode, value)
+                    else adjustFan(controller, mode, value) { proof.matches(it, requested) }
+                }
                 suspend fun adjust() {
                     if (both && fan < live.fanStep) {
-                        if (!sentAndConfirmed({ it.mode == mode && it.fanStep == fan }) { adjustFan(controller, mode, fan) })
+                        if (!sentAndConfirmed({ it.mode == mode && it.fanStep == fan }) { applyFan(fan) })
                             throw BedJetError.Timeout()
                         controller.setTemperature(temperature)
                     } else {
@@ -2643,11 +2715,19 @@ class NightActions(private val graph: Graph) {
                                     controller.setTemperature(temperature)
                                 }) throw BedJetError.Timeout()
                         } else appliedTemperature?.let { controller.setTemperature(it) }
-                        memory.fanStep?.let { adjustFan(controller, mode, it) }
+                        memory.fanStep?.let { applyFan(it) }
                     }
                 }
                 val minutes = memory.minutes
-                if (minutes == null) adjust() else {
+                if (minutes == null) adjust()
+                else if (mode == Mode.COOL) {
+                    // The user's timer must be proved before a paced fan adjustment can be interrupted.
+                    timer = minutes
+                    if (!sentAndConfirmed({ it.mode == mode && proof.confirmBeforeRamp(it, minutes) }) {
+                            controller.setRuntimeGuarded(minutes, proof::mark)
+                        }) throw BedJetError.Timeout()
+                    adjust()
+                } else {
                     if (memory.temperature != null || memory.fanStep != null) {
                         if (!sentAndConfirmed(::matches) { adjust() }) throw BedJetError.Timeout()
                     }
@@ -2655,12 +2735,9 @@ class NightActions(private val graph: Graph) {
                         ?: throw BedJetError.NotConnected()
                     if (minutes !in 1..manualRuntimeMaximum(updated)) throw BedJetError.ProgramTooLong()
                     timer = minutes
-                    sentAt = elapsedMs()
-                    // The earlier mode change cannot serve as the timer receipt.
-                    if (!sentAndConfirmed({ report ->
-                        val left = minutes * 60L - (elapsedMs() - sentAt).coerceAtLeast(0) / 1000
-                        matches(report) && report.remainingSeconds.toLong() in (left - 5).coerceAtLeast(0)..left
-                    }) { controller.setRuntime(minutes) }) throw BedJetError.Timeout()
+                    if (!sentAndConfirmed({ matches(it) && proof.matches(it, minutes) }) {
+                            controller.setRuntimeGuarded(minutes, proof::mark)
+                        }) throw BedJetError.Timeout()
                 }
             }
         }

@@ -18,7 +18,10 @@ object PlanCompiler {
      * night is too short for all of them. The BedJet's clock is set when the program starts, so the last Middle step
      * ends at the wake-up start measured on that clock.
      */
-    fun compile(profile: Profile, startAt: ZonedDateTime, wake: ZonedDateTime): Plan {
+    fun compile(profile: Profile, startAt: ZonedDateTime, wake: ZonedDateTime): Plan =
+        compileRemaining(profile, startAt, wake, Limits.TURBO_MINUTES)
+
+    private fun compileRemaining(profile: Profile, startAt: ZonedDateTime, wake: ZonedDateTime, turboLeft: Int): Plan {
         if (Duration.between(startAt, wake) > WakeResolver.MAX_NIGHT) {
             throw NightDurationException(NightDurationProblem.TOO_LONG)
         }
@@ -34,7 +37,7 @@ object PlanCompiler {
 
         val blocks = buildList {
             startPhases.forEach { add(Block.START to it) }
-            ramp(profile.middle, middleMinutes, profile.limits, profile.turboChain).forEach { add(Block.MIDDLE to it) }
+            ramp(profile.middle, middleMinutes, profile.limits, profile.turboChain, turboLeft).forEach { add(Block.MIDDLE to it) }
             wakePhases.forEach { add(Block.WAKE to it) }
             profile.afterWake.forEach { add(Block.AFTER_WAKE to it) }
         }
@@ -76,11 +79,22 @@ object PlanCompiler {
         if (!now.isBefore(plan.wakeUpStart)) return null
         // What is left of Start carries on, a running Turbo included: it keeps only the minutes it had left, so it
         // never runs longer than first planned.
-        val remainingStart = plan.steps.filter { it.block == Block.START && it.endsAt.isAfter(now) }.map { s ->
+        val at = now.truncatedTo(ChronoUnit.MINUTES)
+        val original = plan.copy(steps = plan.steps.map { s ->
+            s.withoutQuiet().let { it.copy(step = it.fanSource ?: it.step) }
+        })
+        val remainingStart = original.steps.filter { it.block == Block.START && it.endsAt.isAfter(at) }.map { s ->
             Phase(s.step.mode, s.step.temperature, fanPercentOf(s.step),
-                Duration.between(if (s.startsAt.isAfter(now)) s.startsAt else now, s.endsAt).toMinutes().toInt())
+                Duration.between(maxOf(s.startsAt, at), s.endsAt).toMinutes().toInt())
         }.filter { it.minutes > 0 }
-        return compile(profile.copy(start = remainingStart, middle = continuedMiddle(profile, plan, now)), now, newWake)
+        val middle = original.steps.filter { it.block == Block.MIDDLE }
+        val left = if (profile.middle.mode != Mode.TURBO || middle.isEmpty() || at.isBefore(middle.first().startsAt))
+            Limits.TURBO_MINUTES else middle.takeWhile { it.step.mode == Mode.TURBO }.sumOf { s ->
+                Duration.between(maxOf(s.startsAt, at), s.endsAt).toMinutes().toInt().coerceAtLeast(0)
+            }.coerceAtMost(Limits.TURBO_MINUTES)
+        val compiled = compileRemaining(profile.copy(start = remainingStart,
+            middle = continuedMiddle(profile, original, at)), now, newWake, left)
+        return compiled.carryEdits(plan, at, profile.limits)
     }
 
     /**
@@ -128,7 +142,23 @@ object PlanCompiler {
     // Phase shaping
 
     /** Temperature steps cut again at independent fan boundaries, including Ease when temperature stays. */
-    private fun ramp(middle: Middle, minutes: Int, limits: ProfileLimits, turboChain: TurboChain): List<Phase> {
+    private fun ramp(middle: Middle, minutes: Int, limits: ProfileLimits, turboChain: TurboChain, turboLeft: Int): List<Phase> {
+        val phases = rampPhases(middle, minutes)
+        if (middle.mode != Mode.TURBO || turboChain == TurboChain.REPEAT_TURBO) return phases
+        // One allowance for the entire Middle, including changes in temperature or fan.
+        var left = turboLeft
+        return buildList {
+            for (phase in phases) {
+                val turbo = minOf(phase.minutes, left)
+                if (turbo > 0) add(phase.copy(minutes = turbo))
+                left -= turbo
+                if (phase.minutes > turbo) add(phase.copy(mode = Mode.HEAT, temperature = limits.maxTemp,
+                    minutes = phase.minutes - turbo))
+            }
+        }
+    }
+
+    private fun rampPhases(middle: Middle, minutes: Int): List<Phase> {
         val temperatures = temperatureSteps(middle, minutes)
         if (temperatures.isEmpty()) return temperatures
         val fans = middle.quietFan?.let { quiet ->
@@ -152,16 +182,7 @@ object PlanCompiler {
         while (t < temperatures.size && f < fans.size) {
             val take = minOf(tLeft, fLeft)
             val phase = temperatures[t].copy(fanPercent = fans[f].second, minutes = take)
-            if (phase.mode == Mode.TURBO && turboChain == TurboChain.TURBO_THEN_HEAT) {
-                // A fan boundary must not restart this temperature phase's ten-minute Turbo allowance.
-                val elapsed = temperatures[t].minutes - tLeft
-                val turboMinutes = (Limits.TURBO_MINUTES - elapsed).coerceIn(0, take)
-                if (turboMinutes > 0) out += phase.copy(minutes = turboMinutes)
-                if (take > turboMinutes) out += phase.copy(mode = Mode.HEAT, temperature = limits.maxTemp,
-                    minutes = take - turboMinutes)
-            } else {
-                out += phase
-            }
+            out += phase
             tLeft -= take
             fLeft -= take
             if (tLeft == 0 && ++t < temperatures.size) tLeft = temperatures[t].minutes

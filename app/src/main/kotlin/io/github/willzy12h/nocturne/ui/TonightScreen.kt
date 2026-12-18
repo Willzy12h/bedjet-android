@@ -119,6 +119,7 @@ import io.github.willzy12h.nocturne.night.isStrayAlarm
 import io.github.willzy12h.nocturne.night.NightActions.Command
 import io.github.willzy12h.nocturne.night.ConnectingCommand
 import io.github.willzy12h.nocturne.core.plan.NightDurationProblem
+import io.github.willzy12h.nocturne.core.plan.NightPreview
 import io.github.willzy12h.nocturne.core.plan.TonightStageFans
 import kotlinx.coroutines.delay
 import java.time.ZonedDateTime
@@ -383,12 +384,22 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
         if (profile != null && plan != null && night == null) TonightStageFans.signature(plan, profile, settings)
         else null
     }
-    val modified = signature != null && settings.tonightStageFans?.signature == signature
+    val modified = signature != null && plan != null && profile != null &&
+        settings.tonightStageFans?.appliesTo(plan, profile, settings) == true
+    val stableHeader = compactPanel && plan != null && profile != null && remoteMode == null &&
+        !plan.start.isAfter(now.plusMinutes(1))
+    var priorSelection by remember(target) { mutableStateOf<VisibleProgramme?>(null) }
     val owner = if (night == null) signature else "run:" + night.recordId + ":" + (night.deviceId == target)
-    val index = if (plan != null && night?.isTestRun != true && owner != null && review.stageOwner == owner)
+    val carry = night != null && plan != null && priorSelection?.matches(night, plan) == true &&
+        priorSelection?.number == review.stageNumber
+    val index = if (plan != null && night?.isTestRun != true && owner != null && (review.stageOwner == owner || carry))
         review.stageNumber?.minus(plan.firstStageNumber)?.takeIf { it in plan.steps.indices } else null
-    if (review.stageNumber != null && (owner != review.stageOwner || plan != null && index == null)) {
-        androidx.compose.runtime.SideEffect { review.select(null, null) }
+    androidx.compose.runtime.SideEffect {
+        if (carry) review.select(owner, review.stageNumber)
+        else if (review.stageNumber != null && (owner != review.stageOwner || plan != null && index == null))
+            review.select(null, null)
+        priorSelection = if (night == null && profile != null && plan != null && index != null)
+            VisibleProgramme(profile.id, target, plan, plan.firstStageNumber + index) else null
     }
     val stage = index?.let { plan?.steps?.getOrNull(it) }
     val editScope = if (stage == null) null else stringResource(R.string.lake_scope_tag,
@@ -555,7 +566,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 idleOffer != null -> stringResource(R.string.lake_stopped)
                 else -> null
             }
-            TonightHeading(title, positive = progress == null && current?.step?.mode?.usesFan == true &&
+            if (!stableHeader) TonightHeading(title, positive = progress == null && current?.step?.mode?.usesFan == true &&
                 confidence == Confidence.CONFIRMED && refresh.state != TonightRefreshState.UNAVAILABLE,
                 manual = remoteMode, remote = onOpenRemote, off = stopOutput,
                 cancel = if (cancelling && !pin) ({ tap.cancelWaiting() }) else null)
@@ -578,6 +589,12 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 else -> explanation.wakeOrigin?.let { wakeOriginLabel(it, WakeLabelStyle.HEADLINE) }
                     ?: stringResource(R.string.wake_details)
             }
+            if (stableHeader) {
+                ReviewHeader(plan, profileName, night, settings, runningEvidence, title, source, startLabel, startEnabled,
+                    startAction, endAction,
+                    cancel = if (cancelling && !pin) ({ tap.cancelWaiting() }) else null,
+                    pendingOff = stopOutput.takeIf { awaiting })
+            } else {
             if (night?.isTestRun != true && night?.trackingManual != true) {
                 TonightClock(wake, source, regularSize, night != null,
                     if (night == null && tap == null) ({ wakeDetails = true }) else pickWake.takeIf { night != null && overridable && !busy })
@@ -612,10 +629,10 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     TemporaryChangeAction(model, compact = regularSize)
                 }
             }
+            }
         }
 
-        if (night == null) napActions()
-        else if (compactRun) TonightStepSummary(plan, runningEvidence, settings.fahrenheit)
+        if (compactRun && !stableHeader) TonightStepSummary(plan, runningEvidence, settings.fahrenheit)
 
         if (night?.isQuickPreset != true) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).lakeSurface()
             .border(1.dp, tokens.outline, RoundedCornerShape(20.dp))
@@ -625,7 +642,14 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 compactPanel -> 4.dp
                 else -> 8.dp
             })) {
-            if (!compactPanel) Text(stringResource(when {
+            if (stableHeader) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.review_programme), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                        color = tokens.ink)
+                    Text(stringResource(if (index == null) R.string.review_tap else R.string.review_collapse),
+                        color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
+                }
+            } else if (!compactPanel) Text(stringResource(when {
                 night?.isNap == true -> R.string.bedside_nap_programme
                 night != null && runningEvidence.stepIndex == null && refresh.heldIndex == null -> R.string.midnight_planned_programme
                 else -> R.string.midnight_night_programme
@@ -638,7 +662,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
                         stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
                     else stringResource(R.string.tonight_from_fallback)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!stableHeader) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(profileName, Modifier.testTag("tonight-profile-name").semantics { heading() },
                             color = tokens.ink, style = MaterialTheme.typography.titleLarge)
@@ -651,7 +675,8 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
             }
             if (night != null && !night.isNap) {
                 TonightRunningStatus(night, nightStatus, runtime, settings, profileName, phoneAlarm, runningEvidence, now,
-                    showReading = !compactRun, refreshState = refresh.state, heroShowsStatus = true, compact = compactRun, editScope = editScope)
+                    showReading = !compactRun, refreshState = refresh.state, heroShowsStatus = true, compact = compactRun,
+                    editScope = editScope, nameInHeader = stableHeader)
                 if (night.profile != null && profile != null && profile != night.profile && night.pending?.kind != ChangeKind.REAPPLY)
                     Note(stringResource(R.string.tonight_edits_next_night, profile.name))
                 night.temporary?.takeIf { confirmed && !night.trackingManual && now.isBefore(ZonedDateTime.parse(it.until)) }?.let {
@@ -676,10 +701,12 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 val motion = rememberMotionAllowed()
                 val turn by animateFloatAsState(if (showDetail) 180f else 0f,
                     if (motion) tween(200) else snap(), label = "tonight-detail-chevron")
-                val choose: ((Int) -> Unit)? = if (night?.isTestRun == true) null else { i -> review.select(owner, p.firstStageNumber + i) }
+                val choose: ((Int) -> Unit)? = if (night?.isTestRun == true) null else { i ->
+                    review.select(owner, if (index == i) null else p.firstStageNumber + i)
+                }
                 TonightProgrammeBar(p, runningEvidence.stepIndex.takeIf { runningEvidence.confirmedPlan == p },
                     fahrenheit = settings.fahrenheit, byDuration = settings.stageBarsByDuration,
-                    selected = index, insetLayout = insetLayout, captionBelow = compactIdle, onChoose = choose)
+                    selected = index, insetLayout = insetLayout, captionBelow = compactIdle || stableHeader, onChoose = choose)
                 // Keep the closing frame on its own stage. During exit it cannot submit an edit.
                 var closingNumber by remember(owner) { mutableStateOf<Int?>(null) }
                 if (index != null) androidx.compose.runtime.SideEffect { closingNumber = p.firstStageNumber + index }
@@ -692,7 +719,14 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 }
                 if (index != null && needsWake) Note(stringResource(R.string.lake_confirm_stage))
                 if (index != null && night?.isNap == true && editScope != null) Note(editScope)
-                if (compactIdle && index == null) {
+                if (stableHeader) {
+                    if (index == null) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption,
+                        p.steps.size, p.steps.size), color = tokens.ink2, style = MaterialTheme.typography.labelSmall)
+                    ProgrammeTools(model, p, profile, settings, night, runningEvidence, now, !busy && !awaiting) {
+                        choiceDraft = chosen?.id
+                        choosing = true
+                    }
+                } else if (compactIdle && index == null) {
                     Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, p.steps.size, p.steps.size),
                         color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -726,6 +760,8 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                         Tick(wakeTick, tick.then(wakeControl), TextAlign.End)
                     }
                 }
+                if (!stableHeader && night?.isNap != true && night?.isTestRun != true && night?.trackingManual != true)
+                    ProgrammeTools(model, p, profile, settings, night, runningEvidence, now, !busy && !awaiting, null)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalArrangement = Arrangement.Center) {
                     val link = tokens.readableText(tokens.accent, tokens.surface)
@@ -733,12 +769,6 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     val actionStyle = if (LocalConfiguration.current.screenWidthDp < 390)
                         MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                     else MaterialTheme.typography.labelLarge
-                    if (choose != null) TextButton({
-                        review.select(owner, if (index != null) null else p.firstStageNumber + (runningEvidence.stepIndex ?: 0))
-                    }, modifier = Modifier.heightIn(min = 48.dp).testTag("stage-open"), contentPadding = smallPad) {
-                        Text(stringResource(if (index != null) R.string.uat_setup_done else R.string.studio_stage_editor),
-                            style = actionStyle, color = link)
-                    }
                     Row(Modifier.nocturneFocusRing(12.dp, inside = true).clip(RoundedCornerShape(12.dp))
                         .testTag("tonight-detail-toggle").clickable(role = Role.Button,
                             onClickLabel = detailAction) { review.details = !showDetail }.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
@@ -751,7 +781,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     if (modified && (index != null || showDetail)) {
                         TextButton({
                             model.updateSettings { saved ->
-                                if (saved.deviceId() == target && saved.tonightStageFans?.signature == signature)
+                                if (saved.deviceId() == target && saved.tonightStageFans?.appliesTo(p, profile, saved) == true)
                                     saved.copy(tonightStageFans = null) else saved
                             }
                         }, Modifier.heightIn(min = 48.dp).testTag("stage-reset"), enabled = !busy, contentPadding = smallPad) {
@@ -764,6 +794,36 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                             Text(stringResource(R.string.lake_saved), style = actionStyle, color = link)
                         }
                     }
+                }
+                if (stableHeader) {
+                    val origin = when {
+                        resuming != null -> stringResource(R.string.quiet_saved_night)
+                        explanation.wakeOrigin == WakeOrigin.ALARM ->
+                            io.github.willzy12h.nocturne.night.alarmSourceName(context, alarm?.identifiedCreator)
+                        explanation.usualWakeToConfirm -> stringResource(R.string.wake_usual)
+                        else -> explanation.wakeOrigin?.let { wakeOriginLabel(it, WakeLabelStyle.HEADLINE) }
+                            ?: stringResource(R.string.wake_details)
+                    }
+                    ReviewWakeRow(wakeTime, if (night == null) origin else stringResource(wakeSource),
+                        details = if (night == null) ({ wakeDetails = true }) else null,
+                        planned = night != null && runningEvidence.stepIndex == null,
+                        pick = if (!overridable || busy || awaiting) null else if (night == null &&
+                            settings.validWakeProtection() != null) ({ editingWakeMenu = true }) else pickWake,
+                        clear = if (night == null && !busy && !awaiting && (wakeOverride != null || temporaryWakeWindow != null))
+                            ({ model.setTonightWake(null, null, target) }) else null)
+                }
+                if (night?.isNap != true && night?.isTestRun != true && !awaiting && night?.pending == null)
+                    (night?.profile ?: profile)?.let { selected ->
+                        WakeReview(model, selected, p, night, settings, alarm?.time, now, overridable && !busy)
+                    }
+                if (stableHeader && night == null && (showDetail || tonightChoice != null)) {
+                    val day = settings.manualNightDate(now).dayOfWeek
+                    Text(editScope ?: if (modified) stringResource(R.string.lake_edited_scope)
+                        else if (tonightChoice != null) tonightChoiceLabel(tonightChoice, now)
+                        else if (settings.effectiveWeeklySchedule(profiles).profileIdFor(day) == profile.id)
+                            stringResource(R.string.tonight_from_weekly_schedule, weekdayName(day))
+                        else stringResource(R.string.tonight_from_fallback), Modifier.testTag("tonight-profile-scope"),
+                        style = MaterialTheme.typography.labelSmall, color = tokens.ink2)
                 }
                 if (showDetail && night?.isTestRun != true) {
                     StageWidthOptions(model, settings)
@@ -783,6 +843,9 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 else if (needsWake) stringResource(R.string.tonight_wake_out_of_range,
                     Format.dayClock(preview!!.wake.time)) else preview?.refusalReason.orEmpty(),
                 color = MaterialTheme.colorScheme.onSurface) else Unit
+            if (night == null && plan == null && profile != null && preview != null &&
+                preview.durationProblem != NightDurationProblem.CONFIRM_WAKE)
+                WakeAlternatives(model, profile, settings, now, preview.wake.time, !busy)
             val wakeGuard = (night?.wakeLocked == true || (night == null && settings.validWakeProtection() != null) || night?.profile?.wakeSource?.usesWakeGuard == true || profile?.wakeSource?.usesWakeGuard == true) &&
                 night?.isNap != true && night?.isQuickPreset != true && night?.isTestRun != true
             val clearWake = night != null && wakeOverride != null && overridable
@@ -848,7 +911,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
             }
         }
 
-        if (night != null && !night.isNap) napActions()
+        if (night?.isNap != true) napActions()
         wakeOverride?.takeIf { night != null && !night.isNap && !night.isQuickPreset && (!compactRun || showDetail) }?.let { override ->
             runCatching { ZonedDateTime.parse(override.expiresAt) }.getOrNull()?.let { lapses ->
                 Note(stringResource(R.string.override_expiry, Format.clock(lapses), lapses.format(DateTimeFormatter.ofPattern("EEE d MMM"))))
@@ -916,12 +979,43 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
     BusyIndicator(model)
     }
 
-    if (choosing) AlertDialog(onDismissRequest = { choosing = false },
+    if (choosing && night == null) {
+        val reviewed = remember { settings }
+        val enteredAt = remember { now }
+        var draftWake by rememberSaveable { mutableStateOf<String?>(null) }
+        var clearOverride by rememberSaveable { mutableStateOf(false) }
+        var picking by rememberSaveable { mutableStateOf(false) }
+        val exact = draftWake?.let(ZonedDateTime::parse)
+        val draft = when {
+            clearOverride -> reviewed.clearWakeOverride()
+            exact != null -> reviewed.setWakeOverride(exact, enteredAt)
+            else -> reviewed
+        }
+        val wake = draft.resolveWakeOverride(now)?.let { ZonedDateTime.parse(it.wakeAt) }
+        if (picking) {
+            val initial = wake ?: plannedWake ?: now
+            WakeTimePicker(stringResource(R.string.wake_exact_time), initial.hour * 60 + initial.minute, { picking = false }) {
+                draftWake = WakeResolver.nextOccurrence(it, model.now()).toString()
+                clearOverride = false
+                picking = false
+            }
+        }
+        AlertDialog(onDismissRequest = { choosing = false },
         title = { Text(stringResource(R.string.parity_choose_profile)) },
         text = {
             Column {
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 340.dp).selectableGroup()
                     .testTag("tonight-profile-list")) {
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AccentLink(if (wake == null) stringResource(R.string.wake_exact_time)
+                                else stringResource(R.string.parity_wake, Format.dayClock(wake)),
+                                { picking = true }, Modifier.testTag("choice-wake"))
+                            if (wake != null || draft.wakeWindow(now) != null) AccentLink(
+                                stringResource(R.string.wake_use_default_action), { draftWake = null; clearOverride = true },
+                                Modifier.testTag("choice-wake-clear"))
+                        }
+                    }
                     items(profiles, key = { it.id }) { p ->
                         val selected = choiceDraft == p.id
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -930,8 +1024,9 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                             RadioButton(selected = selected, onClick = null, colors = nocturneRadioColors())
                             Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
                                 Text(p.name)
-                                val candidate = model.startPreview(p, now)
-                                val candidateExplanation = AlarmExplanation.resolve(settings, p, now, alarm, null,
+                                val candidate = NightPreview.forStartNow(p, now, alarm?.time, draft.resolveWakeOverride(now),
+                                    draft, alarm?.creator, tonightFans = true)
+                                val candidateExplanation = AlarmExplanation.resolve(draft, p, now, alarm, null,
                                     runtime, nightStatus, previewWake = candidate.wake)
                                 Text(if (candidate.wake.fromAlarm) Format.alarmDayClock(candidate.wake.time) else Format.dayClock(candidate.wake.time), style = MaterialTheme.typography.labelLarge)
                                 Text(candidateExplanation.startNowDescription(context, candidateExplanation.isStrayAlarm(clockApps, calendarApps)),
@@ -957,11 +1052,14 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
         },
         confirmButton = {
             TextButton(enabled = profiles.any { it.id == choiceDraft }, modifier = Modifier.testTag("tonight-picker-use"), onClick = {
-                choiceDraft?.let { id -> model.updateSettings { it.chooseTonight(id, model.now()) } }
+                profiles.firstOrNull { it.id == choiceDraft }?.let { selected ->
+                    model.chooseTonight(selected, reviewed, enteredAt, exact, clearOverride)
+                }
                 choosing = false
             }) { Text(stringResource(R.string.tonight_use_profile)) }
         },
         dismissButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.uat_quick_cancel)) } })
+    }
 
 
 }

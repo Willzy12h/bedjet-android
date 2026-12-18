@@ -43,6 +43,54 @@ class ImportPreviewRepositoryTest {
     }
     @After fun finish() { scope.cancel() }
 
+    @Test fun keepThisPhonesTemporaryWindowButNeverAdoptAnImportedOne() = runBlocking {
+        val repo = repo()
+        val protection = io.github.willzy12h.nocturne.core.plan.WakeProtection.fromUsualWake(420)
+        val local = io.github.willzy12h.nocturne.core.plan.TonightWakeWindow("2026-10-25", 390, 450)
+        repo.updateSettings { it.copy(wakeProtection = protection, tonightWakeWindow = local) }
+        val incoming = repo.bundle().let { it.copy(settings = it.settings.copy(
+            tonightWakeWindow = local.copy(firstMinute = 310, lastMinute = 510))) }
+        val review = repo.previewImport(incoming)
+        assertEquals(390 to 450, review.impact!!.beforeWindow)
+        assertEquals(review.impact!!.beforeWindow, review.impact!!.afterWindow)
+        repo.applyImport(review)
+        assertEquals(local, repo.settings.value.wakeWindow(now))
+        repo.updateSettings { it.copy(tonightWakeWindow = null) }
+        repo.applyImport(repo.previewImport(incoming))
+        assertNull(repo.settings.value.tonightWakeWindow)
+    }
+
+    @Test fun conflictingSharedProfileAddsACopyInsteadOfReplacingAnAssignedProfile() = runBlocking {
+        val repo = repo()
+        val original = repo.profiles.value.first()
+        val changed = original.copy(name = "Another household")
+        val input = BackupCodec.decode(repo.profileShareRequest(changed).encodedProfile)
+        val review = repo.previewImport(input)
+        assertTrue(review.profilesOnly && review.addedAsCopy)
+        assertTrue(review.impact!!.days.isEmpty())
+        repo.applyImport(review)
+        assertEquals(original, repo.profile(original.id))
+        assertTrue(repo.profiles.value.any { it.id != original.id && it.name.startsWith(changed.name) })
+    }
+
+    @Test fun settingsOnlyRecoveryKeepsHistoryAndShowsChangesToEveryAssignedEvening() = runBlocking {
+        val repo = repo()
+        val original = repo.profiles.value.first()
+        repo.setWeeklyFallback(original.id)
+        repo.setWeeklyProfile(java.time.DayOfWeek.FRIDAY, original.id)
+        repo.addRecord(night("private"))
+        val current = repo.bundle()
+        val input = current.copy(scope = BackupScope.SETTINGS_AND_PROFILES, history = emptyList(),
+            slotBackups = emptyList(), profiles = current.profiles.map { if (it == original) it.copy(name = "Replacement") else it })
+        val preview = repo.previewImport(input)
+        assertTrue(preview.settingsOnly)
+        assertTrue(preview.impact!!.days.any { it.day == java.time.DayOfWeek.FRIDAY && it.after == "Replacement" })
+        repo.applyImport(preview)
+        assertEquals(current.history, repo.history.value)
+        assertEquals("Replacement", repo.profile(original.id)?.name)
+        assertFalse(repo.previewImport(input.copy(history = current.history)).canApply)
+    }
+
     @Test fun mergingProtectedOriginalsCannotProduceAnUnrestorableLibrary() = runBlocking {
         val repo = repo()
         repo.recordOriginalSlot(device, 0, null)

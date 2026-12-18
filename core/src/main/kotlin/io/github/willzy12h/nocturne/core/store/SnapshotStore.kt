@@ -1,6 +1,7 @@
 package io.github.willzy12h.nocturne.core.store
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.io.FileOutputStream
 import java.io.Reader
@@ -36,12 +37,21 @@ class SnapshotStore(private val dir: Path, private val now: () -> ZonedDateTime)
 
     /** Written header first, so [list] can stop reading before the bundle. */
     @Serializable
-    private data class SnapshotFile(val createdAt: String, val label: String? = null, val manual: Boolean, val bundle: BackupBundle)
+    private data class SnapshotFile(val createdAt: String, val label: String? = null, val manual: Boolean, val bundle: BackupBundle) {
+        fun bytes(): ByteArray {
+            val plain = BackupCodec.json.encodeToString(serializer(), this)
+            if (!BackupCodec.needsArchive(plain, bundle)) return plain.toByteArray()
+            val body = HistoryArchive.pack(bundle)
+            return """{"createdAt":${JsonPrimitive(createdAt)},"label":${JsonPrimitive(label)},"manual":$manual,"bundle":$body}"""
+                .toByteArray()
+        }
+    }
 
     private data class Header(val createdAt: String, val label: String?, val manual: Boolean)
 
     /** Syncs contents before atomic publication, then syncs the directory where supported. Power-loss guarantees vary by filesystem. */
     fun save(bundle: BackupBundle, label: String?, manual: Boolean): SnapshotInfo {
+        if (bundle.scope != BackupScope.FULL) throw BackupException("SNAPSHOT_REQUIRES_FULL_COPY")
         Files.createDirectories(dir)
         val time = now()
         var id = "snap-${time.toInstant().toEpochMilli()}-${if (manual) "m" else "a"}"
@@ -56,7 +66,7 @@ class SnapshotStore(private val dir: Path, private val now: () -> ZonedDateTime)
         val temp = path.resolveSibling("${path.name}.tmp")
         try {
             FileOutputStream(temp.toFile()).use { out ->
-                out.write(BackupCodec.json.encodeToString(SnapshotFile.serializer(), file).toByteArray())
+                out.write(file.bytes())
                 out.fd.sync()
             }
             // Import limits apply to the entire snapshot file, including the header.
@@ -92,7 +102,9 @@ class SnapshotStore(private val dir: Path, private val now: () -> ZonedDateTime)
                         id.substringAfterLast('-').startsWith("m")) }
                 } else null
             }
-            .sortedByDescending { it.id.substringAfter("snap-").substringBefore("-").toLongOrNull() ?: 0 }
+            .sortedWith(compareByDescending<SnapshotInfo> {
+                it.id.substringAfter("snap-").substringBefore("-").toLongOrNull() ?: 0
+            }.thenByDescending { it.manual }.thenByDescending { it.id.length })
     }
 
     /** Rewrite each app-managed copy in place, retaining its label, time, manual flag and non-history data. */
@@ -126,6 +138,11 @@ class SnapshotStore(private val dir: Path, private val now: () -> ZonedDateTime)
     private fun readBundle(path: Path): BackupBundle {
         val file = Files.newInputStream(path).use { BackupCodec.parseDocument(BackupValidator.readWithinLimit(it)) }
         return BackupCodec.decode(file.getValue("bundle").jsonObject)
+    }
+
+    /** Listing is intentionally fast and reads only headers. A verification claim needs the whole file. */
+    fun latestVerified(entries: List<SnapshotInfo>): SnapshotInfo? = entries.firstOrNull { info ->
+        load(info.id)?.let { it.scope == BackupScope.FULL && BackupValidator.validate(it).isEmpty() } == true
     }
 
     fun delete(id: String) {

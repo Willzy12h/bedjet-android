@@ -40,10 +40,10 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         val key get() = automatic?.key ?: window.key(device)
         val requiresCharging get() = automatic?.settings?.onlyIfCharging ?: true
     }
-    private fun candidate(): Candidate? {
+    private fun candidate(booking: AutoStartTicket? = ticket): Candidate? {
         val repo = graph.repository; val now = graph.now(); val settings = repo.settings.value
-        if (ticket != null || settings.platform.autoStart != null) {
-            val plan = AutoStartSchedule.due(graph, ticket) ?: return null
+        if (booking != null || settings.platform.autoStart != null) {
+            val plan = AutoStartSchedule.due(graph, booking) ?: return null
             return Candidate(plan.profile, plan.settings.deviceId!!,
                 BedtimeWindow(plan.startAt, plan.startAt, plan.startAt.plusMinutes(15)), plan)
         }
@@ -55,7 +55,7 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
     }
     private fun eligible(candidate: Candidate, ownAttempt: Boolean = false, requireReadableData: Boolean = true): Boolean {
         val repo = graph.repository; val settings = repo.settings.value; val now = graph.now()
-        val current = candidate() ?: return false
+        val current = candidate(candidate.automatic?.ticket() ?: ticket) ?: return false
         if (current.key != candidate.key || current.profile != candidate.profile ||
             current.automatic?.fingerprint != candidate.automatic?.fingerprint || settings.deviceId() != candidate.device) return false
         val alarm = AlarmSource.describe(graph.context, settings)
