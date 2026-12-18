@@ -85,7 +85,7 @@ class NavigationRestoreTest {
                 .resume().topActivityResumed(true)
         }
         settleIntentNavigation()
-        compose.onNodeWithText("Start night now").assertExists()
+        compose.onNodeWithText("Start night").assertExists()
     }
 
     private fun settleIntentNavigation() {
@@ -145,7 +145,7 @@ class NavigationRestoreTest {
         restore(originalLaunch)
 
         compose.onNodeWithTag("sleep-list").assertExists()
-        compose.onNodeWithText("Start night now").assertDoesNotExist()
+        compose.onNodeWithText("Start night").assertDoesNotExist()
     }
 
     @Test fun newIntentOverRestoredNavigationStillOpensTonight() {
@@ -199,7 +199,7 @@ class NavigationRestoreTest {
         compose.navTab("History")
         restore()
         compose.onNodeWithTag("sleep-list").assertExists()
-        compose.onNodeWithText("Start night now").assertDoesNotExist()
+        compose.onNodeWithText("Start night").assertDoesNotExist()
     }
 
     @Test fun newSetupRequestStillOpensAfterFreshViewModelRestoration() {
@@ -448,7 +448,7 @@ class NavigationRestoreTest {
         }
         settleIntentNavigation()
 
-        compose.onNodeWithText("Start night now").assertExists()
+        compose.onNodeWithText("Start night").assertExists()
         compose.onNodeWithTag("editor-save").assertDoesNotExist()
         compose.onNodeWithText("Resume editing draft").performClick()
         compose.onNode(hasSetTextAction() and hasText("Last edit before Tonight")).assertExists()

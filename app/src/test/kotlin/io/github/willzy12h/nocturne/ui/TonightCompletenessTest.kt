@@ -131,7 +131,7 @@ class TonightCompletenessTest {
     }
 
     @Test fun stopTrackingSaysItDoesNotTurnTheBedJetOff() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitUntil { graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED && graph.actions.busy.value.runningLabel == null }
         compose.onNodeWithText("Stop tracking").performScrollTo().performClick()
         compose.onNodeWithText(s(R.string.stop_tracking_text)).assertIsDisplayed()

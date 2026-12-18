@@ -133,6 +133,10 @@ class BedJetController(private val link: BedJetLink, private val now: () -> Zone
         Codec.setMode(mode)?.let { link.send(it) }
     }
 
+    suspend fun setModeGuarded(mode: Mode, beforeWrite: () -> Unit) {
+        Codec.setMode(mode)?.let { link.sendGuarded(it, beforeWrite) }
+    }
+
     suspend fun setTemperature(halfDegrees: Int) {
         val status = currentStatus()
         requireSafe(CommandSafety.controls(status.mode, halfDegrees, status.fanStep))
@@ -167,20 +171,28 @@ class BedJetController(private val link: BedJetLink, private val now: () -> Zone
         if (minutes !in 1..CommandSafety.manualMaximum(currentStatus())) throw BedJetError.ProgramTooLong()
         link.send(Codec.setRuntime(minutes))
     }
+    suspend fun setRuntimeGuarded(minutes: Int, beforeWrite: () -> Unit) {
+        link.sendGuarded(Codec.setRuntime(minutes)) {
+            if (minutes !in 1..CommandSafety.manualMaximum(currentStatus())) throw BedJetError.ProgramTooLong()
+            beforeWrite()
+        }
+    }
     suspend fun setLed(on: Boolean) = link.send(Codec.setLed(on))
     suspend fun setMuted(muted: Boolean) = link.send(Codec.setMuted(muted))
     suspend fun acknowledge() = link.send(Codec.acknowledgeNotification)
     suspend fun stop() = setMode(Mode.STANDBY)
 
     /** Runs a mode right now with a timer, as a snooze, extend or widget button does. Takes over from any program. */
-    suspend fun runManual(mode: Mode, temperature: Int, fanStep: Int, minutes: Int) {
+    suspend fun runManual(mode: Mode, temperature: Int, fanStep: Int, minutes: Int,
+        beforeTimer: (() -> Unit)? = null, beforeMode: (() -> Unit)? = null) {
         // Validate the complete request before changing mode: no partially applied unsafe run.
         requireSafe(CommandSafety.manual(mode, temperature, fanStep, minutes))
-        setMode(mode)
+        if (beforeMode != null) setModeGuarded(mode, beforeMode) else setMode(mode)
         if (mode.usesTemperature) link.send(Codec.setTemperature(temperature))
         if (mode.usesFan) link.send(Codec.setFan(fanStep))
-        // Do not validate against the previous mode's cached status during this owned batch.
-        link.send(Codec.setRuntime(minutes))
+        // The complete request was validated together. The previous mode can still be cached here.
+        if (beforeTimer == null) link.send(Codec.setRuntime(minutes))
+        else link.sendGuarded(Codec.setRuntime(minutes), beforeTimer)
     }
 
     fun validateProgram(program: StoredProgram) = requireSafe(CommandSafety.programme(program, now().toLocalTime()))

@@ -76,7 +76,9 @@ internal fun ScaledSlider(
     val measurer = rememberTextMeasurer()
     val widths = ticks.map { measurer.measure(AnnotatedString(it.second), style).size.width }
     val thumbRadius = with(density) { (SLIDER_THUMB / 2).toPx() }
-    val reserved = edgeLabels.maxOfOrNull { measurer.measure(AnnotatedString(it), style).size.width } ?: 0
+    val reserved = remember(measurer, edgeLabels, style, density) {
+        edgeLabels.maxOfOrNull { measurer.measure(AnnotatedString(it), style).size.width } ?: 0
+    }
     val edge = maxOf(thumbRadius, (maxOf(widths.first(), widths.last(), reserved) + 1) / 2f)
     val inset = with(density) { (edge - thumbRadius).toDp() }
     Column(Modifier.fillMaxWidth()) {
@@ -132,8 +134,15 @@ internal fun NocturneSlider(
     // Keep the last confirmed colours while a command is in flight. Touch and accessibility
     // are still gated by enabled, never by this paint-only hint.
     retainColour: Boolean = false,
+    onCancel: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val cancel = androidx.compose.runtime.rememberUpdatedState(onCancel)
+    if (onCancel != null) androidx.compose.runtime.LaunchedEffect(interaction) {
+        interaction.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Cancel) cancel.value?.invoke()
+        }
+    }
     val paintActive = enabled || retainColour
     Slider(value, onValueChange, modifier, enabled = enabled, valueRange = valueRange, steps = steps,
         onValueChangeFinished = onValueChangeFinished, colors = colors, interactionSource = interaction,

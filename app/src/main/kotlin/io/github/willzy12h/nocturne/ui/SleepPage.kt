@@ -632,7 +632,7 @@ internal fun SleepCompareCard(day: SleepDay, all: List<SleepDay>, zone: ZoneId) 
             Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(colour))
-                    Text(stringResource(SleepLane.of(row.stage).label), Modifier.weight(1f), color = tokens.ink, fontSize = 14.sp)
+                    Text(stringResource(R.string.sleep_comparison_sample, stringResource(SleepLane.of(row.stage).label), row.samples), Modifier.weight(1f), color = tokens.ink, fontSize = 14.sp)
                     Text(durationText(row.minutes), color = tokens.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(delta, Modifier.width(78.dp), color = tokens.ink2, fontSize = 13.sp, textAlign = TextAlign.End)
                 }

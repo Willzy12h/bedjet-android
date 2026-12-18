@@ -42,7 +42,7 @@ internal fun TemporaryChangeAction(model: AppViewModel, compact: Boolean = false
     }
     val button = Modifier.testTag("temporary-change-open")
     if (compact) NocturneTextButton(enabled = !busy, modifier = button, onClick = open) {
-        Text(stringResource(R.string.studio_adjust))
+        Text(stringResource(R.string.temporary_change_heading))
     } else NocturneOutlinedButton(enabled = !busy, modifier = button, onClick = open) {
         Text(stringResource(R.string.temporary_change_heading))
     }

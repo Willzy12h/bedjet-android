@@ -1,7 +1,6 @@
 package io.github.willzy12h.nocturne.core.plan
 
 import io.github.willzy12h.nocturne.core.protocol.Limits
-import io.github.willzy12h.nocturne.core.protocol.ProgramStep
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import kotlinx.serialization.Serializable
 import java.time.Duration
@@ -29,11 +28,13 @@ object NapProgramme {
         null
     } catch (e: PlanException) { e.message }
 
-    fun plan(preset: NapPreset, start: ZonedDateTime, wake: ZonedDateTime? = null, selectedProfile: Profile? = null): Plan {
+    fun plan(preset: NapPreset, start: ZonedDateTime, wake: ZonedDateTime? = null, selectedProfile: Profile? = null,
+        coolMinutes: Int = 0): Plan {
         checkFields(preset)
         val end = wake ?: start.plusMinutes(preset.durationMinutes.toLong())
         if (end.isAfter(start.plusMinutes(MAX_MINUTES.toLong()))) throw PlanException("Naps can run for up to 10 hours.")
-        return compile(preset, start, wake, selectedProfile)
+        if (coolMinutes !in setOf(0, 5, 10, 20, 30)) throw PlanException("Choose an available after-wake duration.")
+        return compile(preset, start, wake, selectedProfile, coolMinutes)
     }
 
     private fun checkFields(preset: NapPreset) {
@@ -52,7 +53,8 @@ object NapProgramme {
         }
     }
 
-    private fun compile(preset: NapPreset, start: ZonedDateTime, wake: ZonedDateTime?, selectedProfile: Profile?): Plan {
+    private fun compile(preset: NapPreset, start: ZonedDateTime, wake: ZonedDateTime?, selectedProfile: Profile?,
+        coolMinutes: Int = 0): Plan {
         val requestedWake = wake ?: start.plusMinutes(preset.durationMinutes.toLong())
         if (wake != null && (wake.second != 0 || wake.nano != 0))
             throw PlanException("The BedJet clock uses whole minutes. Choose a nap wake time, or start for the saved duration.")
@@ -67,19 +69,11 @@ object NapProgramme {
         val chain = profile?.turboChain ?: TurboChain.TURBO_THEN_HEAT
         var cursor = planStart
         val steps = mutableListOf<PlannedStep>()
-        var previousHeat: Phase? = null
-        var heatMinutes = 0
+        val heat = HeatingRun()
         fun append(block: Block, phase: Phase) {
-            // A continuous nap Heat stage cannot bypass the cut-off by splitting into adjacent identical steps.
-            if (profile == null && phase.mode == Mode.HEAT) {
-                val sameControls = previousHeat?.let { it.fanPercent == phase.fanPercent && it.temperature == phase.temperature } == true
-                heatMinutes = if (sameControls) heatMinutes + phase.minutes else phase.minutes
-                if (heatMinutes > ProgramStep.longestMinutes(Mode.HEAT, phase.temperature, phase.fanPercent / 5 - 1))
-                    throw PlanException("Shorten the Heat stage or choose cooler air within the BedJet’s Heat time limit.")
-                previousHeat = phase
-            } else previousHeat = null
             if (phase.minutes !in 1..PROGRAMME_LIMIT) throw PlanException("A nap stage exceeds the BedJet’s programme limits.")
             for (step in PlanCompiler.phaseSteps(phase, limits, chain)) {
+                if (profile == null) heat.append(step, step.durationMinutes.toLong())?.let { throw PlanException(it) }
                 if (steps.size == Limits.STEPS_PER_PROGRAM) throw PlanException("A BedJet programme holds up to 32 steps.")
                 steps += PlannedStep(block, step, cursor, step.durationMinutes)
                 cursor = cursor.plusMinutes(step.durationMinutes.toLong())
@@ -105,7 +99,10 @@ object NapProgramme {
             val clock = planStart.toLocalTime().plusMinutes(available)
             steps[steps.lastIndex] = last.copy(step = last.step.copy(hours = clock.hour, minutes = clock.minute, endsAtClockTime = true))
         }
-        if (profile == null) preset.afterWake.forEach { append(Block.AFTER_WAKE, it) }
+        if (coolMinutes > 0) {
+            // This one-off choice is attached to the actual end of the opening, never the duration cap.
+            append(Block.AFTER_WAKE, Phase(Mode.COOL, 44, 40, coolMinutes))
+        } else if (profile == null) preset.afterWake.forEach { append(Block.AFTER_WAKE, it) }
         return Plan(planStart, actualWake, steps)
     }
 

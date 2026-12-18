@@ -12,6 +12,7 @@ import io.github.willzy12h.nocturne.core.link.DemoBedJet
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
+import io.github.willzy12h.nocturne.core.store.ScheduledWake
 import io.github.willzy12h.nocturne.night.AlarmExplanation
 import io.github.willzy12h.nocturne.night.AlarmSource
 import io.github.willzy12h.nocturne.night.NightActions.Command
@@ -52,6 +53,62 @@ class AutoStartExecutionTest : PlatformGraphFixture() {
         if (creator != null) shadowOf(fire).setCreatorPackage(creator)
         context.getSystemService(AlarmManager::class.java).setAlarmClock(
             AlarmManager.AlarmClockInfo(Instant.parse(at).toEpochMilli(), fire.takeIf { creator != null }), fire)
+    }
+
+    private suspend fun chooseWake(graph: Graph, source: ScheduledWake, skip: Boolean = true,
+        mode: AutoStartMode = AutoStartMode.FIXED) {
+        graph.repository.updateSettings { it.copy(platform = it.platform.copy(autoStart = it.platform.autoStart!!.copy(
+            mode = mode, wakeMode = source, skipIfMissing = skip, specificWakeMinute = 6 * 60 + 15))) }
+    }
+
+    @Test fun fixedStartFollowsSelectedAlarmEvenOnAFixedWakeProfileAndKeepsThatChoice() = runBlocking {
+        val graph = setup()
+        val profile = graph.repository.profiles.value.first()
+        graph.repository.saveProfile(profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = false)))
+        chooseWake(graph, ScheduledWake.ALARM)
+        assertNull(AutoStartSchedule.due(graph))
+        alarm("2026-10-27T07:30:00Z")
+        val ticket = AutoStartSchedule.due(graph)!!.ticket()
+        alarm("2026-10-27T07:20:00Z")
+        assertNull(AutoStartSchedule.due(graph, ticket))
+        ChargerRun(graph, { false }, { _, _ -> true }, {}, { true }).execute()
+        val active = graph.repository.activeNight.value!!
+        assertEquals(true, active.autoFollowAlarm)
+        assertTrue(active.wakeFromAlarm)
+        assertEquals(Instant.parse("2026-10-27T07:20:00Z"), java.time.ZonedDateTime.parse(active.wakeAt).toInstant())
+        chooseWake(graph, ScheduledWake.USUAL)
+        alarm("2026-10-27T07:45:00Z")
+        graph.actions.perform(Command.RETIME)
+        assertEquals(Instant.parse("2026-10-27T07:45:00Z"),
+            java.time.ZonedDateTime.parse(graph.repository.activeNight.value!!.wakeAt).toInstant())
+    }
+
+    @Test fun noEligibleAlarmMeansSkipOrUsualForEitherStartMode() = runBlocking {
+        val graph = setup()
+        val profile = graph.repository.profiles.value.first()
+        graph.repository.saveProfile(profile.copy(wakeSource = profile.wakeSource.copy(defaultWakeMinute = 7 * 60)))
+        alarm("2026-10-27T07:30:00Z", "unapproved.clock")
+        for (mode in AutoStartMode.entries) {
+            chooseWake(graph, ScheduledWake.ALARM, mode = mode)
+            assertNull(AutoStartSchedule.nextScheduled(graph))
+            chooseWake(graph, ScheduledWake.ALARM, skip = false, mode = mode)
+            val next = AutoStartSchedule.nextScheduled(graph)!!
+            assertEquals(Instant.parse("2026-10-27T07:00:00Z"), next.wakeAt!!.toInstant())
+            assertEquals(AutoStartWakeSource.PROFILE, next.wakeSource)
+        }
+    }
+
+    @Test fun specificWakeIgnoresLaterAlarmAndRetainsTheSelectedMinute() = runBlocking {
+        val graph = setup()
+        chooseWake(graph, ScheduledWake.TIME)
+        alarm("2026-10-27T07:30:00Z")
+        ChargerRun(graph, { false }, { _, _ -> true }, {}, { true }).execute()
+        val active = graph.repository.activeNight.value!!
+        assertEquals(false, active.autoFollowAlarm)
+        assertEquals(Instant.parse("2026-10-27T06:15:00Z"), java.time.ZonedDateTime.parse(active.wakeAt).toInstant())
+        alarm("2026-10-27T07:45:00Z")
+        graph.actions.perform(Command.RETIME)
+        assertEquals(active, graph.repository.activeNight.value)
     }
 
     @Test fun chargingOffByDefaultStartsTheChosenProfileWithoutAGraceDelay() = runBlocking {

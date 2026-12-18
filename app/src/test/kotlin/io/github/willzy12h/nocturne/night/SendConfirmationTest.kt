@@ -46,6 +46,7 @@ class SendConfirmationTest {
     private var reportStatus: (DeviceStatus) -> DeviceStatus = { it }
     private var disconnects = 0
     private var connectionIdentity = Any()
+    private var beforeBoundary: (ByteArray) -> Unit = {}
     private var afterSend: suspend (ByteArray) -> Unit = {}
     private val link: BedJetLink by lazy {
         demo = DemoBedJet(now = { graph.now() })
@@ -56,7 +57,7 @@ class SendConfirmationTest {
                 if (!swallow(command)) demo.send(command)
                 afterSend(command)
             }
-            override suspend fun sendGuarded(command: ByteArray, beforeWrite: () -> Unit) { beforeWrite(); send(command) }
+            override suspend fun sendGuarded(command: ByteArray, beforeWrite: () -> Unit) { beforeBoundary(command); beforeWrite(); send(command) }
             override suspend fun disconnect() { disconnects++; demo.disconnect() }
             override val sourcedStatus: kotlinx.coroutines.flow.Flow<SourcedStatus?>
                 get() = foreign?.let { kotlinx.coroutines.flow.MutableStateFlow<SourcedStatus?>(it) }
@@ -538,9 +539,9 @@ class SendConfirmationTest {
         assertEquals("manual mode cannot be established without the extension", OutcomeKind.ACCEPTED, outcome.kind)
     }
 
-    @Test fun aManualPresetRejectsARuntimeOutsideItsTwoMinuteTolerance() = runBlocking {
+    @Test fun aManualPresetRejectsAnEarlyOrExtendedRuntimeIncludingTheOldTwoMinuteBoundaries() = runBlocking {
         demo.connect()
-        for (seconds in listOf(1679, 1921)) {
+        for (seconds in listOf(1679, 1680, 1794, 1801, 1920, 1921)) {
             reportStatus = { it.copy(remainingSeconds = seconds) }
             assertEquals("30-minute Warm must reject $seconds seconds", OutcomeKind.ACCEPTED, run(NightActions.Command.WARM).kind)
         }
@@ -548,7 +549,7 @@ class SendConfirmationTest {
 
     @Test fun aManualPresetAcceptsBothRuntimeToleranceBoundaries() = runBlocking {
         demo.connect()
-        for (seconds in listOf(1680, 1800, 1920)) {
+        for (seconds in listOf(1795, 1799, 1800)) {
             reportStatus = { it.copy(remainingSeconds = seconds) }
             assertEquals("30-minute Warm accepts $seconds seconds", OutcomeKind.CONFIRMED, run(NightActions.Command.WARM).kind)
         }
@@ -566,7 +567,7 @@ class SendConfirmationTest {
             }
         }
 
-        for (seconds in listOf(1620, 1860)) {
+        for (seconds in listOf(1735, 1740)) {
             reportStatus = { it.copy(remainingSeconds = seconds) }
             assertEquals("after one elapsed minute, $seconds seconds is a tolerance boundary", OutcomeKind.CONFIRMED,
                 run(NightActions.Command.WARM).kind)
@@ -577,7 +578,7 @@ class SendConfirmationTest {
         demo.connect()
         var elapsed = 0L
         graph.actions.elapsedMs = { elapsed }
-        reportStatus = { it.copy(remainingSeconds = 1861) }
+        reportStatus = { it.copy(remainingSeconds = 1741) }
         afterSend = { command ->
             if (command.first() == 0x02.toByte()) {
                 elapsed += 60_000
@@ -586,7 +587,7 @@ class SendConfirmationTest {
             }
         }
 
-        assertEquals("after one elapsed minute, more than 31 minutes left is outside the tolerance", OutcomeKind.ACCEPTED,
+        assertEquals("after one elapsed minute, more than 29 minutes left is outside the tolerance", OutcomeKind.ACCEPTED,
             run(NightActions.Command.WARM).kind)
     }
 
@@ -778,9 +779,17 @@ class SendConfirmationTest {
         assertEquals(listOf(16, 13, 10, 7), fanCommands())
         assertEquals(7, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
         assertEquals(timer, demo.status.value!!.remainingSeconds)
-        afterSend = {}
+        // This fixture normally freezes time. Exercise all seven seconds of the rise with
+        // a ticking BedJet, so that neither an extended nor a frozen timer can pass.
+        val start = graph.now().toInstant()
+        val times = listOf(1L, 2L, 4L, 5L, 7L).iterator()
+        afterSend = {
+            graph.clock = Clock.fixed(start.plusSeconds(times.next()), ZoneOffset.UTC)
+            demo.tick()
+        }
         sent.clear()
         assertEquals(OutcomeKind.CONFIRMED, graph.actions.adjustRemoteControl("Fan", requested(), Mode.COOL, null, 19).kind)
+        assertEquals(timer - 7, demo.status.value!!.remainingSeconds)
         assertEquals(listOf(10, 13, 15, 17, 19), fanCommands())
         assertEquals(fanCommands().size, sent.size)
         assertEquals(19, graph.repository.settings.value.manualFor(target, Mode.COOL)?.fanStep)
@@ -915,6 +924,105 @@ class SendConfirmationTest {
         val result = graph.actions.execute(request)
         assertEquals(OutcomeKind.STALE, result.kind)
         assertTrue(sent.none { it.contentEquals(Codec.startProgram(2)) })
+    }
+
+    @Test fun anInvalidSavedHeatPairCannotStartAndItsRepairIsLocal() = runBlocking {
+        useRealHistory()
+        val invalid = ManualControls(target, Mode.HEAT, 80, 19, 360)
+        assertTrue(invalid.needsReview)
+        graph.repository.updateSettings { it.rememberManual(invalid) }
+        val request = graph.actions.capture(NightActions.Command.OFF)
+        val count = sent.size
+        assertEquals(OutcomeKind.REFUSED, graph.actions.selectRemoteMode("Heat", request, Mode.HEAT).kind)
+        val choices = invalid.repairs()
+        assertTrue(choices.isNotEmpty())
+        assertTrue(choices.all { !it.needsReview })
+        graph.repository.updateSettings { it.rememberManual(choices.first()) }
+        assertEquals(count, sent.size)
+    }
+
+    @Test fun aNewStopBeforeAdmissionOrDuringTheRadioWaitWinsOverHeat() = runBlocking {
+        useRealHistory()
+        val request = graph.actions.capture(NightActions.Command.OFF)
+        val original = io.github.willzy12h.nocturne.core.link.StatusReceiptOrder.next()
+        graph.actions.recordStopIntent()
+        val held = graph.actions.selectRemoteMode("Heat", request, Mode.HEAT, selectionOrder = original)
+        assertFalse(held.succeeded)
+        beforeBoundary = { if (it.contentEquals(Codec.setMode(Mode.HEAT))) graph.actions.recordStopIntent() }
+        val delayed = graph.actions.selectRemoteMode("Heat", request, Mode.HEAT, afterOff = { true })
+        assertFalse(delayed.succeeded)
+        assertTrue(sent.none { it.contentEquals(Codec.setMode(Mode.HEAT)) })
+    }
+
+    @Test fun aDifferentTimerStopsAGradualPresetBeforeItsNextFanWrite() = runBlocking {
+        graph.repository.updateSettings { it.copy(gradualFan = true) }
+        afterSend = { if (it.contentEquals(Codec.setFan(10))) reportStatus = { row -> row.copy(remainingSeconds = 60) } }
+        val request = graph.actions.capture(NightActions.Command.COOL).copy(actionPreset = ActionPreset(Mode.COOL, 44, 65, 15))
+        assertFalse(graph.actions.execute(request).succeeded)
+        assertEquals(listOf(7, 10), fanCommands())
+        assertEquals(1, sent.count { it.contentEquals(Codec.setRuntime(15)) })
+    }
+
+    @Test fun timerProofUsesElapsedTimeAcrossShortAndLongRuns() = runBlocking {
+        useRealHistory()
+        graph.actions.selectRemoteMode("Cool", graph.actions.capture(NightActions.Command.OFF), Mode.COOL)
+        val first = requireNotNull(link.latestSourcedStatus()).status
+        var tick = 0L
+        val receipt = TimerReceipt(link, target) { tick }
+        for (minutes in listOf(1, 5, 15, 30)) {
+            receipt.mark()
+            tick += 7_100
+            graph.clock = Clock.offset(graph.clock, java.time.Duration.ofHours(1))
+            for (delta in listOf(-6, -5, 0, 1, 7, 120)) {
+                val report = SourcedStatus(target, first.copy(remainingSeconds = minutes * 60 - 7 + delta))
+                foreign = report
+                assertEquals(delta in -5..0, receipt.matches(report.status, minutes))
+            }
+            val previous = foreign!!
+            receipt.mark()
+            assertFalse(receipt.matches(previous.status, minutes))
+        }
+    }
+
+    @Test fun expiryInsideTheRadioQueueCancelsAfterOffBeforeTheFirstPacket() = runBlocking {
+        useRealHistory()
+        val request = graph.actions.capture(NightActions.Command.OFF)
+        var expired = false
+        beforeBoundary = { if (it.contentEquals(Codec.setMode(Mode.HEAT))) expired = true }
+        val result = graph.actions.selectRemoteMode("Heat", request, Mode.HEAT, afterOff = { advanced -> !advanced || !expired })
+        assertTrue(expired)
+        assertEquals(OutcomeKind.CANCELLED, result.kind)
+        assertTrue(sent.none { it.contentEquals(Codec.setMode(Mode.HEAT)) })
+    }
+
+    @Test fun staleNotificationCannotSubstituteAChangedPresetOrSendAMode() = runBlocking {
+        val saved = graph.repository.settings.value.snoozeWarm
+        val request = graph.actions.capture(NightActions.Command.SNOOZE_WARM, requireIdentity = true)
+            .copy(origin = CommandOrigin.NOTIFICATION, actionPreset = saved)
+        graph.repository.updateSettings { it.copy(snoozeWarm = saved.copy(mode = Mode.COOL, temperature = 44)) }
+        assertEquals(OutcomeKind.STALE, graph.actions.execute(request).kind)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun timerProofRequiresItsOwnFreshProgressOnTheOriginalConnection() = runBlocking {
+        useRealHistory()
+        graph.actions.selectRemoteMode("Cool", graph.actions.capture(NightActions.Command.OFF), Mode.COOL)
+        val old = requireNotNull(link.latestSourcedStatus())
+        val desired = old.status.copy(remainingSeconds = 600)
+        val proof = TimerReceipt(link, target) { 500L }
+        proof.mark()
+        foreign = old.copy(status = desired)
+        assertFalse(proof.matches(desired, 10))
+        foreign = SourcedStatus(target, desired, progressReceiptOrder = old.receiptOrder)
+        assertFalse(proof.matches(desired, 10))
+        for (left in listOf(594, 595, 600, 601)) {
+            val report = SourcedStatus(target, desired.copy(remainingSeconds = left))
+            foreign = report
+            assertEquals(left in 595..600, proof.matches(report.status, 10))
+        }
+        foreign = SourcedStatus(target, desired)
+        connectionIdentity = Any()
+        assertFalse(proof.matches(desired, 10))
     }
 
     @Test fun restoringHeatChecksTheCombinedFanAndTemperatureBeforeEitherWrite() = runBlocking {

@@ -106,7 +106,7 @@ class TonightScreenActionsTest {
         compose.onNodeWithTag("tonight-choose-${other.id}").performScrollTo().performClick()
         compose.onNodeWithTag("tonight-picker-use").performClick()
         waitUntil { graph.repository.settings.value.tonightChoice?.profileId == other.id }
-        compose.onNode(hasText(other.name, substring = true, ignoreCase = true) and hasAnyAncestor(hasTestTag("tonight-card")), useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(other.name, substring = true, ignoreCase = true) and hasTestTag("tonight-profile-name"), useUnmergedTree = true).assertExists()
         return scheduled.name
     }
 
@@ -115,7 +115,7 @@ class TonightScreenActionsTest {
         compose.onNodeWithText(s(R.string.tonight_follow_schedule)).performScrollTo().performClick()
         waitUntil { graph.repository.settings.value.tonightChoice == null }
         compose.onNodeWithText(s(R.string.tonight_follow_schedule)).assertDoesNotExist()
-        compose.onNode(hasText(scheduledName, substring = true, ignoreCase = true) and hasAnyAncestor(hasTestTag("tonight-card")), useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(scheduledName, substring = true, ignoreCase = true) and hasTestTag("tonight-profile-name"), useUnmergedTree = true).assertExists()
     }
 
     @Test fun heldOpenTonightReturnsItsChipToTheScheduleAfterNoonAndARefreshTick() {
@@ -127,7 +127,7 @@ class TonightScreenActionsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
         compose.waitForIdle()
         val scheduled = graph.repository.settings.value.resolveProfile(graph.repository.profiles.value, graph.now())!!
-        compose.onNode(hasText(scheduled.name, substring = true, ignoreCase = true) and hasAnyAncestor(hasTestTag("tonight-card")), useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(scheduled.name, substring = true, ignoreCase = true) and hasTestTag("tonight-profile-name"), useUnmergedTree = true).assertExists()
         compose.onNodeWithText(s(R.string.tonight_follow_schedule)).assertDoesNotExist()
     }
 

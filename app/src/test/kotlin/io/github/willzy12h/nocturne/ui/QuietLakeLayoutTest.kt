@@ -46,7 +46,7 @@ abstract class QuietLakeLayout(private val width: Int, private val scale: Float,
         return r
     }
 
-    @Test fun napAndResumeAreSeparateFromWakeAndPlan() {
+    @Test fun napAndResumeHaveSeparateTargetsBelowTheProgramme() {
         ui.renderPendingFrames()
         val compose = ui.compose
         val start = compose.onNode(hasClickAction() and hasText(ui.s(R.string.tonight_start_now)))
@@ -86,11 +86,11 @@ abstract class QuietLakeLayout(private val width: Int, private val scale: Float,
         val rows = listOf(nap, edit, resume)
         if (scale > 1f) { resume.performScrollTo(); ui.capture("larger-text-resume") }
         val touches = rows.map(::target)
-        val top = tag("tonight-hero").getUnclippedBoundsInRoot().bottom.value
-        val bottom = tag("tonight-card").getUnclippedBoundsInRoot().top.value
+        val top = tag("tonight-card").getUnclippedBoundsInRoot().bottom.value
+        val bottom = tag("last-night").getUnclippedBoundsInRoot().top.value
         touches.forEachIndexed { i, r ->
-            assertTrue("Gap at wake: $top and $r", r.top / density >= top + 5f)
-            assertTrue("Gap at programme: $bottom and $r", r.bottom / density <= bottom - 5f)
+            assertTrue("Gap below programme: $top and $r", r.top / density >= top + 5f)
+            assertTrue("Gap above history: $bottom and $r", r.bottom / density <= bottom - 5f)
             for (other in touches.drop(i + 1)) assertFalse("Overlapping actions $r $other", r.overlaps(other))
         }
         if (width == 411 && scale == 1f) {

@@ -215,6 +215,43 @@ class AutoStartSchedulingTest : PlatformGraphFixture() {
         assertEquals(Instant.parse("2026-10-26T23:00:00Z").toEpochMilli(), pendingStarts().single().triggerAtMs)
     }
 
+    @Test fun aSkippedStartBeforeMidnightDoesNotHideTheFollowingDaysValidWindow() = runBlocking {
+        val graph = setup()
+        explicit(graph)
+        graph.clock = Clock.fixed(Instant.parse("2026-10-22T23:50:00Z"), ZoneOffset.UTC)
+        graph.repository.updateSettings { state -> state.copy(platform = state.platform.copy(
+            autoStart = state.platform.autoStart!!.copy(fixedByDay = mapOf("THURSDAY" to 1435, "FRIDAY" to 5)))) }
+        val first = AutoStartSchedule.nextEditable(graph)!!
+        assertTrue(AutoStartSchedule.setSkipped(graph, first.ticket(), true))
+        val next = AutoStartSchedule.nextScheduled(graph)!!
+        assertEquals("2026-10-23T00:05Z", next.startAt.toString())
+        graph.clock = Clock.fixed(Instant.parse("2026-10-23T00:06:00Z"), ZoneOffset.UTC)
+        assertEquals(next, AutoStartSchedule.nextScheduled(graph))
+        assertEquals(next, AutoStartSchedule.due(graph))
+        graph.clock = Clock.fixed(Instant.parse("2026-10-23T00:19:59Z"), ZoneOffset.UTC)
+        assertEquals(next, AutoStartSchedule.due(graph, next.ticket()))
+        assertEquals(next, AutoStartSchedule.due(graph))
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofSeconds(1))
+        assertNull(AutoStartSchedule.due(graph, next.ticket()))
+        assertNull(AutoStartSchedule.due(graph))
+    }
+
+    @Test fun deletingAndRestoringABuiltInCannotEnableItsStartOrTonightChoice() = runBlocking {
+        val graph = setup()
+        explicit(graph)
+        val profile = AutoStartSchedule.nextScheduled(graph)!!.profile
+        graph.repository.updateSettings { it.chooseTonight(profile.id, graph.now()) }
+        graph.repository.deleteProfile(profile.id)
+        graph.repository.restoreBuiltInProfiles()
+        val restarted = fresh { Graph(context, DemoBedJet()) }.apply { clock = graph.clock }
+        assertNotNull(restarted.repository.profile(profile.id))
+        val saved = restarted.repository.settings.value
+        assertFalse(saved.platform.autoStart!!.enabled)
+        assertNull(saved.platform.autoStart!!.profileId)
+        assertNull(saved.tonightChoice)
+        assertNull(AutoStartSchedule.nextScheduled(restarted))
+    }
+
     @Test fun enteringDemoCancelsTheRealAutomaticStart() = runBlocking {
         val graph = setup()
         explicit(graph)

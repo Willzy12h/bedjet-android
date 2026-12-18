@@ -1,6 +1,11 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
@@ -175,6 +180,10 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
             if (step.mode.usesFan) stringResource(R.string.midnight_fan_percent, bar.fanPercent)
             else durationText(bar.planned.minutes))
     }
+    if (onChoose != null && prefix == "stage" && !profileCard) {
+        ProgrammeStrip(plan, bars, labels, values, activeStep, selected, byDuration, captionBelow, onChoose)
+        return
+    }
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val targetStyle = style.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -235,6 +244,67 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
             }
             if (!profileCard && onChoose == null) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
                 style = MaterialTheme.typography.labelMedium, color = tokens.ink2)
+        }
+    }
+}
+
+/** A single row keeps the chart anchored as its editor opens. Duration weighting shares
+ * remaining space only after each stage has a complete touch target. */
+@Composable
+private fun ProgrammeStrip(plan: Plan, bars: List<BarSegment>, labels: List<String>, values: List<List<String>>,
+    active: Int?, selected: Int?, byDuration: Boolean, captionBelow: Boolean, choose: (Int) -> Unit) {
+    val tokens = paletteTokens
+    val motion = rememberMotionAllowed()
+    val font = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold)
+    val measure = rememberTextMeasurer(cacheSize = 32)
+    val fixed = listOf("100%", stringResource(R.string.step_skipped))
+    // A skip keeps the original width. A mode absent from this night need not widen all the bars.
+    val modeLabels = bars.mapNotNull { bar ->
+        val entry = bar.planned
+        val mode = (entry.skippedControls ?: entry.fanSource ?: entry.step).mode
+        if (mode.usesFan) modeName(mode) else null
+    }
+    val longest = (values.map { it[0] } + fixed + modeLabels)
+        .maxOf { measure.measure(it, font, maxLines = 1).size.width }
+    val minCell = with(LocalDensity.current) { maxOf(48.dp, longest.toDp() + 4.dp) }
+    val total = bars.sumOf { it.minutes }.coerceAtLeast(1L)
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxWidth().testTag("night-bar")) {
+        if (!captionBelow) Text(androidx.compose.ui.res.pluralStringResource(R.plurals.stage_chart_caption, bars.size, bars.size),
+            color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val available = (maxWidth - minCell * bars.size).coerceAtLeast(0.dp)
+            Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup().testTag("tonight-stage-values")) {
+                bars.forEachIndexed { i, bar ->
+                    val tone = if (bar.planned.step.mode.usesFan) tokens.modeTileInk(bar.planned.step.mode) else tokens.ink2
+                    val fraction = if (byDuration) bar.minutes.toFloat() / total else 1f / bars.size
+                    val h = animateFloatAsState(bar.heightFraction, if (motion) tween(105) else snap(), label = "step-airflow")
+                    val chosen = selected == bar.index
+                    val live = bar.index == active
+                    Column(Modifier.width(minCell + available * fraction)
+                        .stageButton("stage", plan.firstStageNumber + bar.index, labels[i], chosen, tokens.accent) { choose(bar.index) }
+                        .padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(values[i][0], style = font, color = if (live) tokens.ink else tokens.ink2)
+                        Box(Modifier.height(10.dp), contentAlignment = Alignment.Center) {
+                            if (live) Box(Modifier.size(7.dp).background(tokens.connected, CircleShape))
+                        }
+                        Canvas(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 5.dp)) {
+                            for (level in 0..3) {
+                                val y = (size.height - 1.dp.toPx()) * level / 3 + .5.dp.toPx()
+                                drawLine(tokens.outline.copy(alpha = .42f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                            }
+                            val height = (size.height * h.value).coerceAtLeast(2.dp.toPx())
+                            drawRoundRect(Brush.verticalGradient(listOf(tone, bar.colour.copy(alpha = .8f)),
+                                startY = size.height - height), Offset(0f, size.height - height), Size(size.width, height),
+                                CornerRadius(minOf(4.dp.toPx(), height / 2)))
+                        }
+                        Text(stringResource(R.string.midnight_fan_percent, bar.fanPercent),
+                            color = tokens.readableText(tone, tokens.surface), style = font.copy(fontWeight = FontWeight.Bold))
+                        Text(if (bar.planned.step.mode.usesFan) values[i][1] else stringResource(R.string.step_skipped),
+                            style = font, color = tokens.ink2)
+                    }
+                }
+            }
         }
     }
 }

@@ -227,7 +227,7 @@ class PickerInitialTimeTest {
         compose.onNodeWithTag("tonight-choose-${other.id}").performScrollTo().performClick()
         compose.onNodeWithTag("tonight-picker-use").performClick()
         waitUntil { graph.repository.settings.value.tonightChoice?.profileId == other.id }
-        compose.onNodeWithText(s(R.string.tonight_set_wake)).performScrollTo().performClick()
+        compose.onNodeWithTag("tonight-fixed-wake").performScrollTo().performClick()
 
         val (dialog, picker) = picker()
         assertTime(picker, 8, 20)

@@ -8,6 +8,12 @@ import androidx.core.app.NotificationManagerCompat
 import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.core.night.ActiveNight
+import io.github.willzy12h.nocturne.core.night.Confidence
+import io.github.willzy12h.nocturne.core.plan.Profile
+import io.github.willzy12h.nocturne.core.store.Settings
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.time.Instant
@@ -17,34 +23,67 @@ object BedtimeReminders {
     private const val REQUEST=6103
     private fun pending(graph: Graph,intent: Intent)=PendingIntent.getBroadcast(graph.context,REQUEST,intent,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    fun sync(graph: Graph) {
-        val alarms=graph.context.getSystemService(AlarmManager::class.java)
-        val intent=Intent(graph.context,BedtimeReminderReceiver::class.java)
-        val settings=graph.repository.settings.value;val now=graph.now()
-        alarms.cancel(pending(graph,intent))
-        if (!settings.platform.bedtimeReminder || settings.platform.validationErrors().isNotEmpty()) return
-        val profiles = graph.repository.profiles.value
-        val leadMinutes = settings.platform.reminderMinutes.toLong()
-        val firstDate = now.plusMinutes(leadMinutes).toLocalDate()
-        // A weekday may be the sole assignment, with a reminder due on the preceding calendar day.
-        val next=(0L..7L).mapNotNull { offset ->
-            val date=firstDate.plusDays(offset)
-            val profile=settings.resolveBedtimeProfile(profiles,date.atTime(12,0).atZone(now.zone)) ?: return@mapNotNull null
-            val bedtime=date.atStartOfDay().plusMinutes(profile.bedtimeMinute.toLong()).atZone(now.zone)
-            val due=bedtime.minusMinutes(leadMinutes)
-            if (due.isAfter(now)) Triple(profile,bedtime,due) else null
-        }.minByOrNull {it.third.toInstant()} ?: return
-        intent.putExtra("profile",next.first.id).putExtra("bedtime",next.second.toString())
-        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,next.third.toInstant().toEpochMilli(),pending(graph,intent))
+    internal data class Occurrence(val profile: String, val minute: Int, val bedtime: ZonedDateTime, val due: ZonedDateTime,
+        val evening: LocalDate) {
+        val claim get() = "reminder:$evening"
     }
-    suspend fun deliver(graph: Graph,profileId: String,bedtime: ZonedDateTime): Boolean {
-        val repo=graph.repository;val settings=repo.settings.value;val profile=repo.profile(profileId) ?: return false
-        val now=graph.now();val due=bedtime.minusMinutes(settings.platform.reminderMinutes.toLong())
+
+    internal fun occurrence(settings: Settings, profiles: List<Profile>, profile: Profile, date: LocalDate, zone: ZoneId): Occurrence? {
         if (!settings.platform.bedtimeReminder || settings.platform.validationErrors().isNotEmpty() ||
-            now.isBefore(due) || !now.isBefore(bedtime.plusMinutes(120)) ||
-            profile.bedtimeMinute != bedtime.hour*60+bedtime.minute ||
-            settings.resolveBedtimeProfile(repo.profiles.value,bedtime)?.id != profileId || !PlatformNotifications.available(graph.context)) return false
-        if (!repo.claimAutomation("reminder:${bedtime.toLocalDate()}")) return false
+            profile.bedtimeMinute !in 0..1439) return null
+        // Resolve a gap forwards and an overlap to its first instant, both at booking and at delivery.
+        val at = date.atStartOfDay().plusMinutes(profile.bedtimeMinute.toLong()).atZone(zone)
+        if (at.toLocalDate() != date || settings.resolveBedtimeProfile(profiles, at)?.id != profile.id) return null
+        return Occurrence(profile.id, profile.bedtimeMinute, at, at.minusMinutes(settings.platform.reminderMinutes.toLong()),
+            settings.manualNightDate(at))
+    }
+
+    internal fun next(settings: Settings, profiles: List<Profile>, now: ZonedDateTime, claims: List<String>): Occurrence? {
+        if (!settings.platform.bedtimeReminder || settings.platform.validationErrors().isNotEmpty()) return null
+        val first = now.plusMinutes(settings.platform.reminderMinutes.toLong()).toLocalDate()
+        for (offset in 0L..7L) {
+            val date = first.plusDays(offset)
+            profiles.mapNotNull { occurrence(settings, profiles, it, date, now.zone) }
+                .filter { it.due.isAfter(now) && it.claim !in claims }
+                .minByOrNull { it.due.toInstant() }?.let { return it }
+        }
+        return null
+    }
+
+    fun sync(graph: Graph) {
+        val alarms = graph.context.getSystemService(AlarmManager::class.java)
+        val intent = Intent(graph.context, BedtimeReminderReceiver::class.java)
+        alarms.cancel(pending(graph, intent))
+        val repo = graph.repository
+        val next = next(repo.settings.value, repo.profiles.value, graph.now(), repo.automation.value.claims) ?: return
+        intent.putExtra("profile", next.profile).putExtra("bedtime", next.bedtime.toString())
+            .putExtra("minute", next.minute).putExtra("due", next.due.toString())
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.due.toInstant().toEpochMilli(), pending(graph, intent))
+    }
+
+    internal fun alreadyStarted(night: ActiveNight?, reminder: Occurrence, now: ZonedDateTime): Boolean {
+        if (night == null || night.confidence != Confidence.CONFIRMED || night.pending != null ||
+            night.trackingManual || night.isNap || night.isQuickPreset || night.isTestRun || night.actualEnd != null) return false
+        val start = runCatching { ZonedDateTime.parse(night.startedAt).withZoneSameInstant(now.zone) }.getOrNull() ?: return false
+        val end = runCatching { ZonedDateTime.parse(night.endsAt) }.getOrNull() ?: return false
+        val evening = if (start.hour < 12) start.toLocalDate().minusDays(1) else start.toLocalDate()
+        return evening == reminder.evening && !now.isBefore(start) && now.isBefore(end)
+    }
+
+    suspend fun deliver(graph: Graph, profileId: String, bedtime: ZonedDateTime, minute: Int? = null, due: String? = null): Boolean {
+        val repo = graph.repository
+        val profile = repo.profile(profileId) ?: return false
+        val scheduled = occurrence(repo.settings.value, repo.profiles.value, profile, bedtime.toLocalDate(), graph.now().zone) ?: return false
+        if (scheduled.bedtime != bedtime || minute != null && scheduled.minute != minute ||
+            due != null && scheduled.due.toString() != due) return false
+        fun eligible(): Boolean {
+            val now = graph.now()
+            return !now.isBefore(scheduled.due) && now.isBefore(bedtime.plusMinutes(120)) &&
+                repo.profile(profileId) == profile &&
+                occurrence(repo.settings.value, repo.profiles.value, profile, bedtime.toLocalDate(), now.zone) == scheduled &&
+                !alreadyStarted(repo.activeNight.value, scheduled, now) && PlatformNotifications.available(graph.context)
+        }
+        if (!eligible()) return false
         val preview=Intent(graph.context,PlatformActionActivity::class.java).putExtra("profile",profileId)
         val builder=NotificationCompat.Builder(graph.context,PlatformNotifications.CHANNEL).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(graph.context.getString(R.string.feature_reminder_title,profile.name))
@@ -56,6 +95,7 @@ object BedtimeReminders {
             builder.addAction(0,graph.context.getString(R.string.missing_alarm_use_unnamed,io.github.willzy12h.nocturne.ui.Format.clock(offer)),
                 PendingIntent.getBroadcast(graph.context,REQUEST,use,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
+        if (!repo.claimAutomation(scheduled.claim, ::eligible) || !eligible()) return false
         return try {
             NotificationManagerCompat.from(graph.context).notify(PlatformNotifications.REMINDER_ID,builder.build())
             true
@@ -69,7 +109,8 @@ class BedtimeReminderReceiver : BroadcastReceiver() {
             try { withTimeout(8_000) {
                 val bedtime=intent.getStringExtra("bedtime")?.let { runCatching {ZonedDateTime.parse(it)}.getOrNull() }
                 val profile=intent.getStringExtra("profile")
-                if (bedtime != null && profile != null) BedtimeReminders.deliver(context.graph,profile,bedtime)
+                if (bedtime != null && profile != null) BedtimeReminders.deliver(context.graph, profile, bedtime,
+                    intent.getIntExtra("minute", -1).takeIf { it >= 0 }, intent.getStringExtra("due"))
                 BedtimeReminders.sync(context.graph)
             } } finally {pending.finish()}
         }

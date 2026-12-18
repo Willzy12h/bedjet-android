@@ -98,10 +98,10 @@ object Notifications {
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(openApp(context))
-        settings.notificationActions.take(3).forEach { action ->
+        settings.notificationActions.filter { available(context, it, settings) }.take(3).forEach { action ->
             val lockedOff = action == WakeAction.OFF && settings.allowLockedOff
             val button = Notification.Action.Builder(null, title(context, action, settings),
-                BedJetService.pendingIntent(context, command(action)))
+                BedJetService.pendingIntent(context, command(action), preset = actionPreset(action, settings)))
                 .addExtras(android.os.Bundle().apply { putBoolean(WAKE_OFF, action == WakeAction.OFF) })
                 .setAuthenticationRequired(!lockedOff).build()
             builder.addAction(button)
@@ -252,12 +252,27 @@ object Notifications {
         context.getSystemService(NotificationManager::class.java).notify(id, builder.build())
     }
 
-    fun title(context: Context, action: WakeAction, settings: Settings): String = when (action) {
-        WakeAction.SNOOZE_WARM -> context.getString(R.string.notify_action_snooze_warm, settings.snoozeWarm.minutes)
-        WakeAction.SNOOZE_COOL -> context.getString(R.string.notify_action_snooze_cool, settings.snoozeCool.minutes)
-        WakeAction.EXTEND_WARM -> context.getString(R.string.notify_action_warm, settings.extendWarm.minutes)
-        WakeAction.EXTEND_COOL -> context.getString(R.string.notify_action_cool, settings.extendCool.minutes)
-        WakeAction.OFF -> context.getString(R.string.runtime_command_off)
+    private fun actionPreset(action: WakeAction, settings: Settings) = when (action) {
+        WakeAction.SNOOZE_WARM -> settings.snoozeWarm
+        WakeAction.SNOOZE_COOL -> settings.snoozeCool
+        WakeAction.EXTEND_WARM -> settings.extendWarm
+        WakeAction.EXTEND_COOL -> settings.extendCool
+        WakeAction.OFF -> null
+    }
+
+    internal fun available(context: Context, action: WakeAction, settings: Settings): Boolean {
+        val preset = actionPreset(action, settings) ?: return action == WakeAction.OFF
+        return io.github.willzy12h.nocturne.night.validCapturedPreset(command(action), preset) &&
+            io.github.willzy12h.nocturne.night.timedPresetRefusal(context, preset) == null
+    }
+
+    fun title(context: Context, action: WakeAction, settings: Settings): String {
+        val preset = actionPreset(action, settings) ?: return context.getString(R.string.runtime_command_off)
+        if (!available(context, action, settings)) return context.getString(R.string.wake_repair_action,
+            NightActions.commandLabel(context, command(action)))
+        val name = context.getString(io.github.willzy12h.nocturne.ui.Format.modeNameRes(preset.mode))
+        return context.getString(if (action == WakeAction.SNOOZE_WARM || action == WakeAction.SNOOZE_COOL)
+            R.string.wake_snooze_actual else R.string.wake_extend_actual, name, preset.minutes)
     }
 
     private fun command(action: WakeAction) = when (action) {

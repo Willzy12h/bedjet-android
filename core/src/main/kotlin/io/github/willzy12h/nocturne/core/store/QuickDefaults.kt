@@ -19,13 +19,26 @@ object QuickDefaults {
         else -> error("Off has no running preset")
     }
 
-    fun resolve(settings: Settings, mode: Mode): ActionPreset {
+    enum class Source { OVERRIDE, EXTEND_WARM, EXTEND_COOL, BUILT_IN }
+    data class Selection(val preset: ActionPreset, val source: Source)
+
+    fun selection(settings: Settings, mode: Mode): Selection {
         require(mode in modes)
-        return settings.quickDefaults.firstOrNull { it.mode == mode }
-            ?: settings.extendWarm.takeIf { it.mode == mode && it != LEGACY_WARM }
-            ?: settings.extendCool.takeIf { it.mode == mode && it != LEGACY_COOL }
-            ?: builtIn(mode)
+        val override = settings.quickDefaults.firstOrNull { it.mode == mode }
+        return when {
+            override != null -> Selection(override, Source.OVERRIDE)
+            settings.extendWarm.mode == mode && settings.extendWarm != LEGACY_WARM ->
+                Selection(settings.extendWarm, Source.EXTEND_WARM)
+            settings.extendCool.mode == mode && settings.extendCool != LEGACY_COOL ->
+                Selection(settings.extendCool, Source.EXTEND_COOL)
+            else -> Selection(builtIn(mode), Source.BUILT_IN)
+        }
     }
+
+    fun resolve(settings: Settings, mode: Mode): ActionPreset = selection(settings, mode).preset
+
+    fun withoutOverride(settings: Settings, mode: Mode): Settings =
+        settings.copy(quickDefaults = settings.quickDefaults.filterNot { it.mode == mode })
 
     /** The old Extend slots serve as quick defaults only when they carry a custom setting. */
     private val LEGACY_WARM = Settings().extendWarm

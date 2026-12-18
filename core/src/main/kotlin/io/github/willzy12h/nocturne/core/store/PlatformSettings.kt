@@ -5,6 +5,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class AutoStartMode { FIXED, BEFORE_WAKE }
 
+/** INHERIT keeps schedules saved before 2.1 working, including alarm-relative starts. */
+@Serializable
+enum class ScheduledWake { INHERIT, ALARM, USUAL, TIME }
+
 /** Explicit automatic-control consent is tied to one real unit and one selected profile. */
 @Serializable
 data class AutoStartSettings(
@@ -18,6 +22,15 @@ data class AutoStartSettings(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val fixedByDay: Map<String, Int> = emptyMap(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val wakeMode: ScheduledWake = ScheduledWake.INHERIT,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val skipIfMissing: Boolean = true,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val specificWakeMinute: Int = 7 * 60,
 ) {
     /** The day is the local start date, distinct from the morning's wake-protection day.
      * Recompute tomorrow's rule if today's time has passed, including clock changes. */
@@ -32,7 +45,7 @@ data class AutoStartSettings(
 
     /** Diagnostic codes; the Android UI supplies the resource-backed explanation. */
     fun validationErrors(): List<String> = buildList {
-        if (fixedMinute !in 0..1439 || fixedByDay.any { (day, minute) ->
+        if (fixedMinute !in 0..1439 || specificWakeMinute !in 0..1439 || fixedByDay.any { (day, minute) ->
                 minute !in 0..1439 || java.time.DayOfWeek.entries.none { it.name == day }
             }) add("AUTO_START_TIME")
         if (minutesBeforeWake !in 60..1080) add("AUTO_START_OFFSET")

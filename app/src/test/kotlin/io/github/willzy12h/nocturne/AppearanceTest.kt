@@ -74,7 +74,7 @@ class AppearanceTest {
         compose.runOnUiThread { runBlocking { graph.repository.updateSettings { it.copy(simpleView = true) } } }
         waitFor(hasTestTag("tonight-fixed-wake"))
         compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("Wake", substring = true)
-        compose.onNodeWithText("Start night now").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Start night").performScrollTo().assertIsDisplayed()
         compose.openSavedPresets()
         compose.onNodeWithTag("quick-mode-TURBO")
             .performScrollTo().assertIsDisplayed()

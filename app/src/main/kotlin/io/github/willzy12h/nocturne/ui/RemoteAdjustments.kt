@@ -40,43 +40,57 @@ internal fun remoteTemperatureInk(halfDegrees: Int): Color {
 }
 
 private val idleScale = Mode.COOL.temperatureRange.first..Mode.HEAT.temperatureRange.last
-private val allScaleEnds = (Mode.entries.filter { it.usesTemperature }.flatMap {
-    listOf(it.temperatureRange.first, it.temperatureRange.last)
-} + listOf(idleScale.first, idleScale.last)).distinct()
+private val allScaleEnds = Mode.entries.filter { it.usesTemperature }.flatMap { it.temperatureRange }.distinct()
 
 @Composable
 internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device: String, expectedNight: NightIdentity?,
     fahrenheit: Boolean, enabled: Boolean, current: Boolean) {
     val tokens = paletteTokens
+    val words = rememberWords()
+    // Reserve the widest reported endpoint once, including fractional degrees on either scale.
+    val edgeLabels = remember(words, fahrenheit) { allScaleEnds.map { Format.temp(it, fahrenheit, words) } }
     key(status.mode) {
         val mode = status.mode
         val turbo = mode == Mode.TURBO
         val usable = status.isRunning && mode.usesTemperature
         val allowed = status.remoteTemperatureRange(current)
-        val scale = if (mode == Mode.COOL) allowed ?: idleScale else if (usable) mode.temperatureRange else idleScale
-        val adjustable = enabled && allowed != null
+        val scale = allowed ?: if (usable) mode.temperatureRange else idleScale
+        val adjustable = enabled && allowed != null && allowed.first < allowed.last
         var dragging by remember { mutableStateOf(false) }
         var temp by remember { mutableFloatStateOf(status.targetTemperature.toFloat()) }
-        var limitedTo by remember { mutableStateOf<Int?>(null) }
+        var dragRange by remember { mutableStateOf<IntRange?>(null) }
+        var limitsChanged by remember { mutableStateOf(false) }
+        LaunchedEffect(allowed, enabled) {
+            if (dragging && (allowed != dragRange || !enabled)) {
+                dragging = false
+                limitsChanged = true
+                temp = status.targetTemperature.toFloat()
+            }
+        }
         LaunchedEffect(status.targetTemperature) { if (!dragging) temp = status.targetTemperature.toFloat() }
         val setTemperature = stringResource(R.string.remote_temperature_set)
         fun submitTemperature(wanted: Int) {
-            if (!adjustable) return
-            val target = wanted.coerceIn(allowed ?: return)
-            limitedTo = target.takeIf { it != wanted }
+            val latest = model.status.value
+            if (!adjustable || latest?.mode != mode || latest.remoteTemperatureRange(current) != dragRange ||
+                wanted !in allowed || allowed != dragRange) {
+                limitsChanged = true
+                temp = status.targetTemperature.toFloat()
+                return
+            }
+            val target = wanted
             temp = target.toFloat()
             model.adjustRemoteControl(setTemperature, mode, device, expectedNight, temperature = target) {
                 if (!dragging) model.status.value?.let { temp = it.targetTemperature.toFloat() }
             }
         }
-        val shown = if (turbo) mode.temperatureRange.first else temp.roundToInt().let { if (mode == Mode.COOL && allowed != null) it.coerceIn(allowed) else it }
+        val shown = if (turbo) mode.temperatureRange.first else temp.roundToInt().let { if (allowed != null) it.coerceIn(allowed) else it }
         val colour = if (usable || turbo) tokens.modeTileInk(mode) else tokens.ink3
         val title = stringResource(R.string.slider_temp)
-        ControlHeading(title, if (mode != Mode.COOL && (usable || turbo) || mode == Mode.COOL && allowed != null) tempText(shown, fahrenheit) else "—", colour)
+        ControlHeading(title, if (current && (turbo || allowed != null)) tempText(shown, fahrenheit) else "—", colour)
         if (turbo) {
             Box(Modifier.fillMaxWidth().height(8.dp).background(tokens.visible(colour), CircleShape))
             Text(stringResource(R.string.remote_fixed_turbo), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
-        } else if (mode == Mode.COOL && allowed == null) {
+        } else if (usable && current && allowed == null) {
             Text(stringResource(R.string.remote_control_unavailable), Modifier.testTag("temperature-unavailable"),
                 color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
         } else {
@@ -86,23 +100,29 @@ internal fun RemoteAdjustments(model: AppViewModel, status: DeviceStatus, device
                 if (colours.size == 1) Brush.horizontalGradient(listOf(colours.first(), colours.first()))
                 else Brush.horizontalGradient(if (rtl) colours.asReversed() else colours)
             }
+            key(allowed, device, expectedNight) {
             ScaledSlider(temp.coerceIn(scale.first.toFloat(), scale.last.toFloat()),
-                { dragging = true; temp = it; limitedTo = null }, scale.first.toFloat()..scale.last.toFloat(),
+                { if (!dragging) { dragRange = allowed; limitsChanged = false }; dragging = true; temp = it }, scale.first.toFloat()..scale.last.toFloat(),
                 steps = (scale.last - scale.first - 1).coerceAtLeast(0), enabled = adjustable,
                 modifier = Modifier.sliderSemantics(stringResource(R.string.slider_temp),
                     if (allowed != null) spokenTemp(shown, fahrenheit) else stringResource(R.string.remote_control_unavailable)),
                 ticks = temperatureTicks(scale, fahrenheit), tag = "temperature",
-                edgeLabels = allScaleEnds.map { tempText(it, fahrenheit) }, colors = sliderColors(colour),
-                retainColour = current && allowed != null, trackBrush = track, onValueChangeFinished = { dragging = false; submitTemperature(temp.roundToInt()) })
+                edgeLabels = edgeLabels, colors = sliderColors(colour),
+                retainColour = current && allowed != null, trackBrush = track, onValueChangeFinished = {
+                    if (dragging) { dragging = false; submitTemperature(temp.roundToInt()) }
+                })
+            }
             val reason = when {
                 !status.isRunning -> stringResource(R.string.remote_choose_mode_first)
                 !mode.usesTemperature -> stringResource(R.string.remote_temperature_unused, modeName(mode))
                 allowed == null -> stringResource(R.string.remote_control_unavailable)
-                limitedTo != null -> stringResource(R.string.remote_temperature_limited, tempText(allowed.first, fahrenheit),
-                    tempText(allowed.last, fahrenheit), modeName(mode), tempText(requireNotNull(limitedTo), fahrenheit))
+                limitsChanged -> stringResource(R.string.remote_limits_changed)
                 else -> null
             }
-            reason?.let { Text(it, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium) }
+            reason?.let {
+                val label = if (usable && allowed == null) Modifier.testTag("temperature-unavailable") else Modifier
+                Text(it, label, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+            }
         }
         val usesFan = status.isRunning && mode.usesFan
         val fanEnabled = enabled && usesFan

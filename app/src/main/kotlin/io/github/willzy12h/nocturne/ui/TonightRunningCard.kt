@@ -127,7 +127,8 @@ private fun String?.parsedTime(): ZonedDateTime? = this?.let { runCatching { Zon
 @Composable
 internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runtime: RuntimeState, settings: Settings,
     profileName: String, phoneAlarm: ZonedDateTime?, evidence: TonightRunningEvidence, now: ZonedDateTime, showReading: Boolean = true,
-    refreshState: TonightRefreshState? = null, heroShowsStatus: Boolean = false, compact: Boolean = false, editScope: String? = null) {
+    refreshState: TonightRefreshState? = null, heroShowsStatus: Boolean = false, compact: Boolean = false, editScope: String? = null,
+    nameInHeader: Boolean = false) {
     val sameTarget = DeviceId.same(night.deviceId, settings.deviceId())
     val confidence = (status.confidence ?: night.confidence).takeIf { sameTarget } ?: Confidence.UNKNOWN
     val pendingWake = pendingTonightWakeChange(night, status, runtime, settings.deviceId(), phoneAlarm)
@@ -159,7 +160,7 @@ internal fun TonightRunningStatus(night: ActiveNight, status: NightStatus, runti
             style = MaterialTheme.typography.labelLarge)
     }
     val name = if (pendingStart) night.pending?.intended?.profile?.name ?: profileName else profileName
-    Column(Modifier.then(if (compact) Modifier.heightIn(min = 48.dp) else Modifier),
+    if (!nameInHeader) Column(Modifier.then(if (compact) Modifier.heightIn(min = 48.dp) else Modifier),
         verticalArrangement = Arrangement.Center) {
         Text(name, Modifier.semantics { heading() }, color = tokens.ink,
             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

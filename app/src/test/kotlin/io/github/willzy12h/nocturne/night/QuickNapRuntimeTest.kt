@@ -189,6 +189,58 @@ class QuickNapRuntimeTest {
         assertEquals(running, graph.repository.activeNight.value)
     }
 
+    @Test fun deletingTheBookedOpeningCancelsOnlyThatJobEvenAfterBuiltInsReturn() = runBlocking {
+        val repo = graph.repository
+        val selected = repo.profiles.value.first().copy(start = listOf(io.github.willzy12h.nocturne.core.plan.Phase(
+            io.github.willzy12h.nocturne.core.protocol.Mode.COOL, 44, 40, 11)))
+        repo.updateSettings { it.copy(demoMode = false, targetDevice = "ble:AA:BB:CC:DD:EE:FF") }
+        repo.saveProfile(selected)
+        repo.updateSettings { it.chooseTonight(selected.id, graph.now()).copy(napPreset = it.napPreset.copy(useProfileOpening = true)) }
+        val at = graph.now().plusMinutes(15)
+        val captured = graph.actions.captureNap(selected, durationOverride = 60)
+        val booked = ScheduledNap.schedule(graph, captured, at, at.plusMinutes(11))!!
+        repo.deleteProfile(repo.profiles.value.last().id)
+        assertEquals(booked, ScheduledNap.pending(graph))
+        repo.deleteProfile(selected.id)
+        assertNull(ScheduledNap.pending(graph))
+        repo.restoreBuiltInProfiles()
+        assertNull(ScheduledNap.pending(graph))
+        assertEquals(0, writes)
+    }
+
+    @Test fun crossingNoonCapturesTheOpeningAtStartAndDetectsALaterChange() = runBlocking {
+        graph.clock = Clock.fixed(Instant.parse("2026-10-26T11:50:00Z"), ZoneOffset.UTC)
+        val repo = graph.repository
+        val profiles = repo.profiles.value
+        val chosen = profiles[1].copy(start = listOf(io.github.willzy12h.nocturne.core.plan.Phase(io.github.willzy12h.nocturne.core.protocol.Mode.COOL, 44, 40, 11)))
+        repo.saveProfile(chosen)
+        repo.setWeeklyProfile(java.time.DayOfWeek.MONDAY, chosen.id)
+        repo.updateSettings { it.chooseTonight(profiles[0].id, graph.now()).copy(napPreset = it.napPreset.copy(useProfileOpening = true)) }
+        val at = graph.now().plusMinutes(15)
+        assertEquals(profiles[0].id, repo.tonightsProfile()!!.id)
+        assertEquals(chosen, repo.tonightsProfile(at))
+        val old = graph.actions.captureNap(profiles[0], durationOverride = 60)
+        assertNull(ScheduledNap.schedule(graph, old, at, at.plusMinutes(11)))
+        val captured = graph.actions.captureNap(chosen, durationOverride = 60, coolMinutes = 10)
+        val booked = ScheduledNap.schedule(graph, captured, at, at.plusMinutes(11))!!
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(15))
+        val request = requireNotNull(booked.request(graph))
+        assertEquals(10, request.coolMinutes)
+        assertEquals(at.plusMinutes(11), request.programmeWake)
+        repo.saveProfile(chosen.copy(name = "Revised opening"))
+        assertNull(booked.request(graph))
+        assertEquals(0, writes)
+    }
+
+    @Test fun optedInCoolBeginsAtTheActualWakeAndKeepsASeparateOffTime() = runBlocking {
+        val captured = graph.actions.captureNap(null, durationOverride = 30, coolMinutes = 10)
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.startNap(captured).kind)
+        val plan = requireNotNull(graph.repository.activeNight.value!!.applied.plan())
+        assertEquals(plan.start.plusMinutes(30), plan.wake)
+        assertEquals(plan.wake.plusMinutes(10), plan.end)
+        assertEquals(io.github.willzy12h.nocturne.core.protocol.Mode.COOL, plan.steps.last().step.mode)
+    }
+
     @Test fun scheduleUsesOneSelectedMinuteAndKeepsItsAbsoluteEndThroughUpload() = runBlocking {
         val start = graph.now().plusMinutes(15)
         val end = start.plusMinutes(30)

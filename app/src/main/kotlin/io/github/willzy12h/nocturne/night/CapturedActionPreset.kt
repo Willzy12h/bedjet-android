@@ -11,6 +11,8 @@ internal fun validCapturedPreset(command: NightActions.Command, preset: ActionPr
     val modes = setOf(Mode.HEAT, Mode.EXTENDED_HEAT, Mode.COOL, Mode.DRY, Mode.TURBO)
     if (preset.mode !in modes || preset.temperature !in 38..86 || preset.fanPercent !in 5..100) return false
     return when (command) {
+        NightActions.Command.SNOOZE_WARM, NightActions.Command.SNOOZE_COOL,
+        NightActions.Command.EXTEND_WARM, NightActions.Command.EXTEND_COOL -> preset.minutes in 1..Limits.MAX_STEP_MINUTES
         NightActions.Command.TEMPORARY -> preset.minutes in 1..(if (preset.mode == Mode.TURBO) 30 else 120)
         NightActions.Command.TURBO -> preset.mode == Mode.TURBO && preset.minutes in 1..10
         NightActions.Command.BOOST -> preset.mode == Mode.TURBO && preset.minutes in 1..30
@@ -22,6 +24,8 @@ internal fun validCapturedPreset(command: NightActions.Command, preset: ActionPr
 internal fun NightActions.Command.usesCapturedPreset(): Boolean = this in setOf(
     NightActions.Command.TEMPORARY, NightActions.Command.TURBO, NightActions.Command.BOOST,
     NightActions.Command.WARM, NightActions.Command.COOL,
+    NightActions.Command.SNOOZE_WARM, NightActions.Command.SNOOZE_COOL,
+    NightActions.Command.EXTEND_WARM, NightActions.Command.EXTEND_COOL,
 )
 
 /** Snooze/Extend send one manual run; they do not append Boost's Heat continuation. */

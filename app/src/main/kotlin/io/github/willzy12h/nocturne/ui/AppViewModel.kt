@@ -143,6 +143,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val activeNight = repo.activeNight
     val slotBackups = repo.slotBackups
     val snapshots = repo.snapshotList
+    internal val backupProblem = repo.backupProblem
+    internal suspend fun verifiedSnapshot(entries: List<io.github.willzy12h.nocturne.core.store.SnapshotInfo>) =
+        withContext(Dispatchers.IO) { repo.snapshots.latestVerified(entries) }
     private val _importPreview = MutableStateFlow<ImportPreview?>(null)
     val importPreview: StateFlow<ImportPreview?> = _importPreview.asStateFlow()
     private val _importApplying = MutableStateFlow(false)
@@ -264,7 +267,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val haptics = tapHaptics.feedback
     /** Outcomes already shown, by identity: the screen's own request and the owner's feed report the same object. */
     private val shownOutcomes = ArrayDeque<CommandOutcome>()
-    private var screenVisible = false
+    @Volatile private var screenVisible = false
     private val _bluetoothOff = MutableStateFlow(false)
     val bluetoothOff: StateFlow<Boolean> = _bluetoothOff.asStateFlow()
     private var bluetoothReceiverRegistered = false
@@ -613,7 +616,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Never persist it, replay a pre-Off command, or grant replacement consent.
     private class AfterOff(
         val stop: ConnectingCommand, val device: String, val session: Any, val at: Long,
-        val start: (stillCurrent: () -> Boolean) -> Unit,
+        val start: (stillCurrent: (Boolean) -> Boolean) -> Unit,
     )
     private var afterOff: AfterOff? = null
     private val _nextRemoteLabel = MutableStateFlow<String?>(null)
@@ -628,7 +631,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         clearAfterOff()
     }
 
-    internal fun selectAfterOff(stop: ConnectingCommand, device: String, label: String, start: (stillCurrent: () -> Boolean) -> Unit) {
+    internal fun selectAfterOff(stop: ConnectingCommand, device: String, label: String, start: (stillCurrent: (Boolean) -> Boolean) -> Unit) {
         if (!screenVisible || stop !== _connectingCommand.value || !stop.off || stop.target != device ||
             device != repo.settings.value.deviceId() || graph.sessions.released.value || bluetoothOff.value) return
         val session = graph.link.readySession ?: return
@@ -647,23 +650,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!confirmed || pendingCommands != 0 || !screenVisible) return
         val visit = remoteVisit
         val generation = repo.runtime.value.generation
-        val eligible = {
+        val eligible = { advanced: Boolean ->
             val report = graph.link.latestStatusFrom(next.device)
-            visit === remoteVisit && graph.actions.elapsedMs() - next.at in 0L until 2_000L &&
+            screenVisible && visit === remoteVisit && graph.actions.elapsedMs() - next.at in 0L until 2_000L &&
                 graph.link.readySession === next.session && !graph.sessions.released.value && !bluetoothOff.value &&
                 repo.settings.value.deviceId() == next.device && repo.activeNight.value == null &&
-                repo.runtime.value.generation == generation && report?.mode == io.github.willzy12h.nocturne.core.protocol.Mode.STANDBY &&
+                repo.runtime.value.generation == generation + (if (advanced) 1 else 0) && report?.mode == io.github.willzy12h.nocturne.core.protocol.Mode.STANDBY &&
                 (report.extra?.programStep ?: 0) == 0
         }
-        if (eligible()) next.start(eligible)
+        if (eligible(false)) next.start(eligible)
     }
 
     internal fun remoteCaptured(label: String, request: io.github.willzy12h.nocturne.night.CommandRequest,
         mode: io.github.willzy12h.nocturne.core.protocol.Mode,
-        idleCool: io.github.willzy12h.nocturne.core.store.ActionPreset? = null, afterOff: (() -> Boolean)? = null) {
+        idleCool: io.github.willzy12h.nocturne.core.store.ActionPreset? = null, afterOff: ((Boolean) -> Boolean)? = null) {
+        val selectionOrder = io.github.willzy12h.nocturne.core.link.StatusReceiptOrder.next()
         act(tap = connectingCommand(request, label)) {
-            if (afterOff?.invoke() == false) CommandOutcome(OutcomeKind.CANCELLED, text(R.string.remote_custom_changed), announceInApp = false)
-            else graph.actions.selectRemoteMode(label, request, mode, idleCool, afterOff)
+            if (afterOff?.invoke(false) == false) CommandOutcome(OutcomeKind.CANCELLED, text(R.string.remote_custom_changed), announceInApp = false)
+            else graph.actions.selectRemoteMode(label, request, mode, idleCool, afterOff, selectionOrder)
         }
     }
 
@@ -818,7 +822,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         repo.saveProfile(profile)
         postMessage(getApplication<Application>().getString(R.string.next_night_saved))
     }
-    fun deleteProfile(id: String) = save { repo.deleteProfile(id) }
+    fun deleteProfile(profile: Profile) = save { repo.deleteProfile(profile.id, profile) }
+
+    internal fun saveEveningCopy(original: Profile, edited: Profile, day: java.time.DayOfWeek,
+        schedule: io.github.willzy12h.nocturne.core.store.WeeklySchedule, label: String, selected: (String) -> Unit) {
+        val session = repo.sessionRevision.value
+        save {
+            val id = repo.saveEveningCopy(original, edited, day, schedule, label, session)
+            withContext(Dispatchers.Main) { selected(id) }
+        }
+    }
     fun reorderProfiles(ids: List<String>, onFinished: () -> Unit = {}) = save {
         try {
             repo.reorderProfiles(ids)
@@ -842,6 +855,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Save tasks enter lastSave immediately, so a following Start waits for the most recent drag. */
+    internal fun plannedQuiet(profile: Profile, target: String?, signature: String, percent: Int) = save {
+        val outcome = graph.actions.savePlannedStageFans(profile, target, signature, emptyMap(), changeQuiet = percent)
+        if (!outcome.succeeded) withContext(Dispatchers.Main) { report(outcome) }
+    }
+
     internal val stageFans = StageFanEdits(viewModelScope, { action -> save(action) },
         savePlanned = { profile, target, signature, values, temperatures ->
             val outcome = graph.actions.savePlannedStageFans(profile, target, signature, values, temperatures)
@@ -865,6 +883,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** A native picker retains the displayed night, even if another night starts before its approval. */
+    internal fun chooseTonight(profile: Profile, reviewed: Settings, at: ZonedDateTime, wake: ZonedDateTime?,
+        clear: Boolean) = save {
+        val outcome = graph.actions.chooseTonight(profile, reviewed, at, wake, clear)
+        withContext(Dispatchers.Main) { refreshAlarm(); report(outcome) }
+    }
+
     fun setTonightWake(wake: ZonedDateTime?,
         expected: io.github.willzy12h.nocturne.core.night.NightIdentity? = activeNight.value?.identity,
         target: String? = settings.value.deviceId(), startAfterSave: CommandRequest? = null) {
@@ -1014,10 +1038,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         else -> text(R.string.runtime_read_failed)
     }
 
-    fun export(uri: android.net.Uri) {
+    fun export(uri: android.net.Uri) = exportCopy(uri, settingsOnly = false)
+    internal fun exportSettings(uri: android.net.Uri) = exportCopy(uri, settingsOnly = true)
+    private fun exportCopy(uri: android.net.Uri, settingsOnly: Boolean) {
         graph.scope.launch {
-            runCatching { repo.exportTo(uri) }
-                .onSuccess { postMessage(text(R.string.runtime_backup_saved)) }
+            runCatching { repo.exportTo(uri, settingsOnly) }
+                .onSuccess { postMessage(text(if (settingsOnly) R.string.backup_partial_saved else R.string.runtime_backup_saved)) }
                 .onFailure { if (it is CancellationException) throw it
                     postMessage(if (it is BackupException) text(R.string.backup_unrestorable_library)
                         else text(R.string.runtime_backup_save_failed, it.message.toString())) }

@@ -286,6 +286,13 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = MaxContentWidth)) {
         ProfileEditor(model, draft.original, onDone = { draftJson = null },
             futureStartsOnly = draft.futureStartsOnly, fromTonight = tab == Tab.TONIGHT,
+            editDay = weeklyPicker?.takeIf { draft.futureStartsOnly && it in 1..7 }?.let(java.time.DayOfWeek::of),
+            onEveningSaved = { id ->
+                if (draftJson?.let { Json.decodeFromString<ProfileDraft>(it).original.id } == draft.original.id) {
+                    weeklySelection = id
+                    draftJson = null
+                }
+            },
             initialDraft = draft.edited, initialPhase = draft.selection, onDraftChange = { edited ->
                 val updated = Json.encodeToString(draft.copy(edited = edited))
                 if (draftJson?.let { Json.decodeFromString<ProfileDraft>(it).original.id } == draft.original.id) {

@@ -178,6 +178,9 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
     var licencesOpen by remember { mutableStateOf(false) }
     var confirmResetControls by remember { mutableStateOf(false) }
     val exporter = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri -> uri?.let(model::export) }
+    val partialExporter = rememberLauncherForActivityResult(CreateExportDocument("application/json")) { uri ->
+        uri?.let(model::exportSettings)
+    }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(model::import) }
 
     pendingTheme?.let { requested ->
@@ -380,6 +383,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                             }
                         },
                         label = { Text(Notifications.title(context, action, settings)) },
+                        enabled = selected || Notifications.available(context, action, settings),
                         colors = nocturneFilterChipColors(),
                     )
                 }
@@ -415,6 +419,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     PresetEditor(stringResource(R.string.settings_preset_snooze_warm), settings.snoozeWarm, f) { p -> model.updateSettings { it.copy(snoozeWarm = p) } }
                     PresetEditor(stringResource(R.string.settings_preset_snooze_cool), settings.snoozeCool, f) { p -> model.updateSettings { it.copy(snoozeCool = p) } }
+                    QuickCoolLink(model, settings)
                     PresetEditor(stringResource(R.string.settings_preset_extend_warm), settings.extendWarm, f, quickCommand = Command.WARM) { p -> model.updateSettings { it.copy(extendWarm = p) } }
                     PresetEditor(stringResource(R.string.settings_preset_extend_cool), settings.extendCool, f, quickCommand = Command.COOL) { p -> model.updateSettings { it.copy(extendCool = p) } }
                 }
@@ -501,6 +506,24 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             UnreadableDataBanner(UnreadableBannerState(unreadable, restoreUnfinished, originalsBlocked),
                 onDismiss = model::dismissUnreadable, onRestore = null, onAcceptLoss = model::acceptLostOriginals)
             if (model.testBuild) TestBuildBackupNote()
+            if (!settings.demoMode) {
+                val problem by model.backupProblem.collectAsStateWithLifecycle()
+                val checked by androidx.compose.runtime.produceState<io.github.willzy12h.nocturne.core.store.SnapshotInfo?>(
+                    null, snapshots, problem) {
+                    value = null
+                    value = model.verifiedSnapshot(snapshots)
+                }
+                checked?.let { Text(stringResource(R.string.snapshot_last_checked, Format.savedAt(it.createdAt))) }
+                problem?.let { issue ->
+                    val reason = stringResource(when (issue.substringAfter('/')) {
+                        "size" -> R.string.backup_reason_size
+                        "validation" -> R.string.backup_reason_validation
+                        else -> R.string.backup_reason_storage
+                    })
+                    Text(stringResource(if (issue.startsWith("export/")) R.string.backup_failed_export
+                        else R.string.backup_failed_snapshot, reason))
+                }
+            }
             Text(stringResource(R.string.settings_snapshots_help), style = MaterialTheme.typography.bodySmall)
             if (settings.demoMode) Text(stringResource(R.string.import_demo_unavailable), style = MaterialTheme.typography.bodySmall)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -511,6 +534,10 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                 OutlinedButton(enabled = !settings.demoMode && !importApplying, onClick = { exporter.launch("nocturne-backup-${model.now().toLocalDate()}.json") }) { Text(stringResource(R.string.settings_export_file)) }
                 OutlinedButton(enabled = !settings.demoMode && !importApplying, onClick = { importer.launch(arrayOf("application/json", "*/*")) }) { Text(stringResource(R.string.settings_restore_from_file)) }
             }
+            OutlinedButton(enabled = !settings.demoMode && !importApplying, onClick = {
+                partialExporter.launch("nocturne-settings-and-profiles-${model.now().toLocalDate()}.json")
+            }) { Text(stringResource(R.string.backup_partial_action)) }
+            Text(stringResource(R.string.backup_partial_help), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.settings_export_compat), style = MaterialTheme.typography.bodySmall)
             snapshots.forEach { snap ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

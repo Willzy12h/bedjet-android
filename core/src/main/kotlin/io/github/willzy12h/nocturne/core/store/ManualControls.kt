@@ -3,6 +3,7 @@ package io.github.willzy12h.nocturne.core.store
 import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import kotlinx.serialization.Serializable
+import io.github.willzy12h.nocturne.core.protocol.ProgramStep
 
 /** Only values explicitly changed by the person and confirmed by this real BedJet. */
 @Serializable
@@ -14,6 +15,24 @@ data class ManualControls(val device: String, val mode: Mode, val temperature: I
         (minutes == null || mode != Mode.TURBO && minutes in 1..io.github.willzy12h.nocturne.core.protocol.Limits.MAX_STEP_MINUTES) &&
         (temperature == null || mode.usesTemperature && temperature in mode.temperatureRange) &&
         (fanStep == null || fanStep in 0..19)
+
+    /** If a remembered value is absent, only promise a timer that fits all its possible live values. */
+    val guaranteedMinutes: Int get() {
+        if (mode != Mode.HEAT) return ProgramStep.longestMinutes(mode, temperature ?: 0, fanStep ?: 0)
+        val temperatures = temperature?.let { it..it } ?: mode.temperatureRange
+        val fans = fanStep?.let { it..it } ?: (0..19)
+        return temperatures.minOf { t -> fans.minOf { f -> ProgramStep.longestMinutes(mode, t, f) } }
+    }
+    val needsReview: Boolean get() = !valid() || minutes != null && minutes > guaranteedMinutes
+
+    fun repairs(): List<ManualControls> {
+        if (!valid() || !needsReview || minutes == null) return emptyList()
+        return listOfNotNull(
+            copy(minutes = guaranteedMinutes),
+            temperature?.let { (it - 1 downTo mode.temperatureRange.first).map { t -> copy(temperature = t) }.firstOrNull { s -> !s.needsReview } },
+            fanStep?.let { (it - 1 downTo 0).map { f -> copy(fanStep = f) }.firstOrNull { s -> !s.needsReview } },
+        ).filter { !it.needsReview }
+    }
 
     companion object {
         private val ADDRESS = Regex("ble:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")

@@ -65,7 +65,6 @@ class ShortcutActivity : Activity() {
             profileId = requestedProfile?.id ?: reviewed.profileId,
             origin = if (fromNotification) CommandOrigin.NOTIFICATION else CommandOrigin.SHORTCUT,
             replacementConfirmed = true)
-        val recovery = command == NightActions.Command.END_NIGHT || command == NightActions.Command.RESUME
         val title = when (command) {
             NightActions.Command.END_NIGHT -> R.string.guard_title
             NightActions.Command.RESUME -> R.string.guard_resume_title
@@ -91,13 +90,21 @@ class ShortcutActivity : Activity() {
                     else -> getString(R.string.runtime_confirm_command, NightActions.commandLabel(this@ShortcutActivity, command))
                 })
                 add(shortcutTarget(graph, reviewed.deviceId))
+                val tracked = when (command) {
+                    NightActions.Command.RESUME -> repo.runtime.value.resumeOffer?.night
+                    NightActions.Command.END_NIGHT -> active
+                    else -> null
+                }
+                if (tracked != null && !tracked.isTestRun && !tracked.isQuickPreset && !tracked.trackingManual)
+                    add(getString(R.string.confirmed_schedule, tracked.profile?.name ?: getString(R.string.tonights_night),
+                        Format.clock(tracked.wakeAt), Format.clock(tracked.endsAt)))
                 if (command == NightActions.Command.START_NIGHT) {
                     add(requestedProfile?.let { getString(R.string.shortcut_profile, it.name) } ?: getString(R.string.runtime_profile_deleted))
                     if (active != null) add(getString(R.string.shortcut_replaces,
                         active.profile?.name ?: repo.profile(active.profileId)?.name ?: getString(R.string.tonights_night)))
                 }
             }.joinToString("\n"))
-            .setPositiveButton(if (recovery) NightActions.commandLabel(this@ShortcutActivity, command) else getString(R.string.runtime_confirm)) { _, _ ->
+            .setPositiveButton(NightActions.commandLabel(this@ShortcutActivity, command)) { _, _ ->
                 val profileValid = command != NightActions.Command.START_NIGHT ||
                     (requestedProfile != null && repo.profile(requestedProfile.id) == requestedProfile)
                 val offerValid = command != NightActions.Command.RESUME || graph.actions.hasReviewedResumeOffer(approved)

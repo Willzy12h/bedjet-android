@@ -56,6 +56,37 @@ fun ImportPreviewDialog(preview: ImportPreview, applying: Boolean, onApply: () -
                 } else {
                     Text(stringResource(if (preview.profilesOnly) R.string.parity_profile_import_help else R.string.import_review_help))
                     Text(stringResource(R.string.import_created_at, readableImportTime(preview.createdAt)), style = MaterialTheme.typography.bodySmall)
+                    if (preview.addedAsCopy) Text(stringResource(R.string.restore_profile_copy))
+                    if (preview.settingsOnly) Text(stringResource(R.string.restore_settings_only))
+                    preview.impact?.let { effect ->
+                        val none = stringResource(R.string.restore_none)
+                        val open = stringResource(R.string.restore_no_window)
+                        fun windowText(value: Pair<Int, Int>?) = value?.let {
+                            Format.clockOfDay(it.first) + " – " + Format.clockOfDay(it.second)
+                        } ?: open
+                        Text(stringResource(R.string.restore_tonight), style = MaterialTheme.typography.titleMedium)
+                        if (effect.beforeProfile != effect.afterProfile) Text(stringResource(R.string.restore_profile_change,
+                            effect.beforeProfile ?: none, effect.afterProfile ?: none))
+                        if (effect.beforeWindow != null || effect.afterWindow != null) {
+                            Text(stringResource(R.string.restore_window_change,
+                                windowText(effect.beforeWindow), windowText(effect.afterWindow)))
+                            if (effect.keptWindow) Text(stringResource(R.string.restore_kept_window))
+                        }
+                        effect.explicitWake?.let { Text(stringResource(R.string.restore_kept_wake, Format.dayClock(it))) }
+                        if (effect.discardedEdits) Text(stringResource(R.string.restore_clear_stages))
+                        if (!preview.profilesOnly) Text(stringResource(R.string.restore_ignore_dated))
+                        if (effect.days.isEmpty()) Text(stringResource(R.string.restore_same_week))
+                        else effect.days.forEach { item ->
+                            Text(if (item.before == item.after) stringResource(R.string.restore_updated_day,
+                                weekdayName(item.day), item.after ?: none)
+                            else stringResource(R.string.restore_changed_day, weekdayName(item.day),
+                                item.before ?: none, item.after ?: none))
+                        }
+                        effect.beforeAuto?.let { name ->
+                            Text(stringResource(if (effect.autoDisabled) R.string.restore_stopped_start
+                                else R.string.restore_affected_start, name))
+                        }
+                    }
                     preview.warnings.forEach { warning -> Text(stringResource(importWarning(warning))) }
                     if (preview.deviceAssociations.isNotEmpty()) {
                         TextButton(onClick = { showDevices = !showDevices }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -168,6 +199,9 @@ private fun readableImportTime(value: String): String = runCatching {
     "tonightChoice" -> R.string.import_setting_tonight_profile
     "weeklySchedule" -> R.string.weekly_schedule
     "tonightOverride" -> R.string.import_setting_tonight_wake
+    "tonightWakeWindow" -> R.string.wake_temporary_window
+    "wakeProtection" -> R.string.restore_protection
+    "tonightStageFans" -> R.string.restore_stage_edits
     "acceptUnknownAlarmSource", "unnamedAlarms" -> R.string.import_setting_unknown_alarms
     "notificationActions" -> R.string.import_setting_notification_actions
     "snoozeWarm" -> R.string.import_setting_snooze_warm

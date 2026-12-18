@@ -106,11 +106,17 @@ enum class Block { START, MIDDLE, WAKE, AFTER_WAKE, TEMPORARY }
 
 data class PlannedStep(val block: Block, val step: ProgramStep, val startsAt: ZonedDateTime, val minutes: Int,
     /** Original controls let a zero-airflow edit be raised again. */
-    val fanSource: ProgramStep? = null) {
+    val fanSource: ProgramStep? = null,
+    /** Original speed before applying Quiet. Never encoded as another hardware step. */
+    val beforeQuiet: Int? = null,
+    /** Last non-zero controls for an explicit Restore. A real WAIT has no such controls. */
+    val skippedControls: ProgramStep? = null,
+) {
     val endsAt: ZonedDateTime get() = startsAt.plusMinutes(minutes.toLong())
 }
 
-data class Plan(val start: ZonedDateTime, val wake: ZonedDateTime, val steps: List<PlannedStep>, val firstStageNumber: Int = 1) {
+data class Plan(val start: ZonedDateTime, val wake: ZonedDateTime, val steps: List<PlannedStep>, val firstStageNumber: Int = 1,
+    val quietLimit: Int? = null) {
     val end: ZonedDateTime get() = steps.lastOrNull()?.endsAt ?: start
     val programSteps: List<ProgramStep> get() = steps.map { it.step }
 

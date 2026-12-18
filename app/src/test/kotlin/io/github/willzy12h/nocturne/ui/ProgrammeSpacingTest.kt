@@ -93,7 +93,7 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
             last.performScrollTo().performTouchInput { click() }
             c.waitForIdle()
             last.assertIsSelected()
-            tag("stage-open").performScrollTo().performClick()
+            last.performScrollTo().performClick()
             c.waitForIdle()
             last.assertIsNotSelected()
         }
@@ -106,8 +106,12 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
                 ui.renderPendingFrames()
                 tag("night-bar").performScrollTo()
                 ui.capture("proportional-12h-w$width")
-                val end = tag("night-bar").getUnclippedBoundsInRoot().bottom
-                assertTrue("Proportional labels overlap plot", tag("stage-select-1").getUnclippedBoundsInRoot().top >= end)
+                val strip = tag("night-bar").getUnclippedBoundsInRoot()
+                val first = tag("stage-select-1").getUnclippedBoundsInRoot()
+                val second = tag("stage-select-2").getUnclippedBoundsInRoot()
+                assertTrue("The proportional buttons must stay inside the chart row",
+                    first.top >= strip.top && first.bottom <= strip.bottom && second.top == first.top)
+                assertTrue("Adjacent proportional buttons cannot overlap", first.right <= second.left)
                 tag("stage-select-1").performScrollTo().performTouchInput { click() }.assertIsSelected()
             } finally {
                 ShadowPhoneClock.twentyFourHour = true
