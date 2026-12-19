@@ -1,24 +1,114 @@
 <!doctype html>
-<html lang="en-GB" class="proposed standalone tone-current bedside roomier"
-      data-build="1.4.0" data-commit="d83535f" data-generated="6 December 2026, 00:17 UTC">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0B0D18">
-  <meta name="description" content="Try Nocturne's bedside controls in your browser with a simulated BedJet 3.">
-  <title>Nocturne · Tonight</title>
-  <link rel="stylesheet" href="demo.css">
-  <link rel="stylesheet" href="compare.css">
-  <link rel="stylesheet" href="midnight.css">
-  <link rel="stylesheet" href="standard.css">
-  <link rel="stylesheet" href="tones.css">
-  <link rel="stylesheet" href="bedside.css">
-  <script src="stage-bars.js" defer></script>
-  <script src="nap-plan.js" defer></script>
-  <script src="demo.js?v=1.4.0" defer></script>
-</head>
-<body>
-  <main class="stage"><div class="device"><div class="screen" aria-label="Nocturne interactive demo"></div></div></main>
-  <noscript>Nocturne needs JavaScript to run its bedside simulation.</noscript>
-</body>
+<html lang="en-GB" class="motionOn" data-build="2.1.0" data-commit="e17ad58" data-generated="2026-12-19 21:02 UTC">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover,interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#0b0d18" />
+    <meta name="color-scheme" content="dark light" />
+    <meta
+      name="description"
+      content="Try Nocturne with a simulated BedJet. Plan a night, edit a nap or use the Remote."
+    />
+    <title>Nocturne · Interactive demo</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'"
+    />
+    <style>
+      body {
+        margin: 0;
+        color: #f1f3f9;
+        background: #0b0d18;
+        font:
+          16px/1.45 system-ui,
+          sans-serif;
+      }
+      #fallback {
+        max-width: 430px;
+        margin: auto;
+        padding: 24px;
+      }
+      #fallback h1 {
+        font-size: 22px;
+        color: #cfbaff;
+      }
+      #fallback section {
+        background: #222438;
+        border-radius: 24px;
+        padding: 20px;
+        margin: 24px auto;
+      }
+      #fallback b {
+        font-size: 32px;
+        display: block;
+      }
+      #fallback summary {
+        padding: 11px 0;
+        cursor: pointer;
+      }
+      #fallback p {
+        color: #c2c7d9;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+    <link rel="stylesheet" href="./demo.css?v=4b386636c370" />
+  </head>
+  <body>
+    <div id="fallback">
+      <h1>☾ &nbsp; Nocturne</h1>
+      <section>
+        Tonight · Summer Cool<b>07:00 wake</b>07:20 planned Off
+        <p>Cool · 22°C · 70% fan<br />At 00:00 the fan drops to 50%.</p>
+      </section>
+      <div id="loading">Opening Nocturne · Interactive demo…</div>
+      <p>
+        If the controls don’t appear, <a style="color: #d7c7ff" href="">reload this page</a> or open it in your browser
+        with JavaScript enabled.
+      </p>
+      <noscript
+        >Open the page in a browser with JavaScript enabled to use the controls. You can still review these examples
+        here.</noscript
+      >
+
+      <details>
+        <summary>Tonight and naps</summary>
+        Set a stage to 0% to skip its airflow. The next stage keeps its time. Rehearse tonight to explore the schedule.
+        When the alarm moves, What changed? compares both schedules. A nap can include optional Cool after waking.
+      </details>
+      <details>
+        <summary>Remote</summary>
+        Off cancels invalid follow-up requests. A fresh timer reading is required before the app confirms a duration or
+        continues the fan ramp.
+      </details>
+      <details>
+        <summary>Profiles</summary>
+        Choose a profile for one night, edit the shared routine or save a Friday copy. Middle steps share one Turbo
+        allowance unless repeat is on.
+      </details>
+      <details>
+        <summary>Settings and history</summary>
+        Separate bedtime and wake rules, inspect skipped starts, check backups and review a restore. Sleep overlaps
+        count once. A skipped step has no target temperature.
+      </details>
+    </div>
+
+    <div id="layout" hidden>
+      <aside id="desk" aria-label="Simulator clock"></aside>
+      <div id="phone">
+        <header id="header"></header>
+        <main tabindex="-1" id="view"></main>
+        <div role="status" id="toast"></div>
+        <nav id="tabs" aria-label="Main navigation"></nav>
+      </div>
+      <aside id="deskguide" aria-label="Demo examples"></aside>
+    </div>
+    <div id="actionReadout" role="status" aria-atomic="true"></div>
+    <dialog id="modal" aria-labelledby="mtitle"><div id="sheet"></div></dialog>
+    <script src="./demo.js?v=4b386636c370"></script>
+  </body>
 </html>
