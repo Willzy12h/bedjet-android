@@ -1,6 +1,18 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -24,8 +36,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import io.github.willzy12h.nocturne.R
 import androidx.compose.ui.Modifier
@@ -54,10 +64,12 @@ internal fun ScaledSlider(
     colors: SliderColors = amountSliderColors(),
     /** Labels the ends must have room for besides today's, so a different end label never resizes the bar. */
     edgeLabels: List<String> = emptyList(),
+    onCancel: (() -> Unit)? = null,
     trackBrush: Brush? = null,
     // Keep the last confirmed colours while a command is in flight. Touch and accessibility
     // are still gated by enabled, never by this paint-only hint.
     retainColour: Boolean = false,
+    limitFeedback: Boolean = onCancel != null,
 ) {
     val style = MaterialTheme.typography.labelMedium
     if (!value.isFinite() || !range.start.isFinite() || !range.endInclusive.isFinite() ||
@@ -84,7 +96,7 @@ internal fun ScaledSlider(
     Column(Modifier.fillMaxWidth()) {
         NocturneSlider(value, onValueChange, modifier = modifier.fillMaxWidth().padding(horizontal = inset),
             valueRange = range, steps = steps, enabled = enabled, onValueChangeFinished = onValueChangeFinished, colors = colors,
-            trackBrush = trackBrush, retainColour = retainColour)
+            trackBrush = trackBrush, retainColour = retainColour, onCancel = onCancel, limitFeedback = limitFeedback)
         // A range of two half-degree values has no separate midpoint. Keep each endpoint's tag.
         val positions = ticks.indices.distinctBy { ticks[it].first }
         Layout(content = {
@@ -104,6 +116,25 @@ internal fun ScaledSlider(
     }
 }
 
+/** A limit is a physical stop, never a send receipt. Do not replay it on a held
+ * edge, an unchanged value, keyboard input or a slight wobble at the end. */
+internal class SliderStop {
+    private var last: Float? = null
+    private var pulseAt = 0L
+    fun begin(initial: Float) {
+        last = initial
+        pulseAt = -90L
+    }
+    fun end() { last = null }
+    fun enter(value: Float, edge: Boolean, now: Long): Boolean {
+        val previous = last ?: return false
+        last = value
+        if (!edge || value == previous || now - pulseAt < 90L) return false
+        pulseAt = now
+        return true
+    }
+}
+
 private val SLIDER_THUMB = 26.dp
 private val SLIDER_TRACK = 10.dp
 
@@ -112,8 +143,13 @@ private val SLIDER_TRACK = 10.dp
 private fun thumbRing() = if (paletteTokens.dark) paletteTokens.ink else Color.White
 
 @Composable
-private fun SliderThumb(colour: Color) =
-    Box(Modifier.size(SLIDER_THUMB).background(thumbRing(), CircleShape).padding(4.dp).background(colour, CircleShape))
+private fun SliderThumb(colour: Color, atLimit: Boolean = false) {
+    val halo = motionTint(colour.copy(alpha = if (atLimit) .7f else 0f), 75)
+    Box(Modifier.width(SLIDER_THUMB).height(48.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(SLIDER_THUMB).background(thumbRing(), CircleShape)
+            .border(2.dp, halo, CircleShape).padding(4.dp).background(colour, CircleShape))
+    }
+}
 
 /**
  * The app's one slider shape (approved slider design): a 10dp track filled in [colors]' active colour over a
@@ -135,18 +171,75 @@ internal fun NocturneSlider(
     // are still gated by enabled, never by this paint-only hint.
     retainColour: Boolean = false,
     onCancel: (() -> Unit)? = null,
+    limitFeedback: Boolean = onCancel != null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val cancel = androidx.compose.runtime.rememberUpdatedState(onCancel)
-    if (onCancel != null) androidx.compose.runtime.LaunchedEffect(interaction) {
-        interaction.interactions.collect {
-            if (it is androidx.compose.foundation.interaction.DragInteraction.Cancel) cancel.value?.invoke()
+    val cancel by rememberUpdatedState(onCancel)
+    val view = LocalView.current
+    val stop = remember(valueRange, enabled) { SliderStop() }
+    val liveValue by rememberUpdatedState(value)
+    val motion = LocalMotion.current == true
+    var endpoint by remember(valueRange, enabled) { mutableStateOf<Float?>(null) }
+    var touched by remember { mutableStateOf(false) }
+    var cancelled by remember { mutableStateOf(false) }
+    fun abort() {
+        if (cancelled) return
+        touched = false
+        stop.end()
+        endpoint = null
+        cancelled = true
+        cancel?.invoke()
+    }
+    // An Android ACTION_CANCEL ends a Compose gesture with a consumed up.
+    // Observe it before the draggable handles that up. The asynchronous drag
+    // interaction alone can arrive after Material's finish callback.
+    val touchGuard = if (!enabled || (onCancel == null && !limitFeedback)) Modifier else Modifier.pointerInput(stop) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (limitFeedback && down.type == PointerType.Touch) stop.begin(liveValue)
+            cancelled = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.none { it.pressed }) {
+                    if (event.changes.none { it.previousPressed && !it.isConsumed }) abort()
+                    stop.end()
+                    break
+                }
+            } while (true)
+        }
+    }
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { event ->
+            when (event) {
+                is PressInteraction.Press, is DragInteraction.Start -> {
+                    touched = true
+                    cancelled = false
+                }
+                is DragInteraction.Cancel -> abort()
+                is PressInteraction.Release, is DragInteraction.Stop -> touched = false
+            }
+        }
+    }
+    LaunchedEffect(endpoint, touched) {
+        if (endpoint != null && !touched) {
+            kotlinx.coroutines.delay(140)
+            endpoint = null
         }
     }
     val paintActive = enabled || retainColour
-    Slider(value, onValueChange, modifier, enabled = enabled, valueRange = valueRange, steps = steps,
-        onValueChangeFinished = onValueChangeFinished, colors = colors, interactionSource = interaction,
-        thumb = { SliderThumb(if (paintActive) colors.thumbColor else colors.disabledThumbColor) },
+    Slider(value, { next ->
+        cancelled = false
+        val edge = next.takeIf { limitFeedback && (it == valueRange.start || it == valueRange.endInclusive) }
+        val reached = stop.enter(next, edge != null, android.os.SystemClock.uptimeMillis())
+        if (edge == null) endpoint = null else if (reached) {
+            endpoint = edge
+            if (motion) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+        onValueChange(next)
+    }, modifier.then(touchGuard), enabled = enabled, valueRange = valueRange, steps = steps,
+        onValueChangeFinished = { if (!cancelled) onValueChangeFinished?.invoke() },
+        colors = colors, interactionSource = interaction,
+        thumb = { SliderThumb(if (paintActive) colors.thumbColor else colors.disabledThumbColor, endpoint != null) },
         track = { state ->
             if (paintActive && trackBrush != null) {
                 Box(Modifier.fillMaxWidth().height(SLIDER_TRACK).background(trackBrush, CircleShape))

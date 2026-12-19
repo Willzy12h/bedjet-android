@@ -120,6 +120,20 @@ class StageFanChangeTest {
         assertFalse(edit.stillMatches(plan, checked.copy(status = reading.copy(fanStep = 0)), checked, at))
     }
 
+    @Test fun evenAMatchingReportCannotAuthoriseAnEditInTheFinalMinute() {
+        val end = plan.steps[2].endsAt
+        val boundary = end.minusMinutes(1)
+        for (request in listOf(edit, edit.copy(values = mapOf(3 to 0)))) {
+            fun prepare(seconds: Int) = request.prepare(night, end.minusSeconds(seconds.toLong()),
+                reading.copy(remainingSeconds = seconds))
+            val allowed = (prepare(61) as Preparation.Ready).change
+            assertEquals(boundary, ZonedDateTime.parse(allowed.request.deadline))
+            assertEquals(end, allowed.plan.steps.first().endsAt)
+            assertTrue(prepare(60) is Preparation.Refused)
+            assertTrue(prepare(59) is Preparation.Refused)
+        }
+    }
+
     @Test fun futureOnlyEditLeavesCurrentOutputAndRefusesStaleMissingOrMismatchingReports() {
         val future = edit.copy(values = mapOf(3 to 0))
         val change = (future.prepare(night, at, reading) as Preparation.Ready).change

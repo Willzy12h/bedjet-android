@@ -864,6 +864,30 @@ class SendConfirmationTest {
         assertEquals(listOf(10), fanCommands())
     }
 
+    @Test fun aCoolDraftProvesItsOwnTimerBeforeAnInterruptedFanRampAndKeepsTileMemory() = runBlocking {
+        useRealHistory()
+        val saved = ManualControls(target, Mode.COOL, 44, 7, 90)
+        graph.repository.updateSettings { it.copy(gradualFan = true).rememberManual(saved) }
+        val timer = Codec.setRuntime(15)
+        val firstFan = Codec.setFan(10)
+        var secondsAtFan: Int? = null
+        afterSend = {
+            if (it.contentEquals(firstFan)) {
+                secondsAtFan = demo.status.value?.remainingSeconds
+                demo.disconnect()
+            }
+        }
+        val draft = ActionPreset(Mode.COOL, 44, 70, 15)
+        val offered = graph.actions.capture(NightActions.Command.COOL, requireIdentity = true)
+        val result = graph.actions.selectRemoteMode("Start Cool", offered, Mode.COOL, idleCool = draft)
+        assertFalse(result.succeeded)
+        assertEquals(1, sent.count { it.contentEquals(timer) })
+        assertTrue(sent.indexOfFirst { it.contentEquals(timer) } < sent.indexOfFirst { it.contentEquals(firstFan) })
+        assertEquals(15 * 60, secondsAtFan)
+        assertEquals(listOf(10), fanCommands())
+        assertEquals(saved, graph.repository.settings.value.manualFor(target, Mode.COOL))
+    }
+
     @Test fun gradualPresetSetsItsTimerOnceAndTurboRemainsOneFullStep() = runBlocking {
         graph.repository.updateSettings { it.copy(gradualFan = true) }
         val preset = ActionPreset(Mode.COOL, 44, 65, 15)

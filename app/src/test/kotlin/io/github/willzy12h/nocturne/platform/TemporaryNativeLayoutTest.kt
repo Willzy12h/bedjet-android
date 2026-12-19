@@ -423,7 +423,8 @@ class TemporaryNativeLayoutTest : PlatformGraphFixture() {
             val positive = when (command) {
                 Command.END_NIGHT -> R.string.runtime_command_end_night
                 Command.RESUME -> R.string.runtime_command_resume
-                else -> R.string.runtime_confirm
+                Command.BOOST -> R.string.shortcut_boost
+                else -> error("No shortcut fallback for $command")
             }
             assertEquals(app.getString(positive), dialog.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
             captureDialog(dialog, route, 0)

@@ -26,5 +26,5 @@
     <string name="restore_stopped_start">The next automatic start for %1$s will be switched off.</string>
     <string name="restore_affected_start">The next automatic start for %1$s will use the replacement profile.</string>
     <string name="restore_protection">Wake protection</string>
-    <string name="restore_stage_edits">Tonight’s step adjustments and Quiet</string>
+    <string name="restore_stage_edits">Tonight’s step adjustments and fan limit</string>
 </resources>

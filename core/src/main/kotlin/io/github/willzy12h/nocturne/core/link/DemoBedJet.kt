@@ -81,8 +81,11 @@ class DemoBedJet(
             0x08 -> if (b.size >= 3) { clock = b[1] to b[2]; clockSetAt = now() }
             0x40 -> store(b)
         }
-        // A successful restart receives a report even when it reproduces the same first step.
-        publish(newReceipt = running != null && running !== previousRun)
+        // Restarting a manual countdown is a new device event, even when the number of
+        // seconds is unchanged. Model the unit's reply separately from cached readings.
+        val timerReset = b[0] == 0x02 && b.size >= 3 && running == null && current.mode.usesFan &&
+            current.remainingSeconds > 0
+        publish(newReceipt = timerReset || (running != null && running !== previousRun))
     }
 
     override suspend fun query(request: Int): ByteArray {

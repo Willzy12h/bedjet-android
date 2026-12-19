@@ -47,7 +47,7 @@ class RecoveryAndFanUiTest {
     @Test fun pinnedEndStillNeedsConfirmationAndWaitsForStandby() {
         val original = requireNotNull(ui.graph.repository.activeNight.value).identity
         ui.compose.onNodeWithTag("pinned-end").assertDoesNotExist()
-        ui.compose.openTonightDetail()
+        ui.compose.onNodeWithTag("weekly-recap-toggle").performScrollTo().performClick()
         ui.compose.onNodeWithTag("tonight-content").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5000f) }
         ui.compose.onNodeWithTag("pinned-end").assertIsDisplayed().performClick()
         val dialog = hasAnyAncestor(isDialog())

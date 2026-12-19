@@ -58,7 +58,9 @@ class WeeklyScheduleUiTest {
         ui.compose.onNodeWithTag("tonight-picker-schedule").assertIsDisplayed()
         ui.compose.onNodeWithTag("tonight-picker-use").performClick()
         ui.waitUntil { ui.graph.repository.settings.value.tonightChoice?.profileId == target.id }
+        ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("tonight-profile-scope").performScrollTo().assertIsDisplayed()
+        ui.compose.onNodeWithTag("programme-close").performClick()
         ui.compose.onNodeWithTag("tonight-change").performScrollTo().performClick()
         ui.compose.onNodeWithTag("tonight-picker-schedule").performClick()
         ui.compose.onNodeWithTag("weekly-tonight-override").performScrollTo().assertIsDisplayed()

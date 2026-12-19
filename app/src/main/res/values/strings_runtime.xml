@@ -44,9 +44,6 @@
     <string name="runtime_cooling">Cooling.</string>
     <string name="runtime_warming">Warming.</string>
     <string name="runtime_snooze_warm">Snooze warm</string>
-    <string name="runtime_snooze_cool">Snooze cool</string>
-    <string name="runtime_extend_warm">Extend warm</string>
-    <string name="runtime_extend_cool">Extend cool</string>
     <string name="runtime_timed">%1$s %2$d min.</string>
     <string name="runtime_stop_tracking">Stopped tracking. This doesn\'t turn the BedJet off.</string>
     <string name="runtime_ended">Night ended.</string>
@@ -91,7 +88,6 @@
     <string name="runtime_connect_permission">Allow Bluetooth connection permission, then try again.</string>
     <string name="runtime_confirm_title">Send this command to your BedJet?</string>
     <string name="runtime_confirm_command">Run %1$s? This can replace the programme currently running on the BedJet.</string>
-    <string name="runtime_confirm">Send command</string>
     <string name="runtime_confirm_stop">Stop the tracked night and turn the BedJet off?</string>
     <string name="runtime_quiet">Waking at %1$s</string>
     <string name="runtime_end">Stop night</string>
@@ -131,10 +127,6 @@
     <string name="notify_waking">Waking you at %1$s</string>
     <string name="notify_waking_text">Your BedJet is getting you ready to wake up.</string>
     <!-- Wake-up notification buttons: the preset's minutes, e.g. "Snooze warm 10m". -->
-    <string name="notify_action_snooze_warm">Snooze warm %1$dm</string>
-    <string name="notify_action_snooze_cool">Snooze cool %1$dm</string>
-    <string name="notify_action_warm">Warm %1$dm</string>
-    <string name="notify_action_cool">Cool %1$dm</string>
     <!-- App messages and repository text (P6) -->
     <string name="runtime_restore_target_changed">The selected BedJet changed. Check the saved slot before restoring.</string>
     <string name="runtime_restore_original_changed">The saved original changed. Check the slot before restoring.</string>

@@ -60,8 +60,6 @@
     <string name="parity_add_hint">These are starting points. You set the exact temperature, fan and length next: anything from 1 minute to 12 hours. Turbo is always 10 minutes.</string>
     <string name="parity_add_next">Next: set it up</string>
     <string name="parity_long">Long</string>
-    <string name="parity_cooler">Cooler</string>
-    <string name="parity_warmer">Warmer</string>
     <string name="parity_temperature">Temperature</string>
     <string name="parity_turbo_always">Turbo is always %1$s</string>
     <string name="parity_fan">Fan</string>

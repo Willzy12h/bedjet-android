@@ -54,7 +54,7 @@ private val napDraftSaver = Saver<NapPreset, String>(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahrenheit: Boolean, now: ZonedDateTime,
-    onSave: (NapPreset) -> Unit, onDismiss: () -> Unit) {
+    onSave: (NapPreset) -> Unit, onDismiss: () -> Unit, oneOff: Boolean = false) {
     var draft by rememberSaveable(preset, stateSaver = napDraftSaver) { mutableStateOf(preset) }
     var hours by rememberSaveable(preset) { mutableStateOf((preset.durationMinutes / 60).toString()) }
     var minutes by rememberSaveable(preset) { mutableStateOf((preset.durationMinutes % 60).toString()) }
@@ -65,7 +65,10 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
     val h = hours.toIntOrNull() ?: 0
     val m = minutes.toIntOrNull() ?: 0
     val duration = (h * 60 + m).takeIf { m < 60 && it in 1..NapProgramme.MAX_MINUTES }
-    val candidate = remember(draft, duration) { duration?.let { draft.copy(durationMinutes = it) } }
+    val candidate = remember(draft, duration) { duration?.let {
+        val entered = draft.copy(durationMinutes = it)
+        if (NapProgramme.needsReview(entered)) entered.copy(afterWake = emptyList()) else entered
+    } }
     val preview = remember(candidate, now.toEpochSecond() / 60, selectedProfile) {
         candidate?.let { runCatching { NapProgramme.plan(it.copy(afterWake = emptyList()), now, selectedProfile = selectedProfile) } }
     }
@@ -88,12 +91,14 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
         dismissButton = { NocturneTextButton(onClick = { discarding = false }) {
             Text(stringResource(R.string.editor_keep_editing))
         } })
-    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.nap_editor_title)) },
+    val heading = stringResource(if (oneOff) R.string.motion_nap_edit_steps else R.string.nap_editor_title)
+    AlertDialog(onDismissRequest = dismiss, title = { Text(heading) },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 520.dp).fillMaxWidth(),
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.lake_saved_nap), style = MaterialTheme.typography.bodySmall)
+                if (NapProgramme.needsReview(preset)) Note(stringResource(R.string.motion_nap_repair))
+                else if (!oneOff) Text(stringResource(R.string.lake_saved_nap), style = MaterialTheme.typography.bodySmall)
                 EditorGroupHeader(stringResource(R.string.nap_editor_duration), null)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(hours, { hours = it.filter(Char::isDigit).take(3) },
@@ -105,33 +110,36 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
                 }
                 if (plan != null) {
                     Column(Modifier.fillMaxWidth().testTag("nap-preview")) {
-                        val snapshot = NapProgramme.snapshot(stringResource(R.string.nap_editor_title), draft, selectedProfile)
-                    SavedStageControls(plan, snapshot, fahrenheit, byDuration = false, revision = revision, nap = draft,
-                        onChange = { source, phase ->
-                            if (!draft.useProfileOpening) {
-                                draft = when (source.block) {
-                                    Block.MIDDLE -> draft.copy(untilWake = phase.copy(minutes = 1))
-                                    Block.START -> draft.copy(opening = draft.opening.mapIndexed { i, old ->
-                                        if (i == source.index) phase else old })
-                                    else -> draft
+                        val snapshot = NapProgramme.snapshot(heading, draft, selectedProfile)
+                        SavedStageControls(plan, snapshot, fahrenheit, byDuration = false, revision = revision, nap = draft,
+                            onSkip = { index, skip ->
+                                draft = draft.copy(skippedOpenings = if (skip) draft.skippedOpenings + index else draft.skippedOpenings - index)
+                            },
+                            onChange = { source, phase ->
+                                if (!draft.useProfileOpening) {
+                                    draft = when (source.block) {
+                                        Block.MIDDLE -> draft.copy(untilWake = phase.copy(minutes = 1))
+                                        Block.START -> draft.withOpening(draft.opening.mapIndexed { i, old ->
+                                            if (i == source.index) phase else old })
+                                        else -> draft
+                                    }
                                 }
-                            }
-                        }, onAdvanced = { source ->
-                            if (source.block == Block.START && !draft.useProfileOpening) {
-                                focused = source
-                                focusRequest++
-                            }
-                        }, onAdd = { adding = Block.START }, onRemove = { source ->
-                            if (!draft.useProfileOpening) {
-                                draft = when (source.block) {
-                                    Block.MIDDLE -> draft.copy(untilWake = null)
-                                    Block.START -> draft.copy(opening = draft.opening.filterIndexed { i, _ -> i != source.index })
-                                    else -> draft
+                            }, onAdvanced = { source ->
+                                if (source.block == Block.START && !draft.useProfileOpening) {
+                                    focused = source
+                                    focusRequest++
                                 }
-                                focused = null
-                                revision++
-                            }
-                        })
+                            }, onAdd = { adding = Block.START }, onRemove = { source ->
+                                if (!draft.useProfileOpening) {
+                                    draft = when (source.block) {
+                                        Block.MIDDLE -> draft.copy(untilWake = null)
+                                        Block.START -> draft.withOpening(draft.opening.filterIndexed { i, _ -> i != source.index })
+                                        else -> draft
+                                    }
+                                    focused = null
+                                    revision++
+                                }
+                            })
                     }
                     fun time(at: ZonedDateTime) = if (at.toLocalDate() == now.toLocalDate()) Format.clock(at)
                         else at.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
@@ -149,16 +157,17 @@ internal fun NapPresetEditor(preset: NapPreset, selectedProfile: Profile?, fahre
                     PhaseList(Block.START, stringResource(R.string.parity_group_start), draft.opening, fahrenheit, plan,
                         focused, focusRequest, ProfileLimits(), onAdd = { adding = Block.START }) {
                         revision++
-                        draft = draft.copy(opening = it)
+                        draft = draft.withOpening(it)
                     }
                     NapUntilWake(draft.untilWake, fahrenheit) { draft = draft.copy(untilWake = it) }
+                    if (!oneOff) NapCooling(draft.cooling, fahrenheit) { draft = draft.copy(cooling = it) }
 
                 }
             }
         },
         confirmButton = {
             NocturneTextButton(onClick = { candidate?.let(onSave) }, enabled = plan != null,
-                modifier = Modifier.testTag("save-nap-preset")) { Text(stringResource(R.string.editor_save)) }
+                modifier = Modifier.testTag("save-nap-preset")) { Text(stringResource(if (oneOff) R.string.motion_nap_template else R.string.editor_save)) }
         },
         dismissButton = { NocturneTextButton(onClick = dismiss) { Text(stringResource(R.string.feature_cancel)) } })
     adding?.let { block ->
@@ -188,7 +197,7 @@ private fun NapUntilWake(phase: Phase?, fahrenheit: Boolean, onChange: (Phase?) 
         onChange(phase.copy(mode = mode, temperature = phase.temperature.coerceIn(mode.temperatureRange)))
     }
     val temperature = stringResource(R.string.parity_temperature)
-    TempStepper(phase.mode, phase.temperature, temperature, temperature, fahrenheit, "nap-fill-temperature",
+    TemperatureSlider(phase.mode, phase.temperature, temperature, temperature, fahrenheit, "nap-fill-temperature",
         Modifier.fillMaxWidth()) { onChange(phase.copy(temperature = it)) }
     EditorGroupHeader(stringResource(R.string.parity_fan), spokenPercent(phase.fanPercent))
     FanSlider(phase.fanPercent, stringResource(R.string.slider_fan), mode = phase.mode) { onChange(phase.copy(fanPercent = it)) }

@@ -51,6 +51,9 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
     }
     fun now(): ZonedDateTime = ZonedDateTime.now(clock)
 
+    // Android owns the persisted job. This signal invalidates only its visible summaries.
+    internal val napRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
     val bugTrace = io.github.willzy12h.nocturne.core.store.BugTrace(android.os.SystemClock::elapsedRealtime)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var traceExpiry: Job? = null

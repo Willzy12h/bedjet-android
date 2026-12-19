@@ -6,7 +6,7 @@ import io.github.willzy12h.nocturne.core.night.StageFanChange
 import io.github.willzy12h.nocturne.core.plan.Profile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -42,7 +42,7 @@ internal class StageFanEdits(
             scheduledSave = true
         }
         save {
-            delay(120)
+            yield() // Combine fan and target from one release without adding a timeout.
             val edit = synchronized(this) {
                 scheduledSave = false
                 planned.also { planned = null }
@@ -57,6 +57,12 @@ internal class StageFanEdits(
             }
         }
     }
+
+    internal data class Undo(val owner: String, val number: Int, val original: Pair<Int, Int>,
+        val before: Pair<Int, Int>, val after: Pair<Int, Int>)
+    private val _undo = MutableStateFlow<Undo?>(null)
+    val undo = _undo.asStateFlow()
+    fun rememberUndo(edit: Undo?) { _undo.value = edit }
 
     private var timer: Job? = null
     private var waiting: StageFanChange? = null
@@ -80,7 +86,7 @@ internal class StageFanEdits(
     private fun schedule() {
         timer?.cancel()
         timer = scope.launch {
-            delay(250)
+            yield() // Drain this UI event. Further gestures follow the verified revision.
             val batch = waiting ?: return@launch
             waiting = null
             _flight.value = batch

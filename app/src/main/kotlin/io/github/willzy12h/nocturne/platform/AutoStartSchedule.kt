@@ -15,6 +15,7 @@ import io.github.willzy12h.nocturne.core.store.ScheduledWake
 import io.github.willzy12h.nocturne.core.store.BackupCodec
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.AlarmSource
+import io.github.willzy12h.nocturne.night.ScheduledNap
 import java.security.MessageDigest
 import java.time.ZonedDateTime
 
@@ -74,7 +75,8 @@ object AutoStartSchedule {
         var changed = false
         graph.repository.updateAutomation { state ->
             val occurrence = nextEditable(graph)
-            if (occurrence?.ticket() != ticket || (ticket.key in state.skippedStarts) == skip) return@updateAutomation state
+            if (occurrence?.ticket() != ticket || ScheduledNap.skips(graph, ticket) ||
+                (ticket.key in state.skippedStarts) == skip) return@updateAutomation state
             // A wake just after midnight can belong to yesterday's key. Keep that day's choices too.
             val oldest = graph.now().toLocalDate().minusDays(1).toString()
             val retained = state.skippedStarts.filterTo(mutableSetOf()) { it.substringAfterLast(':') >= oldest }
@@ -107,9 +109,8 @@ object AutoStartSchedule {
     }
 
     /** All surfaces and the final command guard resolve the same dated wake and fallback. */
-    fun next(graph: Graph, after: ZonedDateTime = graph.now()): AutoStartPlan? {
+    fun next(graph: Graph, after: ZonedDateTime = graph.now(), config: AutoStartSettings = settings(graph)): AutoStartPlan? {
         val saved = graph.repository.settings.value
-        val config = settings(graph)
         if (saved.demoMode || !config.enabled || config.validationErrors().isNotEmpty() ||
             saved.deviceId() != config.deviceId) return null
         val profile = graph.repository.profile(config.profileId!!) ?: return null
@@ -185,12 +186,13 @@ object AutoStartSchedule {
             val start = runCatching { ZonedDateTime.parse(ticket.startsAt) }.getOrNull() ?: return null
             if (start.zone != now.zone || now.isBefore(start) || !now.isBefore(start.plusMinutes(15))) return null
             // A ticket can already be owned by a running job. Validate these exact inputs, never substitute another.
+            if (ScheduledNap.skips(graph, ticket)) return null
             return next(graph, start.minusNanos(1))?.takeIf { it.ticket() == ticket }
         }
         // A notice about an unplugged charger is not an attempted start. A later plug-in
         // inside the grace period may still claim this exact occurrence once.
         val state = graph.repository.automation.value
-        return dueEligible(graph, now) { it.key in state.skippedStarts ||
+        return dueEligible(graph, now) { it.key in state.skippedStarts || ScheduledNap.skips(graph, it.ticket()) ||
             "charger:${it.key}" in state.claims || "cancel:${it.key}" in state.claims }
     }
 
@@ -224,11 +226,14 @@ object AutoStartSchedule {
         val blocked = graph.repository.automation.value.claims.mapNotNull { claim ->
             claimPrefixes.firstOrNull { claim.startsWith(it) }?.let { claim.removePrefix(it) }
         }.toSet() + listOfNotNull(queued) + if (includeSkipped) emptySet() else graph.repository.automation.value.skippedStarts
-        dueEligible(graph, graph.now()) { it.key in blocked }?.let { return it }
+        val reserved = if (includeSkipped) emptySet() else ScheduledNap.reservedStarts(graph)
+        fun excluded(plan: AutoStartPlan): Boolean = plan.key in blocked ||
+            (reserved.isNotEmpty() && plan.fingerprint in reserved)
+        dueEligible(graph, graph.now(), ::excluded)?.let { return it }
         var after = graph.now()
-        repeat(blocked.size + 1) {
+        repeat(blocked.size + reserved.size + 1) {
             val candidate = next(graph, after) ?: return null
-            if (candidate.key !in blocked) return candidate
+            if (!excluded(candidate)) return candidate
             // A skip belongs to a local date, including both instances of a repeated wall-clock time.
             // Relative starts are keyed by their wake date, which may differ from their start date.
             val wake = candidate.wakeAt.takeUnless { candidate.settings.mode == AutoStartMode.FIXED }

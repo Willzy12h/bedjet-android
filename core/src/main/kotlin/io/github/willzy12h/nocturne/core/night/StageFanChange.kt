@@ -122,3 +122,26 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
         } catch (e: PlanException) { Preparation.Refused(e.message.orEmpty()) }
     }
 }
+
+/** A reset is one normal, guarded rewrite. The currently applied plan owns the baseline,
+ * including its revised alarm and all timing. Never rebuild the night from the library. */
+fun ActiveNight.restoreStages(current: Int, selected: Int? = null): StageFanChange? {
+    if (isTestRun || trackingManual || temporary != null || pending != null || confidence != Confidence.CONFIRMED ||
+        actualEnd != null || (selected == null && (isNap || isQuickPreset))) return null
+    val programme = applied.plan() ?: return null
+    val rows = programme.steps
+    if (current !in rows.indices) return null
+    val fans = mutableMapOf<Int, Int>()
+    val targets = mutableMapOf<Int, Int>()
+    for (i in current..rows.lastIndex) {
+        if (selected != null && selected != i) continue
+        val source = rows[i].fanSource?.takeIf { it.mode.usesFan } ?: continue
+        fans[i] = (source.fanStep + 1) * 5
+        if (source.mode.usesTemperature) targets[i] = source.temperature
+    }
+    // Earlier drafts could contain a temporary ceiling. A whole-programme reset
+    // removes it, but restoring one step must never alter a different step.
+    val clearLimit = selected == null && programme.quietLimit != null && rows[current].startsAt.isBefore(programme.wake)
+    if (fans.isEmpty() && !clearLimit) return null
+    return StageFanChange(identity, deviceId, current, fans, targets, changeQuiet = 0.takeIf { clearLimit })
+}

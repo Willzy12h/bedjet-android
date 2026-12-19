@@ -240,7 +240,7 @@ object BackupValidator {
         settings.setupFanCheckedDevice?.let { bounded(it, "settings.setupFanCheckedDevice", MAX_ID); if (!SAVED_DEVICE.matches(it)) invalid("settings.setupFanCheckedDevice") }
         if (settings.customPresets.any { it.problem() != null } ||
             settings.customPresets.distinctBy { it.id }.size != settings.customPresets.size) invalid("settings.customPresets")
-        if (NapProgramme.validate(settings.napPreset) != null) invalid("settings.napPreset")
+        if (!NapProgramme.portable(settings.napPreset)) invalid("settings.napPreset")
         if (settings.manualControls.size > ManualControls.MAX_ENTRIES ||
             settings.manualControls.any { !it.valid() } ||
             settings.manualControls.distinctBy { it.device.uppercase(java.util.Locale.ROOT) to it.mode }.size != settings.manualControls.size)

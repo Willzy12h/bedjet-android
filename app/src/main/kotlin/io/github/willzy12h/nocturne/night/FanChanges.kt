@@ -19,6 +19,15 @@ internal class FanChanges(private val graph: Graph) {
         fun check() { if (stop.isCompleted) throw Stopped() }
     }
 
+    internal class Target(val device: String, val mode: Mode, val fanStep: Int, val permit: Permit)
+    private val active = kotlinx.coroutines.flow.MutableStateFlow<Target?>(null)
+    val target: kotlinx.coroutines.flow.StateFlow<Target?> get() = active
+    fun keep(progress: Target) {
+        val signal = stop.get()
+        if (active.value === progress && progress.permit.stop === signal &&
+            stop.compareAndSet(signal, CompletableDeferred())) signal.complete(Unit)
+    }
+
     private val stop = AtomicReference(CompletableDeferred<Unit>())
     fun interrupt() { stop.getAndSet(CompletableDeferred()).complete(Unit) }
     fun capture() = Permit(stop.get())
@@ -99,29 +108,35 @@ internal class FanChanges(private val graph: Graph) {
                     status.remainingSeconds.toLong() in maxOf(1L, expected - 5)..minOf(initial.remainingSeconds.toLong(), expected + 5)
             }
             var lastSend: Long? = null
-            for (point in FanRamp.between(previous, target)) {
-                val now = elapsed()
-                val wait = maxOf(point.atMillis - (now - started), lastSend?.let { it + 180 - now } ?: 0L)
-                if (wait > 0) delay(wait)
-                fun unchanged() {
-                    val current = manual()
-                    if (current.fanStep != previous || current.targetTemperature != initial.targetTemperature || !sameTimer(current))
-                        throw BedJetError.NotConnected()
-                }
-                unchanged()
-                val expected = point.fanStep
-                val accepted = confirm({ report ->
-                    report.mode == mode && report.extra?.programStep == 0 && report.fanStep == expected &&
-                        report.targetTemperature == initial.targetTemperature && sameTimer(report) && timerProof?.invoke(report) != false
-                }) {
-                    controller.setFanGuarded(expected) {
-                        unchanged()
-                        lastSend = elapsed()
+            val progress = Target(device, mode, target, permit)
+            active.value = progress
+            try {
+                for (point in FanRamp.between(previous, target)) {
+                    val now = elapsed()
+                    val wait = maxOf(point.atMillis - (now - started), lastSend?.let { it + 180 - now } ?: 0L)
+                    if (wait > 0) delay(wait)
+                    fun unchanged() {
+                        val current = manual()
+                        if (current.fanStep != previous || current.targetTemperature != initial.targetTemperature || !sameTimer(current))
+                            throw BedJetError.NotConnected()
                     }
+                    unchanged()
+                    val expected = point.fanStep
+                    val accepted = confirm({ report ->
+                        report.mode == mode && report.extra?.programStep == 0 && report.fanStep == expected &&
+                            report.targetTemperature == initial.targetTemperature && sameTimer(report) && timerProof?.invoke(report) != false
+                    }) {
+                        controller.setFanGuarded(expected) {
+                            unchanged()
+                            lastSend = elapsed()
+                        }
+                    }
+                    if (!accepted) throw BedJetError.Timeout()
+                    previous = expected
+                    unchanged()
                 }
-                if (!accepted) throw BedJetError.Timeout()
-                previous = expected
-                unchanged()
+            } finally {
+                active.compareAndSet(progress, null)
             }
         }
     }

@@ -37,7 +37,9 @@ class NightActions(private val graph: Graph) {
     // a tap already taken out of the reconnect queue and waiting for the service or command mutex.
     private val lastStopOrder = AtomicLong()
     private val fanChanges = FanChanges(graph)
+    internal val fanTarget get() = fanChanges.target
     internal fun interruptFanChanges() = fanChanges.interrupt()
+    internal fun keepFan(progress: FanChanges.Target) = fanChanges.keep(progress)
     internal fun recordStopIntent(order: Long = StatusReceiptOrder.next()): Long =
         lastStopOrder.accumulateAndGet(order, ::maxOf)
 
@@ -99,7 +101,7 @@ class NightActions(private val graph: Graph) {
 
     internal data class NapStart(val request: CommandRequest, val preset: NapPreset, val slot: Int,
         val profile: Profile?, val wake: ZonedDateTime?, val alarm: AlarmSource.NextAlarm?, val durationOverride: Int?,
-        val coolMinutes: Int = 0) {
+        val coolMinutes: Int = 0, val sourcePreset: NapPreset = preset) {
         // The BedJet accepts whole minutes; never select a minute later than the reported alarm.
         val programmeWake get() = if (alarm != null) alarm.napWakeMinute() else wake
         val programmePreset: NapPreset
@@ -107,16 +109,19 @@ class NightActions(private val graph: Graph) {
     }
 
     internal fun captureNap(selectedProfile: Profile?, wake: ZonedDateTime? = null, alarm: AlarmSource.NextAlarm? = null,
-        durationOverride: Int? = null, coolMinutes: Int = 0): NapStart {
+        durationOverride: Int? = null, coolMinutes: Int? = null, programme: NapPreset? = null): NapStart {
         require(durationOverride == null || (wake == null && alarm == null))
         val settings = repo.settings.value
-        return NapStart(capture(Command.START_NIGHT, requireIdentity = true), settings.napPreset, settings.workingSlot,
-            selectedProfile.takeIf { settings.napPreset.useProfileOpening }, wake, alarm, durationOverride, coolMinutes)
+        val selected = programme ?: settings.napPreset
+        return NapStart(capture(Command.START_NIGHT, requireIdentity = true), selected, settings.workingSlot,
+            selectedProfile.takeIf { selected.useProfileOpening }, wake, alarm, durationOverride,
+            coolMinutes ?: selected.cooling?.minutes ?: 0, settings.napPreset)
     }
 
     internal fun napStillCurrent(nap: NapStart, at: ZonedDateTime = graph.now()): Boolean {
         val settings = repo.settings.value
-        if (settings.napPreset != nap.preset || settings.workingSlot != nap.slot || settings.deviceId() != nap.request.deviceId) return false
+        if (settings.napPreset != nap.sourcePreset || settings.workingSlot != nap.slot || settings.deviceId() != nap.request.deviceId ||
+            !NapProgramme.canStart(nap.preset)) return false
         if (nap.preset.useProfileOpening && (nap.profile == null || repo.tonightsProfile(at) != nap.profile)) return false
         return nap.alarm?.let { chosen ->
             val current = AlarmSource.describe(context, settings)
@@ -135,7 +140,8 @@ class NightActions(private val graph: Graph) {
             if (ReplacementPolicy.decide(Command.START_NIGHT, repo.activeNight.value).needsConfirmation && !request.replacementConfirmed)
                 return@owned CommandOutcome(OutcomeKind.CONFIRMATION_REQUIRED, text(R.string.runtime_replace_confirmation))
             if (scheduled != null && (request.expected != null || !scheduled.due(graph.now()) ||
-                scheduled.generation != repo.runtime.value.generation || graph.sessions.released.value)) return@owned stale()
+                scheduled.generation != repo.runtime.value.generation || graph.sessions.released.value ||
+                !scheduled.reviewedStarts(graph))) return@owned stale()
             slotBackupsRefusal(nap.slot)?.let { return@owned it }
             connected {
                 if (!napStillCurrent(nap)) return@connected stale()
@@ -154,8 +160,8 @@ class NightActions(private val graph: Graph) {
                     advanceGeneration()
                 }
                 apply(prepared, R.string.nap_started, validate = {
-                    if (!napStillCurrent(nap) || (scheduled != null && (ScheduledNap.pending(graph)?.id != scheduled.id || !scheduled.due(graph.now()) ||
-                        !idle(graph.link.latestSourcedStatus())))) throw PlanException(text(R.string.runtime_stale))
+                    if (!napStillCurrent(nap) || (scheduled != null && (ScheduledNap.pending(graph) != scheduled || !scheduled.due(graph.now()) ||
+                        !scheduled.reviewedStarts(graph) || !idle(graph.link.latestSourcedStatus())))) throw PlanException(text(R.string.runtime_stale))
                 }, afterWrite = {
                     if (scheduled != null) {
                         // prepareForStart removes progress but preserves this exact receipt on both GATT and demo.
@@ -577,16 +583,28 @@ class NightActions(private val graph: Graph) {
             val restore = previous?.restoreFans.orEmpty().toMutableMap()
             for ((i, percent) in values) {
                 val entry = plan.steps[i]
-                if (percent == 0) restore[i] = entry.beforeQuiet ?: entry.restorePercent ?: entry.fanPercent
+                // The compiler above returns the unedited profile. A pause restores
+                // the last reviewed output, including a prior fan edit for tonight.
+                if (percent == 0) restore[i] = previous?.values?.get(i)?.takeIf { it > 0 }
+                    ?: previous?.restoreFans?.get(i) ?: entry.beforeQuiet ?: entry.restorePercent ?: entry.fanPercent
                 else restore.remove(i)
             }
-            val edits = TonightStageFans(signature, previous?.values.orEmpty() + values,
-                previous?.temperatures.orEmpty() + temperatures,
+            val fans = (previous?.values.orEmpty() + values).filter { (i, value) ->
+                val raw = plan.steps[i]
+                value != ((raw.fanSource ?: raw.step).fanStep + 1) * 5
+            }
+            val targets = (previous?.temperatures.orEmpty() + temperatures).filter { (i, value) ->
+                val raw = plan.steps[i]
+                value != (raw.fanSource ?: raw.step).temperature
+            }
+            val edits = TonightStageFans(signature, fans, targets,
                 (changeQuiet ?: previous?.quietLimit)?.takeIf { it > 0 }, restore, plan.wake.toString(),
                 settings.manualNightDate(plan.start).toString())
             try { edits.applyTo(plan, profile, settings) }
             catch (e: PlanException) { return@owned CommandOutcome(OutcomeKind.REFUSED, e.message.orEmpty()) }
-            repo.updateSettings { it.copy(tonightStageFans = edits) }
+            repo.updateSettings { it.copy(tonightStageFans = edits.takeUnless {
+                it.values.isEmpty() && it.temperatures.isEmpty() && it.quietLimit == null
+            }) }
             // A local draft is already shown on the chart. Preserve refusal, failure and device notices.
             local(R.string.stage_fan_saved).copy(origin = CommandOrigin.SETTINGS)
         }
@@ -2416,10 +2434,15 @@ class NightActions(private val graph: Graph) {
             advanceGeneration()
             // Saved only once the BedJet runs the rewrite, so a failed or uncertain one never shows the new time as
             // tonight's while the night keeps the old one.
-            apply(prepared, R.string.runtime_reapplied).also { result ->
-                if (result.kind == OutcomeKind.CONFIRMED)
-                    repo.updateSettings { if (wake == null) it.clearWakeOverride() else it.setWakeOverride(wake, graph.now()) }
-            }
+            val result = apply(prepared, R.string.runtime_reapplied)
+            if (result.kind != OutcomeKind.CONFIRMED) return@connected result
+            repo.updateSettings { if (wake == null) it.clearWakeOverride() else it.setWakeOverride(wake, graph.now()) }
+            // Tonight already shows the confirmed time. Keep notices on other tabs and for
+            // temporary changes, clearing an override or anything other than a successful move.
+            if (wake != null && n.temporary == null && prepared is Preparation.Ready &&
+                prepared.change.intended.wakeAt != n.wakeAt)
+                result.copy(shownOnTonight = prepared.change.intended.identity)
+            else result
         }
     }
     private suspend fun completeWakeSourceChange() {
@@ -2588,7 +2611,8 @@ class NightActions(private val graph: Graph) {
         }
     }
     /** A reviewed runtime keeps its target/night through both dialogues and rechecks the live mode's limit. */
-    suspend fun remoteDuration(label: String, request: CommandRequest, finishAt: java.time.Instant? = null): CommandOutcome =
+    suspend fun remoteDuration(label: String, request: CommandRequest, finishAt: java.time.Instant? = null,
+        rememberEdits: Boolean = true): CommandOutcome =
         owned(label, request.deviceId, MIN_BUDGET_MS, origin = request.origin) {
             if (request.expected != repo.activeNight.value?.identity) return@owned stale()
             val selected = request.actionPreset ?: return@owned refused(R.string.remote_custom_invalid)
@@ -2626,7 +2650,7 @@ class NightActions(private val graph: Graph) {
                     // Only deliberate, confirmed relative timers on a manual run are reusable.
                     // Absolute finishes, replacements and demo actions never seed a future start.
                     val device = request.deviceId
-                    if (outcome.kind == OutcomeKind.CONFIRMED && finishAt == null && !leaveProgramme &&
+                    if (rememberEdits && outcome.kind == OutcomeKind.CONFIRMED && finishAt == null && !leaveProgramme &&
                         current.extra?.programStep == 0 && graph.link.latestStatusFrom(device)?.let {
                             it.mode == preset.mode && it.extra?.programStep == 0
                         } == true &&
@@ -2665,7 +2689,11 @@ class NightActions(private val graph: Graph) {
             expectedMode = if (idleCool != null || afterOff != null) Mode.STANDBY else null,
             admitChange = {
                 reviewed = recalled()
-                !reconnectSuperseded(selectionOrder) && afterOff?.invoke(false) != false && reviewed?.needsReview != true
+                // A one-off Cool draft was checked with QuickDefaults above. Only saved
+                // controls require a physical BLE address, which the simulator never has.
+                val demoDraft = idleCool != null && repo.settings.value.demoMode && DeviceId.isDemo(request.deviceId)
+                !reconnectSuperseded(selectionOrder) && afterOff?.invoke(false) != false &&
+                    (demoDraft || reviewed?.needsReview != true)
             },
             confirms = { it.mode == mode && (request.expected == null || it.extra?.programStep == 0) &&
                 (appliedTemperature == null || it.targetTemperature == appliedTemperature) &&
@@ -2743,13 +2771,15 @@ class NightActions(private val graph: Graph) {
         }
     }
 
-    suspend fun adjustRemoteControl(label: String, request: CommandRequest, mode: Mode,
-        temperature: Int?, fanStep: Int?): CommandOutcome {
+    internal suspend fun adjustRemoteControl(label: String, request: CommandRequest, mode: Mode,
+        temperature: Int?, fanStep: Int?, rememberEdits: Boolean = true, gesture: RemoteGesture? = null): CommandOutcome {
         val device = request.deviceId ?: return refused(R.string.remote_custom_changed)
         return remote(label, affectsProgramme = true, target = device, expected = request.expected,
             expectedMode = mode, confirms = { it.mode == mode && (temperature == null || it.targetTemperature == temperature) &&
                 (fanStep == null || it.fanStep == fanStep) },
-            remember = ManualControls(device, mode, temperature, fanStep), announceConfirmation = false) { controller ->
+            remember = ManualControls(device, mode, temperature, fanStep).takeIf { rememberEdits },
+            admitChange = { gesture == null || gesture.device == device && gesture.report.mode == mode && gesture.valid(graph) },
+            announceConfirmation = false) { controller ->
             temperature?.let { controller.setTemperature(it) }
             fanStep?.let { adjustFan(controller, mode, it) }
         }

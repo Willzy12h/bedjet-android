@@ -61,7 +61,10 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
         }
         val replacement = stringResource(if (fixedProgramme) R.string.bedside_replace_run else R.string.guard_running_waking, name, what)
         var minutes by remember(captured) { mutableIntStateOf(temporary?.preset?.minutes ?: 1) }
-        val request = temporary?.forMinutes(minutes)
+        var targets by remember(captured) { mutableStateOf(temporary?.preset) }
+        val request = temporary?.forMinutes(minutes)?.let { original ->
+            original.copy(actionPreset = targets?.copy(minutes = minutes))
+        }
         val preview = remember(request, night, model.now()) { request?.let(model.graph.actions::previewTemporary) }
         var useTemporary by remember(captured) { mutableStateOf(preview?.plan != null) }
         val endingRefusal = if (useTemporary) null else temporary?.let { temporaryEndRefusal(context, it) }
@@ -80,6 +83,9 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
                     FilterChip(!useTemporary, { useTemporary = false }, label = { Text(stringResource(R.string.temporary_end_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
                     if (useTemporary) {
                         Text(stringResource(R.string.temporary_running, name))
+                        if (temporary.endPreset == null) targets?.let { value ->
+                            TemporaryTargets(value, running.profile?.limits, settings.fahrenheit) { targets = it }
+                        }
                         temporaryDetails(context, request!!, preview!!, settings.fahrenheit).forEach { Text(it) }
                         Text(stringResource(R.string.temporary_duration, durationText(minutes)))
                         if (temporary.maximumMinutes > 1) NocturneSlider(minutes.toFloat().coerceIn(1f, temporary.maximumMinutes.toFloat()),

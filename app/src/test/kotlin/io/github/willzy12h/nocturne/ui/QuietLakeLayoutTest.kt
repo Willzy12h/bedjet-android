@@ -110,6 +110,7 @@ abstract class QuietLakeLayout(private val width: Int, private val scale: Float,
         assertEquals(before, graph.getUnclippedBoundsInRoot().top)
         tag("night-timeline").assertExists()
         ui.capture("expanded-$width-${compose.activity.resources.configuration.screenHeightDp}-$scale")
+        tag("programme-close").performClick()
         target(tag("last-night").performScrollTo())
         compose.onAllNodesWithTag("tonight-pinned").fetchSemanticsNodes().singleOrNull()?.let { pin ->
             val viewport = tag("tonight-content").fetchSemanticsNode().boundsInRoot
@@ -182,6 +183,50 @@ class QuietLakeMorningTest {
         assertNull(graph.repository.activeNight.value)
     }
 
+    @Test fun weeklySummaryExpandsToTheChosenRangeWithoutLosingOlderNights() {
+        val c = ui.compose
+        val graph = ui.graph
+        c.runOnIdle {
+            runBlocking {
+                for (age in listOf(1L, 2L, 3L, 8L, 21L, 31L)) {
+                    val end = graph.now().minusDays(age).minusHours(1)
+                    val name = if (age == 1L) "Recorded yesterday" else "Recorded $age days ago"
+                    graph.repository.addRecord(NightRecord("record-$age", "profile", name,
+                        end.minusHours(8).toString(), end.toString(), false,
+                        events = listOf(HistoryEvent(end.toString(), EventKind.ENDED, "Ended")), deviceId = "demo"))
+                }
+            }
+        }
+        fun tap(name: String) {
+            c.onNodeWithTag(name).performScrollTo().performClick()
+            ui.renderPendingFrames()
+        }
+        ui.renderPendingFrames()
+        tap("weekly-recap-toggle")
+        c.onNodeWithTag("week-range-7").assertIsSelected()
+        c.onNodeWithTag("week-session-2").assertExists()
+        c.onNodeWithTag("week-session-3").assertDoesNotExist()
+        tap("week-sessions-all")
+        c.onNodeWithTag("week-session-3").assertExists()
+        // DemoSleep supplies a tracker night on every date, including dates
+        // without a BedJet report. Count the dates, not just the seeded records.
+        c.onNodeWithTag("week-session-6").assertTextContains("16 Oct", substring = true)
+        c.onNodeWithTag("week-session-7").assertDoesNotExist()
+        for (days in listOf(14, 30, 7)) {
+            tap("week-range-$days")
+            c.onNodeWithTag("week-range-$days").assertIsSelected()
+            c.onNodeWithTag("week-session-3").assertDoesNotExist()
+            ui.capture("recap-$days")
+            tap("week-sessions-all")
+            val oldest = graph.now().minusDays(days.toLong() - 1).format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))
+            c.onNodeWithTag("week-session-${days - 1}").assertTextContains(oldest, substring = true)
+            c.onNodeWithTag("week-session-$days").assertDoesNotExist()
+        }
+        tap("weekly-recap-toggle")
+        c.onNodeWithTag("week-session-0").assertDoesNotExist()
+        assertNull(graph.repository.activeNight.value)
+    }
+
     @Test fun recapAndHistoryHaveIndependentTargetsAndNeitherCoversNap() {
         ui.renderPendingFrames()
         val recap = ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap))
@@ -195,7 +240,9 @@ class QuietLakeMorningTest {
         ui.checkControl(history, "History in the morning").assertHasClickAction()
         val a = recap.getUnclippedBoundsInRoot()
         assertTrue(nap.getUnclippedBoundsInRoot().bottom < a.top)
-        assertTrue(a.bottom < history.getUnclippedBoundsInRoot().top)
+        val b = history.getUnclippedBoundsInRoot()
+        assertTrue("History and recap targets are separate", a.bottom < b.top || a.right < b.left)
+        assertTrue(nap.getUnclippedBoundsInRoot().bottom < b.top)
         recap.performScrollTo().performTouchInput { click() }
         ui.compose.onNodeWithTag("morning-hero").assertExists()
         assertNull(ui.graph.repository.activeNight.value)

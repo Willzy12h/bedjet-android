@@ -57,6 +57,7 @@ object Format {
         time.plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
 
     fun alarmClock(time: ZonedDateTime): String = clock(alarmDisplayTime(time))
+    fun exactAlarmClock(time: ZonedDateTime): String = format(if (twentyFourHour) "HH:mm:ss" else "h:mm:ss a").format(time)
     fun alarmDayClock(time: ZonedDateTime): String = dayClock(alarmDisplayTime(time))
 
     /** The time with its UTC offset, where the zone matters: "07:00 +01:00". */

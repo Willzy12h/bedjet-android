@@ -51,7 +51,6 @@
     <string name="quiet_check_before_another">Check the BedJet before starting another programme.</string>
     <string name="quiet_planned">Planned</string>
     <string name="quiet_running_scope">Current night</string>
-    <string name="lake_paused">Paused</string>
     <string name="lake_fixed_temp">Fixed at %1$s</string>
     <string name="lake_mode_set">Set by %1$s</string>
     <string name="lake_finish">End</string>

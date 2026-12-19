@@ -30,7 +30,7 @@ class LegacyTurboDisplayTest {
         assertEquals(86, compiled.first().temperature)
         assertEquals(30, compiled.sumOf { it.durationMinutes })
         var draft: Profile = profile
-        for ((fahrenheit, expected) in listOf(false to "43°C", true to "109°F")) {
+        for ((fahrenheit, expected) in listOf(false to "43°C", true to "109.4°F")) {
             ui.compose.runOnUiThread { runBlocking { ui.graph.repository.updateSettings { it.copy(fahrenheit = fahrenheit) } } }
             ui.compose.runOnUiThread { ui.compose.activity.setContent {
                 NocturneTheme(ui.graph.repository.settings.collectAsState().value, ui.graph.now()) {

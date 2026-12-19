@@ -29,8 +29,8 @@ internal fun LakeDisclosure(open: Boolean, body: @Composable () -> Unit) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) { body() }
     }
     if (rememberMotionAllowed()) AnimatedVisibility(open,
-        enter = expandVertically(tween(200), expandFrom = Alignment.Top) + fadeIn(tween(150)),
-        exit = shrinkVertically(tween(170), shrinkTowards = Alignment.Top) + fadeOut(tween(130))) { Content() }
+        enter = fadeIn(tween(85)),
+        exit = androidx.compose.animation.ExitTransition.None) { Content() }
     else if (open) Content()
 }
 

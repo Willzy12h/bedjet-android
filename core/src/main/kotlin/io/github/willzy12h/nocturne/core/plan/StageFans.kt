@@ -54,7 +54,7 @@ data class TonightStageFans(val signature: String, val values: Map<Int, Int>,
     fun applyTo(plan: Plan, profile: Profile, settings: Settings): Plan {
         if (!appliesTo(plan, profile, settings)) return plan
         return plan.copy(steps = plan.steps.mapIndexed { i, entry ->
-            val updated = entry.withoutQuiet().withStageValues(values[i], temperatures[i], profile.limits, planning = true)
+            val updated = entry.withoutQuiet().withStageValues(values[i], temperatures[i], profile.limits)
             val restore = restoreFans[i]
             if (updated.skippedControls != null && restore != null && restore in profile.limits.minFan..profile.limits.maxFan &&
                 restore in 5..100 && restore % 5 == 0) {
@@ -70,7 +70,7 @@ fun PlannedStep.withFan(percent: Int, limits: ProfileLimits): PlannedStep = with
 
 /** Keep the planning fingerprint anchored to the unedited source. In a running programme
  * the last applied setpoint must survive a fan-only pause and subsequent unpause. */
-fun PlannedStep.withStageValues(fan: Int?, target: Int?, limits: ProfileLimits, planning: Boolean = false): PlannedStep {
+fun PlannedStep.withStageValues(fan: Int?, target: Int?, limits: ProfileLimits): PlannedStep {
     if (fan == null && target == null) return this
     val percent = fan ?: if (step.mode.usesFan) 5 * (step.fanStep + 1) else 0
     val source = fanSource ?: step
@@ -86,8 +86,10 @@ fun PlannedStep.withStageValues(fan: Int?, target: Int?, limits: ProfileLimits, 
         else step.copy(mode = source.mode, temperature = temperature, fanStep = percent / 5 - 1)
     if (minutes > changed.longestMinutes || !changed.fitsUnitLimits)
         throw PlanException("This step is too long for that fan speed.")
-    val restorable = if (planning) source else source.copy(temperature = temperature)
-    if (!restorable.fitsUnitLimits) throw PlanException("This temperature would exceed the step limits.")
-    return copy(step = changed, fanSource = restorable, beforeQuiet = null,
+    // Keep the original controls separate from the most recent non-zero setting.
+    // Reverting a temperature must not revert timing or a previous alarm change.
+    val unchanged = changed.mode == source.mode && changed.temperature == source.temperature && changed.fanStep == source.fanStep
+    if (!source.fitsUnitLimits) throw PlanException("This temperature would exceed the step limits.")
+    return copy(step = changed, fanSource = source.takeUnless { unchanged }, beforeQuiet = null,
         skippedControls = if (percent == 0) previous.copy(temperature = temperature) else null)
 }

@@ -51,7 +51,9 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
             val label = "${profile.name}, $width dp, $scale, $n steps"
             val graph = tag("night-bar")
             if (scale > 1f) graph.performScrollTo()
-            val captions = c.onAllNodesWithText("Height shows fan speed", substring = true, useUnmergedTree = true)
+            val caption = ui.compose.activity.resources.getQuantityString(
+                io.github.willzy12h.nocturne.R.plurals.stage_chart_caption, n, n)
+            val captions = c.onAllNodes(hasText(caption) or hasContentDescription(caption), useUnmergedTree = true)
                 .fetchSemanticsNodes().size
             val range = tag("tonight-content").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             val visual = c.onAllNodesWithTag("tonight-stage-values").fetchSemanticsNodes().isNotEmpty()

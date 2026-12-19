@@ -94,7 +94,17 @@ object PlanCompiler {
             }.coerceAtMost(Limits.TURBO_MINUTES)
         val compiled = compileRemaining(profile.copy(start = remainingStart,
             middle = continuedMiddle(profile, original, at)), now, newWake, left)
-        return compiled.carryEdits(plan, at, profile.limits)
+        // The write guard needs strictly more than ten minutes for a clock anchor.
+        // At the exact boundary use a duration, just as for a shorter remaining middle.
+        val timed = compiled.steps.indexOfFirst { it.step.endsAtClockTime }
+        val ready = if (timed >= 0 && !now.isBefore(compiled.steps[timed].endsAt.minusMinutes(MIN_CLOCK_TIME_STEP.toLong()))) {
+            compiled.copy(steps = compiled.steps.mapIndexed { index, row ->
+                if (index != timed) row else row.copy(step = row.step.copy(hours = row.minutes / 60,
+                    minutes = row.minutes % 60, endsAtClockTime = false))
+            })
+        } else compiled
+        return ready.carryEdits(plan, at, profile.limits,
+            fanRuns = profile.middle.quietFan != null && profile.middle.tempStart == profile.middle.tempEnd)
     }
 
     /**

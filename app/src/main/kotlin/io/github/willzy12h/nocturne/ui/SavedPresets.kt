@@ -72,7 +72,7 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
             }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
                 Text(stringResource(R.string.quick_sequence_new))
             }
-        } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+        } else BoxWithConstraints(Modifier.fillMaxWidth().testTag("remote-preset-rail")) {
             val slot = ((maxWidth - 16.dp) / 3).coerceIn(100.dp, 138.dp)
             val small = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 820
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -80,7 +80,7 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
                 settings.customPresets.forEach { preset ->
                     val mode = preset.steps.firstOrNull()?.mode
                     val ink = tokens.modeTileInk(mode)
-                    Column(Modifier.widthIn(min = slot, max = 210.dp).heightIn(min = if (small) 58.dp else 67.dp)
+                    Column(Modifier.width(slot).heightIn(min = if (small) 58.dp else 67.dp)
                         .modeTileSurface(tokens, ink, false, RoundedCornerShape(16.dp))
                         .nocturneFocusRing(16.dp, inside = true).testTag("rail-preset-${preset.id}")
                         .clickable(role = Role.Button) { reviewId = preset.id; open = true }.padding(horizontal = 5.dp, vertical = 7.dp),
@@ -96,12 +96,14 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
         }
     }
     if (!open) return
+    var confirmation by remember(settings.deviceId()) { mutableIntStateOf(0) }
+    val onSaved: () -> Unit = { confirmation++ }
     val draft = initial
     if (draft != null) {
         val original = remember(draft) { decodeQuickPreset(draft) }
         val existing = rememberSaveable(draft) { settings.customPresets.any { it.id == original.id } }
         CustomPresetEditor(draft, existing, settings.fahrenheit, onSave = { preset ->
-            model.updateSettings { saved ->
+            model.saveWithReceipt(onSaved) { saved ->
                 val list = if (existing) saved.customPresets.map { if (it == original) preset else it } else saved.customPresets + preset
                 saved.copy(customPresets = list)
             }
@@ -127,8 +129,11 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
     ModalBottomSheet(onDismissRequest = { open = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val reviewed = reviewId
-            Text(stringResource(if (reviewed == null) R.string.quick_sequences else R.string.widget_review_title),
-                Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(stringResource(if (reviewed == null) R.string.quick_sequences else R.string.widget_review_title),
+                    Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                ConfirmationMark(confirmation, "preset-saved", saved = true)
+            }
             if (reviewed == null) {
                 Text(stringResource(R.string.quick_sequence_mine), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 NocturneOutlinedButton({ initial = QuickPreset(UUID.randomUUID().toString(), "", listOf(QuickPreset.defaultStep(Mode.COOL))).encoded() }) {
@@ -180,13 +185,17 @@ internal fun SavedPresets(model: AppViewModel, settings: Settings, seen: DeviceS
                 QuickPresets(model, builtInGuard, sending, onEdit = { editingDefaults = !editingDefaults },
                     onEditPreset = { editMode = it }, onEditBoost = { editBoost = true },
                     title = stringResource(R.string.quick_sequence_built_in))
-                if (editingDefaults) QuickDefaultsSection(model, settings)
+                if (editingDefaults) CompositionLocalProvider(LocalSettingSaved provides onSaved) {
+                    QuickDefaultsSection(model, settings)
+                }
             }
             NocturneTextButton({ open = false }, Modifier.testTag("saved-presets-close")) { Text(stringResource(R.string.remote_close)) }
         }
     }
-    editMode?.let { QuickPresetEditor(model, settings, QuickDefaults.resolve(settings, it)) { editMode = null } }
-    if (editBoost) BoostEditor(model, settings) { editBoost = false }
+    CompositionLocalProvider(LocalSettingSaved provides onSaved) {
+        editMode?.let { QuickPresetEditor(model, settings, QuickDefaults.resolve(settings, it)) { editMode = null } }
+        if (editBoost) BoostEditor(model, settings) { editBoost = false }
+    }
 
 }
 

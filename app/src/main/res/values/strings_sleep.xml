@@ -84,7 +84,10 @@
         <item quantity="other">Compared with your %1$d-session average</item>
     </plurals>
     <string name="sleep_compare_none">Each stage needs readings on this night and at least two earlier nights.</string>
-    <string name="sleep_comparison_sample">%1$s · %2$d nights</string>
+    <plurals name="sleep_comparison_sample">
+        <item quantity="one">%1$s · %2$d night</item>
+        <item quantity="other">%1$s · %2$d nights</item>
+    </plurals>
     <string name="sleep_compare_footer">The line shows your average for nights that recorded this stage.</string>
     <string name="sleep_compare_more">+%1$s</string>
     <string name="sleep_compare_less">−%1$s</string>

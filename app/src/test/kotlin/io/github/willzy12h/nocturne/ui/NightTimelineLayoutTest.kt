@@ -109,8 +109,9 @@ class NightTimelineLayoutTest {
             listOf("22:30" to "22:30", "Wake 06:30" to "06:30", "06:45" to "06:45")
         }
         for ((text, clock) in clockLabels) {
-            // Daylight also has a start tile; the plan-card label follows it in the real screen.
-            val matches = compose.onAllNodesWithText(text, useUnmergedTree = true)
+            // The same time can be on Tonight behind the scrollable Details window.
+            val matches = compose.onAllNodes(hasText(text) and hasAnyAncestor(hasTestTag("programme-details")),
+                useUnmergedTree = true)
             val node = matches[matches.fetchSemanticsNodes().lastIndex]
             node.performScrollTo().assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
@@ -134,7 +135,7 @@ class NightTimelineLayoutTest {
             assertFalse("$label must not be ellipsised", layout.isLineEllipsized(line))
             assertTrue("$label must fit its measured width", layout.getLineRight(line) <= layout.size.width + 1f)
             val bounds = node.fetchSemanticsNode().boundsInRoot
-            val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val root = compose.onNodeWithTag("programme-details").fetchSemanticsNode().boundsInRoot
             assertTrue("$label must not be clipped horizontally by its parent", bounds.width >= layout.size.width - 1f)
             assertTrue("$label must not be clipped vertically by its parent", bounds.height >= layout.size.height - 1f)
             assertTrue("$label must stay on screen", bounds.left >= root.left && bounds.right <= root.right)

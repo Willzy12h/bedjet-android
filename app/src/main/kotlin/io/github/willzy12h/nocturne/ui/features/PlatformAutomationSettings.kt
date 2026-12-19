@@ -46,6 +46,9 @@ import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.platform.*
 import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.TimeRow
+import io.github.willzy12h.nocturne.night.AutoStartEdit
+import io.github.willzy12h.nocturne.night.saveAutomaticSchedule
+import io.github.willzy12h.nocturne.ui.NapOverlapReview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
@@ -76,26 +79,27 @@ import kotlin.math.roundToInt
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val plan = remember(saved, profiles, resume, automation.claims, automation.skippedStarts) { AutoStartSchedule.nextScheduled(graph) }
-    fun save(expected: AutoStartSettings? = null, expectedTarget: String? = null, transform: (AutoStartSettings) -> AutoStartSettings) {
+    val revision by graph.napRevision.collectAsStateWithLifecycle()
+    val plan = remember(saved, profiles, resume, automation.claims, automation.skippedStarts, revision) { AutoStartSchedule.nextScheduled(graph) }
+    var review by remember(saved.targetDevice) { mutableStateOf<AutoStartEdit.Review?>(null) }
+    fun save(expected: AutoStartSettings? = null, expectedTarget: String? = null, approved: AutoStartEdit.Review? = null,
+        transform: (AutoStartSettings) -> AutoStartSettings) {
         scope.launch {
-            var rejected = false
             try {
-                graph.repository.updateSettings { current ->
-                    val before = AutoStartSchedule.settings(graph)
-                    if (current.demoMode || (expected != null && (before != expected || current.targetDevice != expectedTarget))) {
-                        rejected = true; current
-                    } else {
-                        val next = transform(before)
-                        if (next.validationErrors().isNotEmpty() || (next.enabled && graph.repository.profile(next.profileId!!) == null)) {
-                            rejected = true; current
-                        } else current.copy(platform = current.platform.copy(autoStart = next, chargerAutoStart = false, chargerDevice = null))
-                    }
+                when (val result = saveAutomaticSchedule(graph, expected, expectedTarget, approved, transform)) {
+                    AutoStartEdit.Changed -> message = context.getString(R.string.auto_start_review_settings)
+                    AutoStartEdit.Applied -> message = null
+                    is AutoStartEdit.Review -> review = result
                 }
-                if (rejected) message = context.getString(R.string.auto_start_review_settings)
-                else { message = null; ChargerJobs.sync(graph) }
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) { message = context.getString(R.string.feature_saving_failed) }
+        }
+    }
+    review?.let { checked ->
+        NapOverlapReview(java.time.ZonedDateTime.parse(checked.booking.start), checked.booking.off,
+            checked.overlaps, savingAuto = true, dismiss = { review = null }) {
+            review = null
+            save(checked.prior, checked.booking.device, checked) { checked.updated }
         }
     }
     fun enable(expected: AutoStartSettings, target: String?) {

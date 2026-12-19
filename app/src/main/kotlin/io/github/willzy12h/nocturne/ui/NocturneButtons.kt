@@ -26,7 +26,11 @@ fun NocturneTextButton(
     elevation: ButtonElevation? = null, border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
     interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.TextButton(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+) {
+    val source = interactionSource ?: androidx.compose.runtime.remember { MutableInteractionSource() }
+    androidx.compose.material3.TextButton(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp).pressLight(source, shape),
+        enabled, shape, colors, elevation, border, contentPadding, source, content)
+}
 
 @Composable
 fun NocturneOutlinedButton(
@@ -36,7 +40,11 @@ fun NocturneOutlinedButton(
     elevation: ButtonElevation? = null, border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.OutlinedButton(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp), enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+) {
+    val source = interactionSource ?: androidx.compose.runtime.remember { MutableInteractionSource() }
+    androidx.compose.material3.OutlinedButton(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp).pressLight(source, shape),
+        enabled, shape, colors, elevation, border, contentPadding, source, content)
+}
 
 /** Primary actions use the selected palette's accessible label treatment. */
 @Composable
@@ -46,8 +54,12 @@ fun NocturneButton(
     elevation: ButtonElevation? = ButtonDefaults.buttonElevation(), border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit,
-) = androidx.compose.material3.Button(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp), enabled, shape, colors, elevation, border, contentPadding, interactionSource) {
-    val label = MaterialTheme.typography.labelLarge
-    // Overcast's white-on-blue action needs a large, bold label to meet the contrast requirement.
-    ProvideTextStyle(if (paletteTokens.dark) label else label.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)) { content() }
+) {
+    val source = interactionSource ?: androidx.compose.runtime.remember { MutableInteractionSource() }
+    androidx.compose.material3.Button(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp).pressLight(source, shape),
+        enabled, shape, colors, elevation, border, contentPadding, source) {
+        val label = MaterialTheme.typography.labelLarge
+        // Overcast's white-on-blue action needs a large, bold label to meet the contrast requirement.
+        ProvideTextStyle(if (paletteTokens.dark) label else label.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)) { content() }
+    }
 }

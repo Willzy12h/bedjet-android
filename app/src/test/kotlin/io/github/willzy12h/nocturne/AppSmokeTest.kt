@@ -2,6 +2,7 @@ package io.github.willzy12h.nocturne
 
 import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.openRemote
+import io.github.willzy12h.nocturne.ui.openTonightDetail
 import io.github.willzy12h.nocturne.ui.navTab
 import io.github.willzy12h.nocturne.ui.openSettingsPage
 
@@ -205,9 +206,10 @@ class AppSmokeTest {
         compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(planned))
         compose.onNodeWithTag("tonight-fixed-wake").performScrollTo().assertIsDisplayed().assertHasNoClickAction()
             .assert(hasAnyDescendant(hasText(s(R.string.quiet_planned))))
-        // The plan footer now owns the wake's origin, separate from the live status.
-        compose.onNodeWithTag("tonight-card")
-            .assert(hasAnyDescendant(hasText(s(R.string.gpt12_wake_profile_fallback), substring = true)))
+        // The planned origin is in Details, independent of the unconfirmed live report.
+        compose.openTonightDetail()
+        compose.onNodeWithTag("programme-wake-source").assertTextEquals(s(R.string.gpt12_wake_profile_fallback))
+        compose.onNodeWithTag("programme-close").performClick()
         compose.onNodeWithText("Waking you at").assertDoesNotExist()
         assertTrue(compose.onAllNodes(hasText("Now:", substring = true)).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("night-active-phase").assertDoesNotExist()
@@ -226,7 +228,9 @@ class AppSmokeTest {
     fun stoppedNightOffersIdleResumeUntilItExpires() {
         compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
+        compose.openTonightDetail()
         compose.onNodeWithText("Stop tracking").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("programme-close").performClick()
         runBlocking { graph.actions.execute(graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.STOP_TRACKING)) }
         assertNotNull(graph.repository.runtime.value.resumeOffer)
         compose.waitUntil(5_000) {
@@ -247,6 +251,7 @@ class AppSmokeTest {
         runBlocking { graph.actions.execute(graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.START_NIGHT,
             requireIdentity = true).copy(replacementConfirmed = true)) }
         assertNotNull(graph.repository.runtime.value.resumeOffer)
+        compose.openTonightDetail()
         compose.waitUntil(5_000) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
             compose.onAllNodes(hasText(s(R.string.recovery_resume_previous))).fetchSemanticsNodes().isNotEmpty()

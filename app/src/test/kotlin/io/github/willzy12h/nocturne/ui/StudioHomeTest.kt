@@ -68,29 +68,47 @@ abstract class StudioHome(private val width: Int) {
         org.junit.Assert.assertEquals(status, graph.link.status.value)
         org.junit.Assert.assertEquals(before, repo.settings.value)
         val request = graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.COOL, requireIdentity = true)
+        ui.capture("$width-reviewed-cool")
         tap("remote-start-cool")
-        ui.waitUntil { graph.link.status.value?.mode == Mode.COOL && !ui.model.busy.value }
+        try {
+            ui.waitUntil { graph.link.status.value?.mode == Mode.COOL && !ui.model.busy.value }
+        } catch (failure: AssertionError) {
+            ui.capture("$width-unconfirmed-cool")
+            throw AssertionError("Cool not confirmed from the reviewed draft. Mode=" + graph.link.status.value?.mode +
+                ", busy=" + ui.model.busy.value + ", command=" + graph.actions.busy.value, failure)
+        }
         val report = requireNotNull(graph.link.status.value)
         org.junit.Assert.assertEquals(44, report.targetTemperature)
         org.junit.Assert.assertEquals(45, report.fanPercent)
         org.junit.Assert.assertTrue(report.remainingSeconds in 3595..3600)
         c.onNodeWithTag("remote-mode-COOL").assertIsSelected()
         c.onNodeWithTag("draft-cool-temperature").assertDoesNotExist()
-        ui.checkControl(c.onNodeWithTag("rail-preset-sample-2"), "Last active preset", scroll = false)
+        // The timer and comparison now precede the preset rail. Check the full controls,
+        // including the third preset, inside the actual scroll viewport.
+        ui.checkControl(c.onNodeWithTag("remote-change-timer"), "Run time remaining")
+        ui.checkControl(c.onNodeWithTag("remote-compare-cool"), "Compare with draft")
+        ui.checkControl(c.onNodeWithTag("remote-bedside"), "Bedside view")
+        c.onNodeWithTag("remote-preset-rail").performScrollTo()
+        ui.checkControl(c.onNodeWithTag("rail-preset-sample-2"), "Last active preset")
         ui.capture("$width-cool-draft-applied")
         tap("remote-timer")
         c.onNodeWithTag("mode-timer-dialog").assertIsDisplayed()
+        fun assertUnchanged() {
+            // The simulated air temperature can reach its target during the review.
+            val live = requireNotNull(graph.link.status.value)
+            org.junit.Assert.assertEquals(report.copy(actualTemperature = live.actualTemperature), live)
+        }
         tap("timer-30")
         ui.capture("$width-active-timer")
-        org.junit.Assert.assertEquals(report, graph.link.status.value)
+        assertUnchanged()
         tap("timer-cancel")
-        org.junit.Assert.assertEquals(report, graph.link.status.value)
+        assertUnchanged()
         val stale = runBlocking {
             graph.actions.selectRemoteMode("Cool", request, Mode.COOL,
                 io.github.willzy12h.nocturne.core.store.ActionPreset(Mode.COOL, 48, 60, 90))
         }
         org.junit.Assert.assertEquals(io.github.willzy12h.nocturne.night.OutcomeKind.REFUSED, stale.kind)
-        org.junit.Assert.assertEquals(report, graph.link.status.value)
+        assertUnchanged()
         tap("remote-mode-STANDBY")
         ui.waitUntil { graph.link.status.value?.mode == Mode.STANDBY && !ui.model.busy.value }
         org.junit.Assert.assertEquals(before.manualControls, repo.settings.value.manualControls)
@@ -176,7 +194,12 @@ abstract class StudioHome(private val width: Int) {
         seedPresets()
         ui.tab("Remote")
         val before = graph.link.status.value
-        ui.checkControl(c.onNodeWithTag("rail-preset-sample-2"), "Last idle preset", scroll = false)
+        ui.checkControl(c.onNodeWithTag("remote-start-cool"), "Start Cool", scroll = false)
+        ui.checkControl(c.onNodeWithTag("draft-cool-fan"), "Draft fan", scroll = false)
+        ui.checkControl(c.onNodeWithTag("draft-cool-duration"), "Draft duration", scroll = false)
+        ui.checkControl(c.onNodeWithTag("remote-bedside"), "Bedside view")
+        c.onNodeWithTag("remote-preset-rail").performScrollTo()
+        ui.checkControl(c.onNodeWithTag("rail-preset-sample-2"), "Last idle preset")
         ui.capture("$width-saved-presets")
         c.onNodeWithTag("rail-preset-sample-0").performScrollTo().performClick()
         c.onNodeWithText(ui.s(R.string.quick_sequence_run, "Cool down")).assertExists()

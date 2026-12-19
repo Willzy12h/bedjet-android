@@ -146,23 +146,25 @@ class PrimaryActionsLayoutTest(look: FixtureLook) {
         ui.tab(ui.s(R.string.tab_remote))
         ui.waitUntil { ui.compose.onAllNodesWithText(ui.s(R.string.remote_run_duration)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("The unit limits 40°C Heat at 30% fan to two hours", 120, graph.link.status.value?.maxRuntimeMinutes)
+        fun timerOption(text: String) = ui.checkControl(ui.compose.onNode(
+            hasClickAction() and hasText(text) and hasAnyAncestor(isDialog())), text).assertHasClickAction()
         withAndWithoutFeedback {
             listOf(R.string.mode_cool, R.string.mode_heat, R.string.mode_long_heat,
                 R.string.mode_turbo, R.string.mode_dry, R.string.mode_off).forEach { ui.control(ui.s(it)) }
             ui.checkControl(ui.compose.onNodeWithTag("remote-boost-details"), "Boost details").assertHasClickAction()
             ui.compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
-            ui.control(ui.s(R.string.minutes_short, 30))
+            timerOption(ui.s(R.string.minutes_short, 30))
             listOf(15, 45).forEach {
                 ui.compose.onAllNodes(hasText(ui.s(R.string.minutes_short, it)) and hasClickAction()).assertCountEquals(0)
             }
-            listOf(1, 2).forEach { ui.control(ui.s(R.string.duration_hours, it)) }
+            listOf(1, 2).forEach { timerOption(ui.s(R.string.duration_hours, it)) }
             listOf(4, 8).forEach {
                 ui.compose.onAllNodes(hasText(ui.s(R.string.duration_hours, it)) and hasClickAction()).assertCountEquals(0)
             }
             ui.compose.onNodeWithTag("timer-cancel").performScrollTo().performClick()
         }
         ui.compose.onNodeWithTag("remote-timer").performScrollTo().assertIsEnabled().performClick()
-        ui.control(ui.s(R.string.minutes_short, 30)).performClick()
+        timerOption(ui.s(R.string.minutes_short, 30)).performClick()
         ui.compose.onNodeWithTag("timer-confirm").performScrollTo().assertIsEnabled().performClick()
         ui.waitUntil {
             val report = graph.link.latestSourcedStatus()?.status

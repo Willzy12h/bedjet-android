@@ -61,7 +61,8 @@ class TonightMorningRecapLayoutTest {
 
     @Test fun thePlanAndStartPrecedeTheRecapAndItsChoiceIsRemembered() {
         val plan = ui.compose.onNodeWithTag("tonight-card")
-        val start = ui.compose.onNode(hasText(ui.s(R.string.tonight_start_now)) and hasClickAction())
+        val start = ui.compose.onNodeWithTag("tonight-start")
+        start.assert(hasText(ui.s(R.string.tonight_start_now)) and hasClickAction())
         val show = ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap))
         val hide = ui.compose.onNodeWithText(ui.s(R.string.midnight_hide_recap))
         val recap = ui.compose.onNodeWithTag("morning-hero")

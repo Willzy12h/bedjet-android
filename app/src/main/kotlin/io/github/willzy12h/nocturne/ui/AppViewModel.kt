@@ -205,6 +205,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             else io.github.willzy12h.nocturne.core.store.BugTrace.Event.READING_STALE)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), false)
 
+    // The preference is scoped to the observed manual run and follows that run across tabs.
+    private val once = MutableStateFlow<Pair<String, io.github.willzy12h.nocturne.core.protocol.Mode>?>(null)
+    internal val unsavedRemote = once.asStateFlow()
+    internal fun rememberRemoteEdits(device: String, mode: io.github.willzy12h.nocturne.core.protocol.Mode, save: Boolean) {
+        if (device == repo.settings.value.deviceId() && mode == status.value?.mode &&
+            hasLiveStatus.value && !busy.value && graph.link.readySession != null)
+            once.value = if (save) null else device to mode
+    }
+
     /** Retain a selected unit's last display when hidden or disconnected. Controls use every report;
      * coalesce sensor bursts against a fixed deadline so continuous readings cannot postpone the next update. */
     val status: StateFlow<DeviceStatus?> = repo.settings.map { it.deviceId() }.distinctUntilChanged().flatMapLatest { target ->
@@ -222,6 +231,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         _hasLiveStatus.value = false
                         return@transformLatest
                     }
+                    val policy = once.value
+                    if (policy != null && (policy.first != target || policy.second != current.mode ||
+                            !current.isRunning || (current.extra?.programStep ?: 0) > 0)) once.compareAndSet(policy, null)
                     val last = previous
                     if (last == null || current.actualTemperature != last.actualTemperature ||
                         current.ambientTemperature != last.ambientTemperature) {
@@ -672,13 +684,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun adjustRemoteControl(label: String, mode: io.github.willzy12h.nocturne.core.protocol.Mode, device: String,
-        expectedNight: io.github.willzy12h.nocturne.core.night.NightIdentity?, temperature: Int? = null, fanStep: Int? = null, onFinished: () -> Unit) {
+        expectedNight: io.github.willzy12h.nocturne.core.night.NightIdentity?, temperature: Int? = null, fanStep: Int? = null,
+        gesture: io.github.willzy12h.nocturne.night.RemoteGesture? = null, onConfirmed: () -> Unit = {},
+        onFinished: () -> Unit) {
         val captured = graph.actions.capture(NightActions.Command.OFF).copy(deviceId = device, expected = expectedNight)
-        act(onFinished = onFinished) { graph.actions.adjustRemoteControl(label, captured, mode, temperature, fanStep) }
+        val save = once.value != (device to mode)
+        var confirmed = false
+        act(onFinished = {
+            if (confirmed && device == repo.settings.value.deviceId() && status.value?.mode == mode) onConfirmed()
+            onFinished()
+        }) {
+            graph.actions.adjustRemoteControl(label, captured, mode, temperature, fanStep, save, gesture)
+                .also { confirmed = it.kind == OutcomeKind.CONFIRMED }
+        }
     }
 
-    internal fun remoteDuration(label: String, request: CommandRequest, finishAt: java.time.Instant? = null) = act {
-        graph.actions.remoteDuration(label, request.copy(origin = CommandOrigin.APP), finishAt)
+    internal fun remoteDuration(label: String, request: CommandRequest, finishAt: java.time.Instant? = null) {
+        val save = once.value != (request.deviceId to request.actionPreset?.mode)
+        act { graph.actions.remoteDuration(label, request.copy(origin = CommandOrigin.APP), finishAt, save) }
     }
 
     /** A Remote control: sent straight to the BedJet. */
@@ -848,18 +871,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ids.add(to, ids.removeAt(from))
         reorderProfiles(ids)
     }
-    fun updateSettings(change: (Settings) -> Settings) = save {
-        // Shown once with the owner's feed; a plain save is not announced.
+    fun updateSettings(change: (Settings) -> Settings) = saveSettings(change) {}
+
+    internal fun saveSettings(change: (Settings) -> Settings, onSaved: (Settings) -> Unit) = save {
+        // A visual receipt belongs to this write, never an unrelated settings emission.
         val outcome = graph.actions.updateSettings(change)
-        withContext(Dispatchers.Main) { refreshAlarm(); report(outcome) }
+        withContext(Dispatchers.Main) {
+            refreshAlarm()
+            report(outcome)
+            if (outcome.kind == OutcomeKind.LOCAL) onSaved(repo.settings.value)
+        }
     }
 
     /** Save tasks enter lastSave immediately, so a following Start waits for the most recent drag. */
-    internal fun plannedQuiet(profile: Profile, target: String?, signature: String, percent: Int) = save {
-        val outcome = graph.actions.savePlannedStageFans(profile, target, signature, emptyMap(), changeQuiet = percent)
-        if (!outcome.succeeded) withContext(Dispatchers.Main) { report(outcome) }
-    }
-
     internal val stageFans = StageFanEdits(viewModelScope, { action -> save(action) },
         savePlanned = { profile, target, signature, values, temperatures ->
             val outcome = graph.actions.savePlannedStageFans(profile, target, signature, values, temperatures)

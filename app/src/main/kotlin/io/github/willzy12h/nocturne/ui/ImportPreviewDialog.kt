@@ -190,6 +190,7 @@ private fun readableImportTime(value: String): String = runCatching {
     ImportWarning.ORIGINALS_PROTECTED -> R.string.import_originals_protected
     ImportWarning.HISTORY_OMITTED -> R.string.import_history_omitted
     ImportWarning.AUTOMATIC_ACTIONS_DISABLED -> R.string.import_automatic_disabled
+    ImportWarning.NAP_REVIEW -> R.string.motion_import_nap
 }
 
 /** Serialized keys stay internal; the review uses the same plain-language concepts as Settings. */

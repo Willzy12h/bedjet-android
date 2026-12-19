@@ -338,14 +338,14 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                         val ends = preview.getOrNull()?.steps?.filter { it.block == Block.MIDDLE }
                         val temperatureControl: @Composable (Boolean, Modifier) -> Unit = { start, modifier ->
                             val time = if (start) ends?.firstOrNull()?.startsAt else ends?.lastOrNull()?.let { it.startsAt.plusMinutes(it.minutes.toLong()) }
-                            TempStepper(m.mode, if (start) m.tempStart else m.tempEnd,
+                            TemperatureSlider(m.mode, if (start) m.tempStart else m.tempEnd,
                                 stringResource(if (start) R.string.parity_mid_at else R.string.parity_mid_by, time?.let(Format::clock).orEmpty()).trim(),
                                 stringResource(if (start) R.string.slider_temp_start else R.string.slider_temp_end), f,
                                 if (start) "middle-temp-start" else "middle-temp-end", modifier) {
                                 profile = profile.copy(middle = if (start) m.copy(tempStart = it) else m.copy(tempEnd = it))
                             }
                         }
-                        if (LocalConfiguration.current.fontScale >= 1.5f) {
+                        if (LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 350f) {
                             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 temperatureControl(true, Modifier.fillMaxWidth())
                                 temperatureControl(false, Modifier.fillMaxWidth())
@@ -600,28 +600,29 @@ private fun Labelled(label: String, content: @Composable () -> Unit) {
     Column { Text(label, style = MaterialTheme.typography.bodyMedium); content() }
 }
 
-/** The slider is the adjustable control. Keep the value as plain text beside the fine adjustments. */
+/** The full track and its accessible range are the single adjustment control. */
 @Composable
-internal fun TempStepper(mode: Mode, value: Int, caption: String, label: String, fahrenheit: Boolean, tag: String,
+internal fun TemperatureSlider(mode: Mode, value: Int, caption: String, label: String, fahrenheit: Boolean, tag: String,
     modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
     val tokens = paletteTokens
     val range = mode.temperatureRange
     val shown = value.coerceIn(range)
     val spoken = spokenTemp(shown, fahrenheit)
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(caption.uppercase(), color = tokens.ink2, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    val colour = tokens.stepColor(mode, shown)
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(caption, Modifier.weight(1f), color = tokens.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(tempText(shown, fahrenheit), color = tokens.readableText(colour, tokens.sheet), fontSize = 16.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1,
+                modifier = Modifier.width(72.dp * LocalDensity.current.fontScale).testTag(tag))
+        }
         if (range.last > range.first) NocturneSlider(shown.toFloat(),
             { onChange(it.roundToInt().coerceIn(range)) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tag-slider")
                 .semantics { contentDescription = label; stateDescription = spoken },
             valueRange = range.first.toFloat()..range.last.toFloat(), steps = range.last - range.first - 1,
-            colors = sliderColors(tokens.stepColor(mode, shown)))
-        StepperLayout(
-            down = { RoundStep("−", stringResource(R.string.parity_cooler), 40, shown > range.first, "$tag-down") { onChange(shown - 1) } },
-            up = { RoundStep("+", stringResource(R.string.parity_warmer), 40, shown < range.last, "$tag-up") { onChange(shown + 1) } }) { valueModifier ->
-            Text(tempText(shown, fahrenheit), color = tokens.readableText(tokens.stepColor(mode, shown), tokens.sheet, minimumContrast = 3f), fontSize = 34.sp, fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center, modifier = valueModifier.testTag(tag))
-        }
+            colors = sliderColors(colour))
     }
 }
 

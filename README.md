@@ -53,7 +53,8 @@ first, so you can compare and download it; the app never checks or downloads any
   time a slot is overwritten, what was in it is saved so you can put it back.
 - **Waits for the BedJet.** Commands connect first and only count as done when the BedJet reports back. If it
   can't be reached, nothing is sent and the app tells you so.
-- **Stage breakdown.** The numbered bars show fan speed by height. Expand the programme to adjust an eligible stage. Setting it to 0% pauses airflow during that stage and keeps later stages in the programme.
+- **My programme.** Tap a bar to edit that step and tap again to close. Set the fan to 0% to skip airflow until the next step.
+  Open **Details** to rehearse the night without sending commands to your BedJet.
 - **Quick nap.** Choose a duration, an end time or the next phone alarm, including an alarm only five minutes away. The card shows the selected end. Nap settings are independent of the overnight wake target.
 - **Remote** for mode, temperature, fan and run time, with a **Max** option for the longest run the mode allows,
   plus **Boost** (Turbo, then Heat). **Saved presets** also lets you name a timed sequence, for example Turbo, a ten-minute fan pause and Cool.
@@ -75,8 +76,8 @@ first, so you can compare and download it; the app never checks or downloads any
   alongside if you turn that on. You choose how long nights are kept (7 days to 1 year); they are stored only on the phone.
 - **Palettes and themes**: seven colour palettes, separate night and day palettes on a schedule, and Light, Dark or
   System theme.
-- **My programme** lets you tap a step to edit it, tap again to collapse it or set its fan to 0% to skip
-  airflow until the next step. Quiet limits the fan until wake. Rehearse previews the night without sending commands.
+- **Bedside view** works in portrait and landscape. You can keep the screen awake while the view is open.
+  This switches off at 20% battery or below when unplugged.
 - **Backups** include automatic and manual snapshots and file export with a restore review. Large histories can
   use a segmented backup that requires Nocturne 2.1.0 or later to restore.
 

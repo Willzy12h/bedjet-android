@@ -210,7 +210,7 @@ class QuickTargetsAndSetupTest {
             NocturneTheme(settings, model.now()) { TonightScreen(model, Modifier, onEdit = {}) }
         }
         compose.onNodeWithTag("quick-nap-options").performScrollTo()
-        val tags = listOf("tonight-detail-toggle", "quick-nap-options", "quick-nap-start", "lake-edit-saved-preview")
+        val tags = listOf("tonight-detail-toggle", "quick-nap-options", "quick-nap-start", "quick-nap-schedule")
         val before = tags.associateWith { compose.onNodeWithTag(it).getUnclippedBoundsInRoot() }
         compose.onNodeWithTag("busy-overlay").assertDoesNotExist()
         val busy = ReflectionHelpers.getField<MutableStateFlow<Boolean>>(model, "_busy")
@@ -219,7 +219,12 @@ class QuickTargetsAndSetupTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("busy-overlay").assertIsDisplayed()
         tags.forEach { assertEquals(it, before[it], compose.onNodeWithTag(it).getUnclippedBoundsInRoot()) }
+        compose.onNodeWithTag("quick-nap-schedule").assertIsNotEnabled()
+        compose.mainClock.autoAdvance = true
+        compose.openTonightDetail()
         compose.onNodeWithTag("lake-edit-saved-preview").assertIsNotEnabled()
+        compose.onNodeWithTag("programme-close").performClick()
+        compose.mainClock.autoAdvance = false
         compose.runOnIdle { busy.value = false }
         compose.mainClock.advanceTimeByFrame()
         compose.mainClock.autoAdvance = true

@@ -1104,6 +1104,8 @@ class Repository(
                 checked.settings.platform.chargerDevice, checked.settings.platform.autoStart?.deviceId) +
                 checked.settings.rememberedBedJets + checked.slotBackups.map { it.deviceId } + checked.history.map { it.deviceId }).distinct().sorted()
             val warnings = buildSet {
+                if (io.github.willzy12h.nocturne.core.plan.NapProgramme.needsReview(checked.settings.napPreset))
+                    add(ImportWarning.NAP_REVIEW)
                 if (originals.any { it.uncertain || savedAfterLoss(it) }) add(ImportWarning.UNCERTAIN_ORIGINALS)
                 if (originals.any { it.deviceId == Migrations.UNKNOWN_DEVICE }) add(ImportWarning.UNASSIGNED_ORIGINALS)
                 if (devices.isNotEmpty()) add(ImportWarning.DEVICE_ASSOCIATIONS)

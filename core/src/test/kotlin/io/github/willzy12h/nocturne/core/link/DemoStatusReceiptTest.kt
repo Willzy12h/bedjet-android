@@ -54,6 +54,19 @@ class DemoStatusReceiptTest {
         assertSame(received, link.sourcedStatus.first())
     }
 
+    @Test fun aNewCountdownGetsANewUnitReceiptEvenWhenTheClockIsFixed() = runBlocking {
+        link.connect()
+        for ((mode, minutes) in listOf(Mode.COOL to 60, Mode.TURBO to 10)) {
+            link.send(Codec.setMode(mode)!!)
+            val before = link.latestSourcedStatus()!!
+            link.send(Codec.setRuntime(minutes))
+            val after = link.latestSourcedStatus()!!
+            assertEquals(before.status, after.status)
+            assertTrue(after.receiptOrder > before.receiptOrder)
+            assertEquals(after.receiptOrder, after.progressReceiptOrder)
+        }
+    }
+
     @Test fun anEqualOrdinarySendKeepsTheOriginalReceipt() = runBlocking {
         link.connect()
         link.send(Codec.setMode(Mode.HEAT)!!)

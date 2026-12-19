@@ -90,6 +90,20 @@ class ProgrammeReviewTest {
         assertNull(cleared.plan.quietLimit)
     }
 
+    @Test fun aWholeResetCanClearAnOlderLimitEvenWhenThereWereNoStepEdits() {
+        val capped = base.withQuietLimit(30, profile.limits)
+        val running = night(capped)
+        assertNull(running.restoreStages(0, 0))
+        val request = requireNotNull(running.restoreStages(0))
+        assertEquals(0, request.changeQuiet)
+        val reset = (request.prepare(running, start, report(capped, 0)) as Preparation.Ready).change
+        assertNull(reset.plan.quietLimit)
+        assertEquals(base.steps.map { it.fanPercent }, reset.plan.steps.map { it.fanPercent })
+        assertEquals(capped.wake, reset.plan.wake)
+        assertEquals(capped.end, reset.plan.end)
+        assertNull(running.restoreStages(capped.steps.lastIndex))
+    }
+
     @Test fun aTemporaryReturnNeedsARealNewMatchingProgressReceipt() {
         val temp = (runner.prepareTemporary(night(base), night(base).identity, ActionPreset(Mode.HEAT, 60, 25, 5))
             as Preparation.Ready).change.intended
@@ -131,6 +145,35 @@ class ProgrammeReviewTest {
         assertEquals(0, total(PlanCompiler.replan(p, scheduled, start.plusMinutes(40), wake.plusMinutes(30))!!))
         val repeat = p.copy(turboChain = TurboChain.REPEAT_TURBO)
         assertEquals(40, total(PlanCompiler.compile(repeat, start, start.plusMinutes(60))))
+    }
+
+    @Test fun resetRestoresOnlyRemainingControlsAndKeepsTheRevisedWake() {
+        val first = base.steps.first()
+        val edited = base.copy(steps = base.steps.mapIndexed { i, row ->
+            when (i) {
+                0 -> first.withFan(15, profile.limits)
+                2 -> row.withStageValues(55, 48, profile.limits)
+                4 -> row.withStageValues(35, 62, profile.limits).withFan(0, profile.limits)
+                else -> row
+            }
+        })
+        val active = night(edited)
+        val now = edited.steps[1].startsAt
+        assertNull(active.restoreStages(1, 0))
+        val request = active.restoreStages(1)!!
+        assertEquals(setOf(2, 4), request.values.keys)
+        val reset = (request.prepare(active, now, report(edited, 1)) as Preparation.Ready).change
+        assertEquals(base.steps.drop(1).map { it.fanPercent }, reset.plan.steps.map { it.fanPercent })
+        assertEquals(base.steps.drop(1).map { it.targetTemperature }, reset.plan.steps.map { it.targetTemperature })
+        assertTrue(reset.plan.steps.none { it.fanSource != null })
+        assertEquals(15, edited.steps[0].fanPercent)
+        assertEquals(base.wake, reset.plan.wake)
+        assertEquals(base.end, reset.plan.end)
+        assertNull(reset.intended.restoreStages(0))
+        assertTrue(request.prepare(active.copy(revision = 99), now, report(edited, 1)) is Preparation.Stale)
+        assertNull(active.copy(trackingManual = true).restoreStages(1))
+        assertNull(active.copy(isNap = true).restoreStages(1))
+        assertEquals(setOf(4), active.restoreStages(1, 4)!!.values.keys)
     }
 
     @Test fun anInheritedTurboIsPreservedWhenEditingLaterAirflow() {

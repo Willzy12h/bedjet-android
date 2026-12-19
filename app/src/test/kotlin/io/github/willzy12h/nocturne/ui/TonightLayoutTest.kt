@@ -62,11 +62,11 @@ class TonightLayoutTest {
         content.performTouchInput { swipeUp() }
         assertEquals("The collapsed reference home should fit without scrolling", collapsed, wake.getUnclippedBoundsInRoot())
         ui.compose.openTonightDetail()
-        val scrolledWake = ui.compose.onNodeWithTag("tonight-fixed-wake").performScrollTo()
-        val before = scrolledWake.getUnclippedBoundsInRoot()
-        content.performTouchInput { swipeUp() }
-        assertNotEquals("The expanded card belongs to the scroll content", before, scrolledWake.getUnclippedBoundsInRoot())
-        ui.checkControl(scrolledWake, "Wake picker").performClick()
+        val timeline = ui.compose.onNodeWithTag("night-timeline").performScrollTo()
+        timeline.performTouchInput { swipeUp() }
+        ui.compose.onNodeWithTag("programme-close").performClick()
+        assertEquals("Closing the sheet must keep Tonight anchored", collapsed, wake.getUnclippedBoundsInRoot())
+        ui.checkControl(wake, "Wake picker").performClick()
         val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
         assertTrue(dialog is android.app.TimePickerDialog && dialog.isShowing)
         ui.compose.runOnUiThread { dialog.dismiss() }
@@ -77,7 +77,7 @@ class TonightLayoutTest {
         ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.copy(wakeProtection = policy) } } }
         val start = ui.compose.onNodeWithText(ui.s(R.string.quiet_confirm_wake))
         start.assertIsDisplayed()
-        ui.compose.onNodeWithTag("tonight-wake-source").assertTextContains(ui.s(R.string.wake_usual)).performClick()
+        ui.compose.onNodeWithTag("tonight-wake-source").assertWakeSource(ui.s(R.string.wake_usual)).performClick()
         val time = Format.dayClock(ui.model.startPreview(requireNotNull(ui.model.tonightsProfile())).wake.time)
         ui.compose.onNodeWithText(ui.s(R.string.wake_no_alarm_confirm_usual, time)).assertExists()
         ui.compose.onNodeWithText(ui.s(R.string.remote_close)).performClick()
@@ -101,7 +101,7 @@ class TonightLayoutTest {
         ui.compose.activityRule.scenario.recreate()
         assertToggle(R.string.weekly_expanded, R.string.parity_settings_hide_details)
         ui.compose.onNodeWithTag("night-timeline").performScrollTo().assertIsDisplayed()
-        ui.compose.openTonightDetail()
+        ui.compose.onNodeWithTag("programme-close").performClick()
         ui.compose.onNodeWithTag("night-timeline").assertDoesNotExist()
         assertToggle(R.string.weekly_collapsed, R.string.parity_show_detail)
         ui.compose.onNodeWithTag("quick-nap-start").performScrollTo().assertIsDisplayed()

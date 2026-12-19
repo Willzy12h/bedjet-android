@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.compose.ui.test.*
 import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.ShadowPhoneClock
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.plan.WakeProtection
 import io.github.willzy12h.nocturne.core.plan.WakingDayRule
@@ -92,6 +93,70 @@ class LakeWakeReviewTest {
         val saved = requireNotNull(repo.runtime.value.resumeOffer)
         assertEquals(monday.toInstant(), ZonedDateTime.parse(saved.night.wakeAt).toInstant())
         tag("tonight-resume").assertTextContains(Format.clock(monday))
+    }
+
+    @Test fun aSubMinuteAlarmUsesThePhoneClockAndRoundingOnlyChangesThisNight() {
+        val original = requireNotNull(repo.tonightsProfile())
+        val summer = io.github.willzy12h.nocturne.core.plan.Presets.summerCool.copy(
+            id = original.id, wakeSource = original.wakeSource, days = original.days)
+        runBlocking { repo.saveProfile(summer) }
+        val profiles = repo.profiles.value
+        val alarm = monday.withHour(6).withMinute(59).withSecond(45)
+        val earlier = alarm.withSecond(0)
+        val next = earlier.plusMinutes(1)
+        try {
+            ShadowPhoneClock.twentyFourHour = false
+            Format.followPhoneClock(c.activity)
+            nextAlarm(alarm)
+            tag("tonight-hero-wake").assertTextEquals(Format.clock(earlier))
+            tag("tonight-hero-off").assertTextContains(Format.clock(earlier.plusMinutes(20)), substring = true)
+            val exact = Format.clock(earlier).replace("6:59", "6:59:45")
+            tag("alarm-with-seconds").assertTextEquals(ui.s(R.string.review_alarm_seconds,
+                exact, Format.clock(earlier), Format.clock(earlier.plusMinutes(20))))
+            tag("alarm-next-minute").assertTextContains(Format.clock(next), substring = true)
+                .assertTextContains(Format.clock(next.plusMinutes(20)), substring = true)
+            assertNull(repo.settings.value.tonightOverride)
+            fun bounds() = listOf("tonight-hero", "tonight-card", "night-bar", "tonight-detail-toggle")
+                .map { tag(it).getUnclippedBoundsInRoot() }
+            val fixed = bounds()
+            fun checkChoice(at: ZonedDateTime, other: ZonedDateTime) {
+                val later = at == next
+                ui.waitUntil { repo.settings.value.tonightOverride?.wakeAt?.let { ZonedDateTime.parse(it).isEqual(at) } == true &&
+                    !ui.model.busy.value }
+                ui.renderPendingFrames()
+                tag("tonight-hero-wake").assertTextEquals(Format.clock(at))
+                tag("tonight-hero-off").assertTextContains(Format.clock(at.plusMinutes(20)), substring = true)
+                tag("alarm-with-seconds").assertTextEquals(ui.s(R.string.review_alarm_seconds,
+                    exact, Format.clock(at), Format.clock(at.plusMinutes(20))))
+                tag(if (later) "alarm-next-minute" else "alarm-earlier-minute").assertDoesNotExist()
+                tag(if (later) "alarm-earlier-minute" else "alarm-next-minute")
+                    .assertTextContains(Format.clock(other), substring = true)
+                    .assertTextContains(Format.clock(other.plusMinutes(20)), substring = true)
+                assertEquals(fixed, bounds())
+            }
+            ui.capture("subminute-before")
+            tap("alarm-next-minute")
+            checkChoice(next, earlier)
+            ui.capture("subminute-chosen")
+            c.activityRule.scenario.recreate()
+            checkChoice(next, earlier)
+            tap("alarm-earlier-minute")
+            checkChoice(earlier, next)
+            tap("alarm-next-minute")
+            checkChoice(next, earlier)
+            assertEquals(alarm.toInstant(), ui.model.nextAlarm.value?.time?.toInstant())
+            nextAlarm(monday)
+            tag("alarm-with-seconds").assertDoesNotExist()
+            tag("alarm-earlier-minute").assertDoesNotExist()
+            tag("alarm-next-minute").assertDoesNotExist()
+            tag("tonight-hero-wake").assertTextEquals(Format.clock(next))
+            assertEquals(profiles, repo.profiles.value)
+            assertNull(repo.activeNight.value)
+            assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
+        } finally {
+            ShadowPhoneClock.twentyFourHour = true
+            Format.followPhoneClock(c.activity)
+        }
     }
 
     @Test fun aGuardedSummerCoolFanCanBeEditedWithoutAcceptingOrChangingTheWake() {

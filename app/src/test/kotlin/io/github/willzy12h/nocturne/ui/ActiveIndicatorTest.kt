@@ -131,8 +131,9 @@ class ActiveIndicatorTest {
         ui.waitUntil { ui.model.nightStatus.value.confidence == io.github.willzy12h.nocturne.core.night.Confidence.CONFIRMED &&
             ui.model.status.value?.extra?.programStep == 1 }
         val home = ui.compose.onNodeWithTag("home-run-status").performScrollTo()
-        home.assertTextContains("Cooling now · 40% fan", substring = true)
-        home.assertTextContains("Fan rises to 80%", substring = true)
+        home.assertTextContains("Cool · 22°C · 40%")
+        ui.compose.onNodeWithTag("tonight-next-output").assertTextContains("Next at ", substring = true)
+            .assertTextContains("Cool · 22°C · 80%", substring = true)
         ui.compose.openRemote()
         ui.compose.onNodeWithText("Step 1 of ", substring = true).performScrollTo().assertIsDisplayed()
         ui.compose.onNodeWithText(ui.s(R.string.a11y_percent, 40), substring = true).performScrollTo().assertIsDisplayed()

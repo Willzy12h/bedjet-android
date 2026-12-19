@@ -232,6 +232,41 @@ class QuickNapRuntimeTest {
         assertEquals(0, writes)
     }
 
+    @Test fun customBookingKeepsItsOwnStagesAndCoolingWithoutEditingQuickNap() = runBlocking {
+        val saved = graph.repository.settings.value.napPreset
+        val cool = io.github.willzy12h.nocturne.core.plan.Phase(io.github.willzy12h.nocturne.core.protocol.Mode.COOL, 48, 60, 15)
+        val copy = saved.copy(opening = listOf(cool.copy(minutes = 35, fanPercent = 55)), afterWake = emptyList(),
+            durationMinutes = 35, cooling = cool)
+        val at = graph.now().plusMinutes(15)
+        val nap = graph.actions.captureNap(null, programme = copy, durationOverride = 35)
+        val job = requireNotNull(ScheduledNap.schedule(graph, nap, at, at.plusMinutes(35)))
+        assertEquals(copy, ScheduledNap.pending(graph)!!.programme)
+        assertEquals(saved, graph.repository.settings.value.napPreset)
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(15))
+        val start = requireNotNull(job.request(graph))
+        assertEquals(OutcomeKind.CONFIRMED, graph.actions.startNap(start, job).kind)
+        val plan = graph.repository.activeNight.value!!.applied.plan()!!
+        assertEquals(10, plan.steps.first().step.fanStep)
+        assertEquals(11, plan.steps.last().step.fanStep)
+        assertEquals(48, plan.steps.last().step.temperature)
+        assertEquals(at.plusMinutes(50), plan.end)
+        assertEquals(saved, graph.repository.settings.value.napPreset)
+    }
+
+    @Test fun aRecoveredUnsafeNapCannotBeStartedOrScheduledWithAShorterOverride() = runBlocking {
+        val saved = graph.repository.settings.value.napPreset
+        for (preset in listOf(saved.copy(opening = listOf(saved.opening[0], saved.opening[0])),
+            saved.copy(durationMinutes = 19 * 60))) {
+            graph.repository.updateSettings { it.copy(napPreset = preset) }
+            val nap = graph.actions.captureNap(null, durationOverride = 5)
+            val at = graph.now().plusMinutes(15)
+            assertNull(ScheduledNap.schedule(graph, nap, at, at.plusMinutes(5)))
+            assertFalse(graph.actions.startNap(nap).succeeded)
+            assertEquals(0, writes)
+            assertNull(graph.repository.activeNight.value)
+        }
+    }
+
     @Test fun optedInCoolBeginsAtTheActualWakeAndKeepsASeparateOffTime() = runBlocking {
         val captured = graph.actions.captureNap(null, durationOverride = 30, coolMinutes = 10)
         assertEquals(OutcomeKind.CONFIRMED, graph.actions.startNap(captured).kind)
@@ -256,6 +291,128 @@ class QuickNapRuntimeTest {
         assertEquals(result.message, OutcomeKind.CONFIRMED, result.kind)
         assertEquals(end.toString(), graph.repository.activeNight.value!!.endsAt)
         assertNull(scheduled.request(graph))
+    }
+
+    private suspend fun automatic(time: Int, weekdays: Map<String, Int> = emptyMap()) {
+        val unit = "ble:AA:BB:CC:DD:EE:FF"
+        val profile = graph.repository.profiles.value.first()
+        graph.repository.updateSettings { saved ->
+            saved.copy(demoMode = false, targetDevice = unit,
+                platform = saved.platform.copy(autoStart = AutoStartSettings(enabled = true,
+                    deviceId = unit, profileId = profile.id, fixedMinute = time, fixedByDay = weekdays)))
+        }
+    }
+
+    @Test fun anOverlapOnlyDuringCoolingNeedsConsentAndCancellingReleasesTheStart() = runBlocking {
+        automatic(23 * 60 + 20)
+        val at = graph.now().plusMinutes(15)
+        val wake = at.plusMinutes(30)
+        val off = wake.plusMinutes(15)
+        val request = graph.actions.captureNap(null, durationOverride = 30, coolMinutes = 15)
+        val auto = requireNotNull(AutoStartSchedule.nextScheduled(graph))
+        assertTrue(napOverlaps(graph, at, wake).isEmpty())
+        assertTrue(napOverlaps(graph, at, auto.startAt).isEmpty())
+        val review = napOverlaps(graph, at, off)
+        assertEquals(listOf(auto.ticket()), review.map { it.ticket })
+        assertNull(ScheduledNap.schedule(graph, request, at, wake))
+        assertNull(ScheduledNap.pending(graph))
+        val scheduled = requireNotNull(ScheduledNap.schedule(graph, request, at, wake, review))
+        assertEquals(off, scheduled.off)
+        assertEquals(scheduled, ScheduledNap.pending(graph))
+        assertTrue(ScheduledNap.skips(graph, auto.ticket()))
+        assertNotEquals(auto, AutoStartSchedule.nextScheduled(graph))
+        assertEquals(auto, AutoStartSchedule.nextEditable(graph))
+        assertTrue(graph.repository.automation.value.skippedStarts.isEmpty())
+        ScheduledNap.cancel(graph, scheduled.id)
+        assertFalse(ScheduledNap.skips(graph, auto.ticket()))
+        assertEquals(auto, AutoStartSchedule.nextScheduled(graph))
+        assertEquals(0, writes)
+    }
+
+    @Test fun aNapAcrossMidnightRequiresBothCustomStartsAndCannotSkipAnEditedOne() = runBlocking {
+        automatic(23 * 60 + 50, mapOf("TUESDAY" to 15))
+        val at = graph.now().plusMinutes(75)
+        val end = at.plusMinutes(60)
+        val nap = graph.actions.captureNap(null, durationOverride = 60)
+        val both = napOverlaps(graph, at, end)
+        assertEquals(2, both.size)
+        assertNull(ScheduledNap.schedule(graph, nap, at, end, both.take(1)))
+        val scheduled = requireNotNull(ScheduledNap.schedule(graph, nap, at, end, both))
+        assertEquals(both.map { it.ticket.fingerprint }, ScheduledNap.pending(graph)?.skips)
+        automatic(23 * 60 + 52, mapOf("TUESDAY" to 15))
+        val edited = requireNotNull(AutoStartSchedule.nextScheduled(graph))
+        assertEquals(52, edited.startAt.minute)
+        assertFalse(ScheduledNap.skips(graph, edited.ticket()))
+        assertNull(scheduled.request(graph))
+        assertNull(ScheduledNap.schedule(graph, nap, at, end, both))
+        val updated = napOverlaps(graph, at, end)
+        assertTrue(ScheduledNap.approveStarts(graph, scheduled, updated))
+        assertFalse(ScheduledNap.approveStarts(graph, scheduled, updated))
+        assertTrue(ScheduledNap.skips(graph, edited.ticket()))
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(82))
+        assertNull(AutoStartSchedule.due(graph, edited.ticket()))
+        assertNull(AutoStartSchedule.due(graph))
+        assertEquals(0, writes)
+    }
+
+    @Test fun changingAutoStartNeedsTheExactBookingAndCanReleaseItsSkipAgain() = runBlocking {
+        automatic(23 * 60 + 50)
+        val prior = AutoStartSchedule.settings(graph)
+        val at = graph.now().plusMinutes(15)
+        val request = graph.actions.captureNap(null, durationOverride = 30, coolMinutes = 15)
+        val first = requireNotNull(ScheduledNap.schedule(graph, request, at, at.plusMinutes(30)))
+        suspend fun moveToCooling() = saveAutomaticSchedule(graph, prior, prior.deviceId) { it.copy(fixedMinute = 23 * 60 + 20) }
+        val review = moveToCooling() as AutoStartEdit.Review
+        assertEquals(first, review.booking)
+        assertEquals(1, review.overlaps.size)
+        assertEquals(prior, AutoStartSchedule.settings(graph))
+        assertEquals(first, ScheduledNap.pending(graph))
+
+        val replacement = requireNotNull(ScheduledNap.schedule(graph, request, at, at.plusMinutes(30)))
+        suspend fun approve(check: AutoStartEdit.Review) =
+            saveAutomaticSchedule(graph, prior, prior.deviceId, check) { check.updated }
+        assertEquals(AutoStartEdit.Changed, approve(review))
+        assertEquals(prior, AutoStartSchedule.settings(graph))
+        assertEquals(replacement, ScheduledNap.pending(graph))
+        val checked = moveToCooling() as AutoStartEdit.Review
+        assertEquals(AutoStartEdit.Applied, approve(checked))
+        assertEquals(checked.updated, AutoStartSchedule.settings(graph))
+        val ticket = checked.overlaps.single().ticket
+        assertTrue(ScheduledNap.skips(graph, ticket))
+        assertFalse(AutoStartSchedule.setSkipped(graph, ticket, true))
+        assertTrue(graph.repository.automation.value.skippedStarts.isEmpty())
+        assertEquals(AutoStartEdit.Applied, saveAutomaticSchedule(graph, checked.updated, prior.deviceId) { prior })
+        assertFalse(ScheduledNap.skips(graph, ticket))
+        assertEquals(replacement, ScheduledNap.pending(graph))
+        assertTrue(moveToCooling() is AutoStartEdit.Review)
+        assertEquals(0, writes)
+    }
+
+    @Test fun afterNapDeliveryOnlyTheExactStartRemainsSkippedNotItsWholeDay() = runBlocking {
+        automatic(23 * 60 + 20)
+        val at = graph.now().plusMinutes(15)
+        val wake = at.plusMinutes(55)
+        val request = graph.actions.captureNap(null, durationOverride = 55)
+        val original = requireNotNull(AutoStartSchedule.nextScheduled(graph))
+        val booking = requireNotNull(ScheduledNap.schedule(graph, request, at, wake, napOverlaps(graph, at, wake)))
+        booking.retainReviewedStarts(graph)
+        booking.retainReviewedStarts(graph)
+        ScheduledNap.cancel(graph.context, booking.id) // Android removes the job after a successful delivery.
+        assertNull(ScheduledNap.pending(graph))
+        assertTrue(ScheduledNap.skips(graph, original.ticket()))
+        assertNotEquals(original, AutoStartSchedule.nextScheduled(graph))
+        assertTrue(napOverlaps(graph, at, wake).isEmpty())
+        assertEquals(1, graph.repository.automation.value.claims.count { it.startsWith("nap-skip:") })
+        automatic(23 * 60 + 25)
+        val moved = requireNotNull(AutoStartSchedule.nextScheduled(graph))
+        assertEquals(original.key, moved.key)
+        assertEquals(original.startAt.plusMinutes(5), moved.startAt)
+        assertFalse(ScheduledNap.skips(graph, moved.ticket()))
+        assertEquals(moved.ticket(), napOverlaps(graph, at, wake).single().ticket)
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofMinutes(55))
+        assertEquals(moved, AutoStartSchedule.due(graph, moved.ticket()))
+        assertEquals(moved, AutoStartSchedule.due(graph))
+        assertEquals(0, writes)
     }
 
     @Test fun supersededTicketCannotCancelNewScheduleAndMissedMinuteSendsNothing() = runBlocking {

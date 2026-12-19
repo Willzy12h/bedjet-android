@@ -7,7 +7,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +18,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.night.ActiveNight
@@ -79,8 +80,11 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
     val high = minOf(original.mode.temperatureRange.last, limits.maxTemp)
     val minimum = ((limits.minFan.coerceAtLeast(5) + 4) / 5) * 5
     val maximum = if (fixedTurbo) inherited else (limits.maxFan.coerceIn(5, 100) / 5) * 5
-    var previous by remember(number, original.mode) { mutableStateOf<Pair<Int, Int>?>(null) }
-    val initial = remember(number, original.mode) { inherited to original.temperature }
+    val undo by model.stageFans.undo.collectAsStateWithLifecycle()
+    val undoOwner = night?.let { it.recordId + "/" + it.deviceId + "/" + it.wakeAt } ?: signature.orEmpty()
+    val initial = inherited to original.temperature
+    val previous = undo?.takeIf { it.owner == undoOwner && it.number == number && it.original == initial &&
+        it.after == (baseFan to baseTemp) }?.before
     var invalid by remember(signature, night?.identity, index) { mutableStateOf(false) }
     var fanDraft by remember(signature, night?.identity, index, enabled, editableFrom) { mutableStateOf<Int?>(null) }
     var tempDraft by remember(signature, night?.identity, index, enabled, editableFrom) { mutableStateOf<Int?>(null) }
@@ -102,21 +106,26 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
             fanChange?.let { model.stageFans.planned(profile, settings.deviceId(), signature, index, it) }
             targetChange?.let { model.stageFans.planned(profile, settings.deviceId(), signature, index, it, true) }
         } else return
-        previous = if (undo) null else baseFan to baseTemp
+        model.stageFans.rememberUndo(if (undo) null else StageFanEdits.Undo(undoOwner, number, initial,
+            baseFan to baseTemp, percent to target))
     }
 
     Column(Modifier.fillMaxWidth().testTag("stage-breakdown")) {
-        val fan = stringResource(R.string.quick_sequence_fan)
+        val fan = stringResource(R.string.motion_fan_speed)
         val temp = stringResource(R.string.parity_temperature)
         val label = stringResource(R.string.stage_fan_slider, number, blockName(entry.block))
         val description = stringResource(R.string.midnight_fan_percent, value)
-        val name = if (value == 0) stringResource(R.string.step_skipped) else modeName(original.mode)
+        val name = if (value == 0 && original.mode.usesFan) stringResource(R.string.step_skipped) else modeName(original.mode)
+        val next = plan.steps.drop(index + 1).firstOrNull { it.step.mode.usesFan }
         HorizontalDivider(color = paletteTokens.hairline)
-        Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.step_chosen, number, name), Modifier.weight(1f), color = paletteTokens.ink,
-                style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(R.string.step_interval, Format.clock(entry.startsAt), Format.clock(entry.endsAt)),
-                color = paletteTokens.ink2, style = MaterialTheme.typography.labelMedium)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.motion_stage_timing, name, Format.clock(entry.startsAt), Format.clock(entry.endsAt)),
+                Modifier.weight(1f).wrapContentWidth(Alignment.Start).timeHighlight(plan.wake, "${Format.clock(entry.startsAt)}–${Format.clock(entry.endsAt)}", index),
+                color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge)
+            if (previous != null && enabled) NocturneTextButton({ commit(previous.first, previous.second, undo = true) },
+                modifier = Modifier.testTag("stage-undo"), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                Text(stringResource(R.string.step_undo))
+            }
         }
         val status = when {
             invalid -> R.string.stage_fan_limit
@@ -126,99 +135,83 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
             night != null && current == null && owned == null -> R.string.stage_fan_check
             else -> null
         }
-        val next = plan.steps.drop(index + 1).firstOrNull { it.step.mode.usesFan }
-        when {
-            !original.mode.usesFan -> PauseReadout(next?.step?.mode, Format.clock(next?.startsAt ?: plan.end), "stage")
-            !adjustable -> {
-                StageFact(fan, if (ended) stringResource(R.string.lake_finished, description) else description)
-                StageFact(temp, if (value == 0) stringResource(R.string.stage_off)
-                    else stageTarget(original.mode, baseTemp, settings.fahrenheit))
+        val hue = if (value == 0) paletteTokens.ink2 else paletteTokens.stepColor(original.mode, temperature)
+        if (!original.mode.usesFan) {
+            MotionMeter(fan, stringResource(R.string.quiet_waiting), "stage-static-fan")
+            MotionMeter(stringResource(if (next == null) R.string.lake_finish else R.string.lake_next),
+                if (next == null) Format.clock(plan.end) else stringResource(R.string.lake_next_time,
+                    modeName(next.step.mode), Format.clock(next.startsAt)), "stage-next")
+        } else if (!adjustable) {
+            MotionMeter(fan, if (ended) stringResource(R.string.lake_finished, description) else description)
+            MotionMeter(temp, if (value == 0) stringResource(R.string.stage_off)
+                else stageTarget(original.mode, baseTemp, settings.fahrenheit))
+        } else {
+            fun snapFan(raw: Int): Int = when {
+                fixedTurbo -> if (raw * 2 < inherited) 0 else inherited
+                raw < minimum -> if (raw * 2 < minimum) 0 else minimum
+                else -> raw.coerceAtMost(maximum)
             }
-            else -> {
-                fun snapFan(raw: Int): Int = when {
-                    fixedTurbo -> if (raw * 2 < inherited) 0 else inherited
-                    raw < minimum -> if (raw * 2 < minimum) 0 else minimum
-                    else -> raw.coerceAtMost(maximum)
-                }
-                val down = if (value <= minimum || fixedTurbo) 0 else value - 5
-                val up = when { fixedTurbo -> inherited; value == 0 -> minimum; else -> value + 5 }
-                StepAdjustHeader(fan, description, enabled && value > 0, enabled && value < maximum,
-                    { commit(down) }, { commit(up) })
+            MotionMeter(fan, description) {
                 NocturneSlider(value.coerceIn(0, maximum).toFloat(), onValueChange = { raw ->
                     fanDraft = snapFan((raw / 5).roundToInt() * 5)
                 }, enabled = enabled, retainColour = !open,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("stage-slider-$number")
                         .semantics { contentDescription = label; stateDescription = description },
                     valueRange = 0f..maximum.toFloat(), steps = if (fixedTurbo) 0 else maximum / 5 - 1,
-                    colors = sliderColors(paletteTokens.stepColor(original.mode, original.temperature)),
-                    onCancel = { fanDraft = null },
+                    colors = sliderColors(hue), onCancel = { fanDraft = null },
                     onValueChangeFinished = {
                         val final = fanDraft
                         fanDraft = null
                         if (final != null) commit(final)
                     })
-                if (original.mode.usesTemperature && value > 0 && high > low) {
-                    val spoken = spokenTemp(temperature, settings.fahrenheit)
-                    StepAdjustHeader(temp, tempText(temperature, settings.fahrenheit),
-                        enabled && temperature > low, enabled && temperature < high,
-                        { commit(baseFan, temperature - 1) }, { commit(baseFan, temperature + 1) })
+            }
+            if (value == 0) {
+                val restoreFan = entry.restorePercent ?: previous?.first?.takeIf { it > 0 } ?: inherited
+                MotionMeter(stringResource(R.string.motion_air_off), if (next == null)
+                    stringResource(R.string.motion_off_time, Format.clock(plan.end))
+                    else stringResource(R.string.motion_resume_at, Format.clock(next.startsAt)), timeAnchor = plan.wake) {
+                    NocturneTextButton({ commit(restoreFan) }, Modifier.fillMaxWidth().testTag("stage-skip-$number"),
+                        enabled = enabled && baseFan == 0,
+                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                            containerColor = paletteTokens.accent.copy(alpha = .12f),
+                            contentColor = paletteTokens.readableText(paletteTokens.accent, paletteTokens.surface))) {
+                        Text(stringResource(R.string.motion_restore_fan, restoreFan))
+                    }
+                }
+            } else if (original.mode.usesTemperature && high > low) {
+                val spoken = spokenTemp(temperature, settings.fahrenheit)
+                MotionMeter(temp, tempText(temperature, settings.fahrenheit)) {
                     NocturneSlider(temperature.coerceIn(low, high).toFloat(), { tempDraft = it.roundToInt().coerceIn(low, high) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("stage-temp-$number")
                             .semantics { contentDescription = "$number. $temp"; stateDescription = spoken },
                         enabled = enabled, retainColour = !open, valueRange = low.toFloat()..high.toFloat(), steps = high - low - 1,
-                        colors = sliderColors(paletteTokens.stepColor(original.mode, temperature)),
-                        onCancel = { tempDraft = null },
+                        colors = sliderColors(hue), onCancel = { tempDraft = null },
                         onValueChangeFinished = {
                             val final = tempDraft
                             tempDraft = null
                             if (final != null) commit(baseFan, final)
                         })
-                } else {
-                    StageFact(temp, if (value == 0) stringResource(R.string.stage_off)
-                        else stageTarget(original.mode, baseTemp, settings.fahrenheit))
-                    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxWidth().height(6.dp).background(paletteTokens.hairline, CircleShape))
-                    }
                 }
-                val cap = plan.quietLimit?.takeIf { entry.startsAt.isBefore(plan.wake) && value > it }
-                val hint = when {
-                    value == 0 && next != null -> stringResource(R.string.step_returns, Format.clock(next.startsAt))
-                    value == 0 -> stringResource(R.string.step_no_return, Format.clock(plan.end))
-                    cap != null -> stringResource(R.string.step_capped, cap)
-                    current == index -> stringResource(R.string.step_current, blockName(entry.block))
-                    else -> stringResource(R.string.step_begins, Format.clock(entry.startsAt), blockName(entry.block))
-                }
-                Text(hint, Modifier.heightIn(min = 24.dp), color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
-                val restoreFan = entry.restorePercent ?: previous?.first?.takeIf { it > 0 } ?: inherited
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(enabled = enabled, onClick = { commit(if (baseFan == 0) restoreFan else 0) },
-                        modifier = Modifier.testTag("stage-skip-$number")) {
-                        Text(if (value == 0) stringResource(R.string.step_restore, restoreFan) else stringResource(R.string.step_skip))
-                    }
-                    TextButton(enabled = enabled && previous != null, onClick = {
-                        previous?.let { commit(it.first, it.second, undo = true) }
-                    }) { Text(stringResource(R.string.step_undo)) }
-                    TextButton(enabled = enabled && initial != (baseFan to baseTemp),
-                        onClick = { commit(initial.first, initial.second) }) { Text(stringResource(R.string.step_revert)) }
-                }
-            }
+            } else MotionMeter(temp, stageTarget(original.mode, baseTemp, settings.fahrenheit))
         }
         if (status != null) Text(stringResource(status), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
     }
 }
 
+/** A fixed track slot prevents a paused, fixed or read-only step shifting nearby controls. */
 @Composable
-private fun StepAdjustHeader(label: String, value: String, down: Boolean, up: Boolean,
-    decrease: () -> Unit, increase: () -> Unit) {
-    val less = stringResource(R.string.step_less, label)
-    val more = stringResource(R.string.step_more, label)
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge)
-        IconButton(onClick = decrease, enabled = down, modifier = Modifier.semantics { contentDescription = less }) { Text("−") }
-        Text(value, Modifier.widthIn(min = 70.dp), textAlign = TextAlign.Center, color = paletteTokens.ink,
-            style = MaterialTheme.typography.titleMedium)
-        IconButton(onClick = increase, enabled = up, modifier = Modifier.semantics { contentDescription = more }) { Text("+") }
+internal fun MotionMeter(label: String, value: String, valueTag: String? = null,
+    timeAnchor: ZonedDateTime? = null, control: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge.copy(lineHeight = 20.sp))
+        val valueModifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier
+        Text(value, if (timeAnchor != null) valueModifier.timeHighlight(timeAnchor, value) else valueModifier,
+            color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum", lineHeight = 20.sp))
+    }
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        if (control == null) Box(Modifier.fillMaxWidth().height(6.dp).background(paletteTokens.hairline, CircleShape))
+        else control()
     }
 }
 
@@ -255,20 +248,35 @@ internal fun StageControl(label: String, value: String, content: @Composable () 
     val colours = paletteTokens
     val style = MaterialTheme.typography.labelMedium
     val number = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    // Share the same columns across temperature, fan and Restore. Measuring the current
+    // reading instead would move the track under the finger when crossing 100 degrees.
+    val density = LocalDensity.current
+    val measure = rememberTextMeasurer()
+    val caption = stringResource(R.string.parity_temperature)
+    val reading = stringResource(R.string.temp_fahrenheit, "100.4")
+    val labelWidth = with(density) { measure.measure(caption, style, maxLines = 1).size.width.toDp() + 1.dp }
+    val valueWidth = with(density) { measure.measure(reading, number, maxLines = 1).size.width.toDp() + 1.dp }
+    val gap = 8.dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 248.dp * LocalDensity.current.fontScale) {
-            Column {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val trackWidth = maxWidth - labelWidth - valueWidth - gap * 2
+        if (trackWidth < 96.dp * density.fontScale) {
+            val separateLines = maxWidth < labelWidth + valueWidth + gap
+            Column(Modifier.fillMaxWidth()) {
+                if (separateLines) {
+                    Text(label, style = style, color = colours.ink2)
+                    Text(value, Modifier.align(Alignment.End), style = number, color = colours.ink)
+                } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(gap)) {
                     Text(label, Modifier.weight(1f), style = style, color = colours.ink2)
                     Text(value, style = number, color = colours.ink)
                 }
                 content()
             }
         } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, Modifier.width(81.dp), style = style, color = colours.ink2)
+            horizontalArrangement = Arrangement.spacedBy(gap)) {
+            Text(label, Modifier.width(labelWidth), style = style, color = colours.ink2)
             Box(Modifier.weight(1f)) { content() }
-            Text(value, Modifier.width(56.dp), style = number, color = colours.ink, textAlign = TextAlign.End)
+            Text(value, Modifier.width(valueWidth), style = number, color = colours.ink, textAlign = TextAlign.End)
         }
     }
 }

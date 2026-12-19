@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import io.github.willzy12h.nocturne.core.store.deviceId
 import androidx.compose.runtime.setValue
@@ -172,7 +173,9 @@ private data class ProfileDraft(val original: Profile, val edited: Profile, val 
 private fun NocturneApp(model: AppViewModel, tabRequest: Int, requestedRemote: Boolean) {
     val settings by model.settings.collectAsStateWithLifecycle()
     // Editor drafts and captured dialogues belong to their real or disposable demo session.
-    key(settings.demoMode) { SessionApp(model, tabRequest, requestedRemote, rememberIdleCoolDraft(settings.deviceId())) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalMotion provides rememberMotionAllowed()) {
+        key(settings.demoMode) { SessionApp(model, tabRequest, requestedRemote, rememberIdleCoolDraft(settings.deviceId())) }
+    }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -199,6 +202,7 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
     val active by model.activeNight.collectAsStateWithLifecycle()
     if (active != null) androidx.compose.runtime.SideEffect { coolDraft.clear() }
     val tonightScroll = rememberScrollState()
+    val navigation = rememberCoroutineScope()
     val review = rememberTonightReview()
     val closeSchedule = {
         scheduleFrom = null
@@ -315,8 +319,11 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
     var scene by rememberSaveable { mutableStateOf<LakeScene?>(null) }
     val lakeTaps = remember { LakeTaps() }
     scene?.let { LakeMoment(it) { scene = null } }
+    val bedsideChrome = remember { BedsideChrome() }
+    val saved = remember(tab, scheduleFrom, coolDraft.owner) { mutableIntStateOf(0) }
     Scaffold(
-        topBar = {
+        containerColor = if (bedsideChrome.open) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background,
+        topBar = { bedsideChrome.Bar {
             Column(Modifier.fillMaxWidth().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 val tokens = paletteTokens
                 androidx.compose.foundation.layout.FlowRow(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth()
@@ -331,7 +338,10 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.size(32.dp).background(tokens.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center) {
-                            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_nc_moon), null,
+                            if (receiptVisible(saved.intValue)) {
+                                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_nc_check), stringResource(R.string.motion_saved),
+                                    Modifier.size(22.dp).testTag("setting-saved"), tint = tokens.visible(tokens.connected))
+                            } else Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_nc_moon), null,
                                 Modifier.size(22.dp), tint = tokens.visible(tokens.accent))
                         }
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = tokens.ink)
@@ -343,7 +353,7 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
                     inline = scheduleFrom == null && (tab == Tab.REMOTE ||
                         tab == Tab.TONIGHT && active?.isNap != true && active?.isQuickPreset != true))
             }
-        },
+        } },
         snackbarHost = {
             // The measured message gets its own space above navigation, outside every scroll viewport.
             SnackbarHost(snackbar, Modifier.onSizeChanged { noticeHeight = it.height }) { data ->
@@ -372,7 +382,7 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
                 }
             }
         },
-        bottomBar = {
+        bottomBar = { bedsideChrome.Bar {
             Column {
                 if (parkedDrafts.isNotEmpty()) {
                     NocturneTextButton(onClick = {
@@ -401,64 +411,71 @@ private fun SessionApp(model: AppViewModel, tabRequest: Int, requestedRemote: Bo
                                 pair.forEach { item ->
                                     val selected = tab == item
                                     Row(Modifier.weight(1f).heightIn(min = 48.dp)
-                                        .background(if (selected) selectedFill else tokens.ground, RoundedCornerShape(12.dp))
+                                        .background(motionTint(if (selected) selectedFill else tokens.ground), RoundedCornerShape(12.dp))
                                         .nocturneFocusRing(inside = true).selectable(selected, role = Role.Tab) { chooseTab(item) }.padding(horizontal = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                        Text(stringResource(item.label), color = if (selected) selectedInk else tokens.ink2,
+                                        Text(stringResource(item.label), color = motionTint(if (selected) selectedInk else tokens.ink2),
                                             textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
                                     }
                                 }
                             }
                         }
                     }
-                } else {
-                    NavigationBar(containerColor = tokens.ground, tonalElevation = 0.dp, modifier = navigation) {
+                } else with(remember { TabInk() }) {
+                    NavigationBar(containerColor = androidx.compose.ui.graphics.Color.Transparent, tonalElevation = 0.dp,
+                        modifier = navigation.tabUnderlay(tab.ordinal, selectedFill)) {
                         Tab.entries.forEach { item ->
                             NavigationBarItem(
                                 modifier = Modifier.nocturneFocusRing(inside = true),
                                 selected = tab == item, onClick = { chooseTab(item) },
-                                icon = { Icon(androidx.compose.ui.res.painterResource(item.icon), null, Modifier.size(24.dp)) },
+                                icon = { Icon(androidx.compose.ui.res.painterResource(item.icon), null, Modifier.tabIcon(item.ordinal).size(24.dp)) },
                                 label = { Text(stringResource(item.label), style = MaterialTheme.typography.bodyMedium,
+                                    color = motionTint(if (tab == item) selectedInk else tokens.ink2),
                                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
                                 colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
                                     selectedIconColor = selectedInk, selectedTextColor = selectedInk,
                                     unselectedIconColor = tokens.ink2, unselectedTextColor = tokens.ink2,
-                                    indicatorColor = selectedFill),
+                                    indicatorColor = androidx.compose.ui.graphics.Color.Transparent),
                             )
                         }
                     }
                 }
             }
-        },
+        } },
     ) { padding ->
       // Phones use the full width; on tablets and in landscape the content stays a readable column.
-      Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-        val modifier = Modifier.widthIn(max = MaxContentWidth)
-        // Keep the top and navigation fixed. A scroll-to request must reveal the whole
-        // target above even a multi-line accessibility notice, not underneath its dismiss action.
-        val feedbackHeight = with(density) { noticeHeight.toDp() }
-        val unobscured = modifier.padding(bottom = feedbackHeight)
-        val scheduleOrigin = scheduleFrom
-        if (scheduleOrigin != null) WeeklyScheduleScreen(model, unobscured, weeklyScroll,
-            backLabel = stringResource(scheduleOrigin.label), picker = weeklyPicker, selectedId = weeklySelection,
-            onPicker = { day, selection -> weeklyPicker = day; weeklySelection = selection },
-            onBack = closeSchedule, onEdit = { editDraft(it, true) })
-        else when (tab) {
-            Tab.TONIGHT -> TonightScreen(model, modifier, onEdit = edit, onEditPhase = editPhase,
-                onOpenRemote = { tab = Tab.REMOTE }, scroll = tonightScroll, review = review,
-                feedbackHeight = feedbackHeight,
-                onOpenSchedule = openSchedule,
-                onOpenReport = { showDeviceReport = true },
-                onOpenBackups = { tab = Tab.SETTINGS; alarmsRequest = 0; sleepRequest = 0; backupsRequest++ },
-                onOpenAlarmSettings = { tab = Tab.SETTINGS; backupsRequest = 0; sleepRequest = 0; alarmsRequest++ },
-                onOpenSleep = { tab = Tab.SETTINGS; backupsRequest = 0; alarmsRequest = 0; sleepRequest++ })
-            Tab.PROFILES -> ProfilesScreen(model, unobscured, onEdit = edit, onOpenSchedule = openSchedule, listState = profileScroll)
-            Tab.REMOTE -> RemoteScreen(model, unobscured, coolDraft)
-            Tab.SETTINGS -> SettingsScreen(model, unobscured, backupsRequest, alarmsRequest, settingsHomeRequest,
-                onBackupsRequestHandled = { if (backupsRequest == it) backupsRequest = 0 },
-                onAlarmsRequestHandled = { if (alarmsRequest == it) alarmsRequest = 0 },
-                sleepRequest = sleepRequest, onSleepRequestHandled = { if (sleepRequest == it) sleepRequest = 0 },
-                    onReturnToTonight = { tab = Tab.TONIGHT })
+      androidx.compose.runtime.CompositionLocalProvider(LocalSettingSaved provides { saved.intValue++ }) {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+          val modifier = Modifier.widthIn(max = MaxContentWidth)
+          // Keep the top and navigation fixed. A scroll-to request must reveal the whole
+          // target above even a multi-line accessibility notice, not underneath its dismiss action.
+          val feedbackHeight = with(density) { noticeHeight.toDp() }
+          val unobscured = modifier.padding(bottom = feedbackHeight)
+          val scheduleOrigin = scheduleFrom
+          if (scheduleOrigin != null) WeeklyScheduleScreen(model, unobscured, weeklyScroll,
+              backLabel = stringResource(scheduleOrigin.label), picker = weeklyPicker, selectedId = weeklySelection,
+              onPicker = { day, selection -> weeklyPicker = day; weeklySelection = selection },
+              onBack = closeSchedule, onEdit = { editDraft(it, true) })
+          else when (tab) {
+              Tab.TONIGHT -> TonightScreen(model, modifier, onEdit = edit, onEditPhase = editPhase,
+                  onOpenRemote = { tab = Tab.REMOTE }, scroll = tonightScroll, review = review,
+                  feedbackHeight = feedbackHeight,
+                  onOpenSchedule = openSchedule,
+                  onOpenReport = { showDeviceReport = true },
+                  onOpenBackups = { tab = Tab.SETTINGS; alarmsRequest = 0; sleepRequest = 0; backupsRequest++ },
+                  onOpenAlarmSettings = { tab = Tab.SETTINGS; backupsRequest = 0; sleepRequest = 0; alarmsRequest++ },
+                  onOpenSleep = { tab = Tab.SETTINGS; backupsRequest = 0; alarmsRequest = 0; sleepRequest++ })
+              Tab.PROFILES -> ProfilesScreen(model, unobscured, onEdit = edit, onOpenSchedule = openSchedule, listState = profileScroll)
+              Tab.REMOTE -> RemoteScreen(model, unobscured, coolDraft, bedsideChrome) {
+                  tab = Tab.TONIGHT
+                  navigation.launch { tonightScroll.scrollTo(0) }
+              }
+              Tab.SETTINGS -> SettingsScreen(model, unobscured, backupsRequest, alarmsRequest, settingsHomeRequest,
+                  onBackupsRequestHandled = { if (backupsRequest == it) backupsRequest = 0 },
+                  onAlarmsRequestHandled = { if (alarmsRequest == it) alarmsRequest = 0 },
+                  sleepRequest = sleepRequest, onSleepRequestHandled = { if (sleepRequest == it) sleepRequest = 0 },
+                      onReturnToTonight = { tab = Tab.TONIGHT })
+          }
         }
       }
     }

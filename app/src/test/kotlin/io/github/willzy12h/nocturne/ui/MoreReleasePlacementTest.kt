@@ -27,6 +27,7 @@ class MoreReleasePlacementTest {
             if (tracked) assertEquals(OutcomeKind.CONFIRMED, ui.graph.actions.execute(
                 ui.graph.actions.capture(NightActions.Command.START_NIGHT)).kind)
         } }
+        if (tracked) ui.compose.openTonightDetail()
         if (tracked) ui.compose.onNode(hasText(ui.s(R.string.recovery_more)) and hasClickAction()).performScrollTo().performClick()
         else ui.compose.onNode(hasText(ui.s(R.string.recovery_more)) and hasClickAction()).assertDoesNotExist()
         ui.compose.onNodeWithText("Request BedJet from another phone").assertDoesNotExist()

@@ -67,7 +67,7 @@ class MeasuredTemperaturesLayoutTest {
         ui.compose.runOnIdle { reading.value = initial.copy(actualTemperature = 74) }
         ui.compose.onNodeWithTag("reading-temperature").assertTextEquals("99°F")
         ui.compose.runOnIdle { reading.value = initial.copy(actualTemperature = 75) }
-        ui.compose.onNodeWithTag("reading-temperature").assertTextEquals("100°F")
+        ui.compose.onNodeWithTag("reading-temperature").assertTextEquals("99.5°F")
         assertEquals(room.left, bounds("reading-room").left)
         assertEquals(context, bounds("reading-reading-context"))
         assertEquals(icon, bounds("reading-mode-icon"))
