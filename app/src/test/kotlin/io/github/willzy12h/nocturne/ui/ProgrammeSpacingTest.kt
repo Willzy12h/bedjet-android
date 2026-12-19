@@ -51,7 +51,9 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
             val label = "${profile.name}, $width dp, $scale, $n steps"
             val graph = tag("night-bar")
             if (scale > 1f) graph.performScrollTo()
-            val captions = c.onAllNodesWithText("Height shows fan speed", substring = true, useUnmergedTree = true)
+            val caption = ui.compose.activity.resources.getQuantityString(
+                io.github.willzy12h.nocturne.R.plurals.stage_chart_caption, n, n)
+            val captions = c.onAllNodes(hasText(caption) or hasContentDescription(caption), useUnmergedTree = true)
                 .fetchSemanticsNodes().size
             val range = tag("tonight-content").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             val visual = c.onAllNodesWithTag("tonight-stage-values").fetchSemanticsNodes().isNotEmpty()
@@ -93,7 +95,7 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
             last.performScrollTo().performTouchInput { click() }
             c.waitForIdle()
             last.assertIsSelected()
-            tag("stage-open").performScrollTo().performClick()
+            last.performScrollTo().performClick()
             c.waitForIdle()
             last.assertIsNotSelected()
         }
@@ -106,8 +108,12 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
                 ui.renderPendingFrames()
                 tag("night-bar").performScrollTo()
                 ui.capture("proportional-12h-w$width")
-                val end = tag("night-bar").getUnclippedBoundsInRoot().bottom
-                assertTrue("Proportional labels overlap plot", tag("stage-select-1").getUnclippedBoundsInRoot().top >= end)
+                val strip = tag("night-bar").getUnclippedBoundsInRoot()
+                val first = tag("stage-select-1").getUnclippedBoundsInRoot()
+                val second = tag("stage-select-2").getUnclippedBoundsInRoot()
+                assertTrue("The proportional buttons must stay inside the chart row",
+                    first.top >= strip.top && first.bottom <= strip.bottom && second.top == first.top)
+                assertTrue("Adjacent proportional buttons cannot overlap", first.right <= second.left)
                 tag("stage-select-1").performScrollTo().performTouchInput { click() }.assertIsSelected()
             } finally {
                 ShadowPhoneClock.twentyFourHour = true

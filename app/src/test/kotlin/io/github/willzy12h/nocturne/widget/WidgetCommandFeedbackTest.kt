@@ -14,7 +14,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.glance.appwidget.compose
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import io.github.willzy12h.nocturne.App
@@ -76,8 +75,7 @@ class WidgetCommandFeedbackTest : io.github.willzy12h.nocturne.platform.Platform
         graph.actions.confirmMs = 25
         graph.actions.freshStatusMs = 25
         val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, QuickControlsReceiver::class.java) }
-        shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(73, info)
-        id = GlanceAppWidgetManager(app).getGlanceIdBy(73)
+        id = bindFeedbackWidget(app, info)
     }
 
     private suspend fun displayed(prefs: Preferences): List<String> {
@@ -136,8 +134,7 @@ class WidgetCommandFeedbackTest : io.github.willzy12h.nocturne.platform.Platform
 
     @Test fun offCancelsAReconnectedPresetAlreadyWaitingForTheCommandOwner() = runBlocking {
         val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, QuickControlsReceiver::class.java) }
-        shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(74, info)
-        val offWidget = GlanceAppWidgetManager(app).getGlanceIdBy(74)
+        val offWidget = bindFeedbackWidget(app, info)
         val waiting = WidgetReconnect.Deferred(id, WidgetActionCallback.QUICK,
             widgetRequest(app, WidgetAction("Cool", Command.COOL)))
         val entered = CompletableDeferred<Unit>()

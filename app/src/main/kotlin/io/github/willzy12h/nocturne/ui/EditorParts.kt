@@ -395,29 +395,17 @@ internal fun StepEditorContent(title: String, phase: Phase, fahrenheit: Boolean,
                 if (endTime != null) PauseReadout(nextMode, endTime, "step")
                 else StageFact(stringResource(R.string.parity_fan), stringResource(R.string.quiet_waiting), "step-static-fan")
             }
-            if (phase.mode.usesTemperature || turbo) {
-                val step = if (fahrenheit) 1 else 2
-                val range = phase.mode.temperatureRange
-                val temperatureLabel = stringResource(R.string.slider_temp)
-                val temperatureState = spokenTemp(temperature, fahrenheit)
-                StepperLayout(controls = !turbo,
-                    down = { RoundStep("−", stringResource(R.string.parity_cooler), 56, phase.temperature > range.first, "step-temp-down") {
-                        onChange(phase.copy(temperature = (phase.temperature - step).coerceIn(range)))
-                    } },
-                    up = { RoundStep("+", stringResource(R.string.parity_warmer), 56, phase.temperature < range.last, "step-temp-up") {
-                        onChange(phase.copy(temperature = (phase.temperature + step).coerceIn(range)))
-                    } }) { modifier ->
-                    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(tempText(temperature, fahrenheit), Modifier.testTag("step-temp")
-                            .then(if (turbo) Modifier else Modifier.sliderSemantics(temperatureLabel, temperatureState).semantics {
-                                progressBarRangeInfo = ProgressBarRangeInfo(temperature.toFloat(), range.first.toFloat()..range.last.toFloat(),
-                                    (range.last - range.first - 1).coerceAtLeast(0))
-                                setProgress { target -> onChange(phase.copy(temperature = target.roundToInt().coerceIn(range))); true }
-                            }), color = tokens.readableText(color, tokens.sheet, minimumContrast = 3f), fontSize = if (LocalConfiguration.current.fontScale >= 1.5f) 40.sp else 52.sp,
-                            fontWeight = FontWeight.Bold)
-                        Text(if (turbo) stringResource(R.string.parity_turbo_always, tempText(86, fahrenheit))
-                            else stringResource(R.string.parity_temperature), color = tokens.ink2, fontSize = 14.sp, textAlign = TextAlign.Center)
-                    }
+            if (turbo) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.parity_turbo_always, tempText(86, fahrenheit)), Modifier.weight(1f),
+                        color = tokens.ink2, fontSize = 14.sp)
+                    Text(tempText(temperature, fahrenheit), Modifier.testTag("step-temp"),
+                        color = tokens.readableText(color, tokens.sheet), fontWeight = FontWeight.Bold)
+                }
+            } else if (phase.mode.usesTemperature) {
+                TemperatureSlider(phase.mode, temperature, stringResource(R.string.parity_temperature),
+                    stringResource(R.string.slider_temp), fahrenheit, "step-temp", Modifier.fillMaxWidth()) {
+                    onChange(phase.copy(temperature = it))
                 }
             }
             if (phase.mode.usesFan) {

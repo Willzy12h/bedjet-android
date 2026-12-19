@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_partial_action">Export settings and profiles only</string>
+    <string name="backup_partial_help">This smaller copy leaves out history and original BedJet slots. Keep your full backup too.</string>
+    <string name="backup_partial_saved">Settings and profiles exported. No nights or slot originals included.</string>
+    <string name="snapshot_last_checked">Last verified full snapshot · %1$s</string>
+    <string name="backup_reason_size">The file exceeds 5 MiB. Try a separate settings and profiles copy.</string>
+    <string name="backup_reason_validation">The restore check failed. Keep your last full copy.</string>
+    <string name="backup_reason_storage">Check free space and access to the destination, then retry.</string>
+    <string name="backup_failed_export">Full file export failed. %1$s</string>
+    <string name="backup_failed_snapshot">Full snapshot failed. %1$s</string>
+    <string name="restore_profile_copy">This shared profile matches an existing ID. A separate copy will keep your current profile and its schedule intact.</string>
+    <string name="restore_settings_only">This file contains settings and profiles only. Local history, its retention period and saved slot originals will stay on this phone.</string>
+    <string name="restore_tonight">Tonight and the week ahead</string>
+    <string name="restore_none">Unassigned</string>
+    <string name="restore_no_window">No window</string>
+    <string name="restore_profile_change">Tonight · %1$s → %2$s</string>
+    <string name="restore_window_change">Wake window · %1$s → %2$s</string>
+    <string name="restore_kept_window">Your temporary wake window stays in place.</string>
+    <string name="restore_kept_wake">Your one-night wake stays at %1$s.</string>
+    <string name="restore_clear_stages">Tonight’s stage edits will clear because the programme or date has changed.</string>
+    <string name="restore_ignore_dated">One-night choices from the file will be ignored.</string>
+    <string name="restore_same_week">No change to the weekly programme.</string>
+    <string name="restore_changed_day">%1$s · %2$s → %3$s</string>
+    <string name="restore_updated_day">%1$s · %2$s will use the new settings.</string>
+    <string name="restore_stopped_start">The next automatic start for %1$s will be switched off.</string>
+    <string name="restore_affected_start">The next automatic start for %1$s will use the replacement profile.</string>
+    <string name="restore_protection">Wake protection</string>
+    <string name="restore_stage_edits">Tonight’s step adjustments and fan limit</string>
+</resources>

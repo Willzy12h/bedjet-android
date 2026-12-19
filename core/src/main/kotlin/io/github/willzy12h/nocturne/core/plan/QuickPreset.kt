@@ -13,8 +13,7 @@ data class QuickPreset(val id: String, val name: String, val steps: List<Phase>)
         if (id.isBlank() || id.length > 128 || id.any(Char::isISOControl)) return "The preset ID is invalid."
         if (name.isBlank() || name.length > 60 || name.any(Char::isISOControl)) return "Give your preset a name of up to 60 characters."
         if (steps.size !in 1..Limits.STEPS_PER_PROGRAM) return "Choose between 1 and 32 steps."
-        var previous: ProgramStep? = null
-        var continuousMinutes = 0
+        val heat = HeatingRun()
         for ((index, phase) in steps.withIndex()) {
             val step = phase.output()
             val mode = phase.mode
@@ -29,11 +28,7 @@ data class QuickPreset(val id: String, val name: String, val steps: List<Phase>)
                 else -> null
             }
             if (error != null) return "Step ${index + 1} · $error"
-            continuousMinutes = if (previous?.let { it.mode == step.mode && it.temperature == step.temperature && it.fanStep == step.fanStep } == true)
-                continuousMinutes + phase.minutes else phase.minutes
-            if (step.mode in setOf(Mode.TURBO, Mode.HEAT) && continuousMinutes > step.longestMinutes)
-                return "Step ${index + 1} · Shorten the uninterrupted ${step.mode.displayName} run."
-            previous = step
+            heat.append(step, phase.minutes.toLong())?.let { return "Step ${index + 1} · $it" }
         }
         return null
     }

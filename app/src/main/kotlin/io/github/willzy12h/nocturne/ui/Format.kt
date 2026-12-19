@@ -57,6 +57,7 @@ object Format {
         time.plusSeconds(30).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
 
     fun alarmClock(time: ZonedDateTime): String = clock(alarmDisplayTime(time))
+    fun exactAlarmClock(time: ZonedDateTime): String = format(if (twentyFourHour) "HH:mm:ss" else "h:mm:ss a").format(time)
     fun alarmDayClock(time: ZonedDateTime): String = dayClock(alarmDisplayTime(time))
 
     /** The time with its UTC offset, where the zone matters: "07:00 +01:00". */
@@ -76,7 +77,10 @@ object Format {
     fun temp(halfCelsius: Int, fahrenheit: Boolean, words: Words? = null): String {
         val celsius = halfCelsius / 2.0
         if (fahrenheit) {
-            val degrees = (celsius * 9 / 5 + 32).roundToInt()
+            // Adjacent half-degrees are 0.9°F apart. Only the two colliding labels need a decimal.
+            val tenths = halfCelsius * 9 + 320
+            val rounded = (tenths / 10.0).roundToInt()
+            val degrees = if (Math.floorMod(tenths, 10) in 4..5) (tenths / 10.0).toString() else rounded.toString()
             return words?.text(R.string.temp_fahrenheit, degrees) ?: "$degrees°F"
         }
         val number = if (halfCelsius % 2 == 0) celsius.roundToInt().toString() else celsius.toString()

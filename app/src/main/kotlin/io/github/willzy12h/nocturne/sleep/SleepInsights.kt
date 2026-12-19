@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 /** A session window from Health Connect. Only reported stages establish time asleep. */
 data class SleepNight(val start: Instant, val end: Instant, val stages: List<SleepStage>, val sourceId: String? = null) {
     val hasRecordedSleep: Boolean get() = stages.any {
-        SleepInsights.isAsleep(it.stage) && Duration.between(it.start, it.end).toMinutes() > 0
+        SleepInsights.isAsleep(it.stage) && minOf(end, it.end) > maxOf(start, it.start)
     }
 
     companion object {
@@ -58,12 +58,13 @@ data class SleepFigures(
 )
 
 /** A night's stage minutes set against the average of the other nights in range. */
-data class StageComparison(val stage: Int, val minutes: Int, val averageMinutes: Int) {
+data class StageComparison(val stage: Int, val minutes: Int, val averageMinutes: Int, val samples: Int) {
     val delta: Int get() = minutes - averageMinutes
 }
 
 /** Averages over the nights in range that have sleep data. */
-data class SleepAverages(val nights: Int, val asleepMinutes: Int, val usualBedtimeMinute: Int?, val stageMinutes: Map<Int, Int>)
+data class SleepAverages(val nights: Int, val asleepMinutes: Int, val usualBedtimeMinute: Int?, val stageMinutes: Map<Int, Int>,
+    val stageSamples: Map<Int, Int> = emptyMap())
 
 /** A wake that began shortly after the BedJet changed step, and how often that happened recently. */
 data class SleepNoticed(val wokeAt: Instant, val minutesAfter: Int, val mode: Mode, val temperature: Int, val nights: Int, val ofNights: Int)
@@ -91,40 +92,71 @@ object SleepInsights {
     fun isAsleep(stage: Int) = stage == SLEEPING || stage == LIGHT || stage == DEEP || stage == REM
     fun isAwake(stage: Int) = stage == AWAKE || stage == OUT_OF_BED || stage == AWAKE_IN_BED
 
-    private fun minutes(from: Instant, to: Instant) = Duration.between(from, to).toMinutes().coerceAtLeast(0).toInt()
+    private fun minutes(from: Instant, to: Instant) = (Duration.between(from, to).toMillis().coerceAtLeast(0) / 60_000.0).roundToInt()
 
-    fun figures(night: SleepNight): SleepFigures {
-        val stages = night.stages.sortedBy { it.start }
-        val inBed = minutes(night.start, night.end)
-        val asleep = stages.filter { isAsleep(it.stage) }.sumOf { minutes(it.start, it.end) }
-        val firstSleep = stages.firstOrNull { isAsleep(it.stage) }
-        val lastSleep = stages.lastOrNull { isAsleep(it.stage) }
-        // Awake spells between the first and last sleep; touching awake stages are one spell.
-        val spells = mutableListOf<Pair<Instant, Instant>>()
-        if (firstSleep != null && lastSleep != null) {
-            stages.filter { isAwake(it.stage) && it.start >= firstSleep.end && it.end <= lastSleep.start }.forEach { stage ->
-                val last = spells.lastOrNull()
-                if (last != null && Duration.between(last.second, stage.start).toMinutes() < 1) spells[spells.lastIndex] = last.first to stage.end
-                else spells += stage.start to stage.end
-            }
-        }
-        val longest = spells.maxByOrNull { Duration.between(it.first, it.second) }
-        val totals = stages.groupBy {
-            when {
-                isAwake(it.stage) -> AWAKE
-                isAsleep(it.stage) -> it.stage
+    /** Sweep the clipped edges once. Duplicate or overlapping tracker intervals cannot create extra time.
+     * Conflicting sleep labels only establish sleep; a simultaneous awake and asleep report is ambiguous. */
+    internal fun timeline(night: SleepNight): List<SleepStage> {
+        val edges = sortedMapOf<Instant, MutableList<Pair<Int, Int>>>()
+        for (stage in night.stages) {
+            val from = maxOf(stage.start, night.start)
+            val to = minOf(stage.end, night.end)
+            if (from >= to) continue
+            val code = when {
+                isAwake(stage.stage) -> AWAKE
+                isAsleep(stage.stage) -> stage.stage
                 else -> UNKNOWN
             }
+            edges.getOrPut(from) { mutableListOf() }.add(code to 1)
+            edges.getOrPut(to) { mutableListOf() }.add(code to -1)
         }
-            .mapValues { (_, list) -> list.sumOf { minutes(it.start, it.end) } }.filterValues { it > 0 }
+        val active = mutableMapOf<Int, Int>()
+        var from = night.start
+        val output = mutableListOf<SleepStage>()
+        for ((to, changes) in edges) {
+            if (active.isNotEmpty() && from < to) {
+                val sleeping = active.keys.filter(::isAsleep)
+                val code = when {
+                    AWAKE in active -> if (sleeping.isEmpty()) AWAKE else UNKNOWN
+                    sleeping.isEmpty() -> UNKNOWN
+                    else -> sleeping.filterNot { it == SLEEPING }.singleOrNull() ?: SLEEPING
+                }
+                val last = output.lastOrNull()
+                if (last?.stage == code && last.end == from) output[output.lastIndex] = last.copy(end = to)
+                else output.add(SleepStage(from, to, code))
+            }
+            for ((code, delta) in changes) {
+                val count = active.getOrDefault(code, 0) + delta
+                if (count == 0) active.remove(code) else active[code] = count
+            }
+            from = to
+        }
+        return output
+    }
+
+    fun figures(night: SleepNight): SleepFigures {
+        val stages = timeline(night)
+        val inBed = minutes(night.start, night.end)
+        val durations = stages.groupBy { it.stage }.mapValues { (_, list) ->
+            list.fold(Duration.ZERO) { sum, stage -> sum.plus(Duration.between(stage.start, stage.end)) }
+        }
+        val asleepMillis = durations.filterKeys(::isAsleep).values.sumOf { it.toMillis() }
+        val inBedMillis = Duration.between(night.start, night.end).toMillis()
+        val asleep = (asleepMillis / 60_000.0).roundToInt()
+        val firstSleep = stages.firstOrNull { isAsleep(it.stage) }
+        val lastSleep = stages.lastOrNull { isAsleep(it.stage) }
+        val spells = stages.filter { it.stage == AWAKE && firstSleep != null && lastSleep != null &&
+            it.start >= firstSleep.end && it.end <= lastSleep.start }
+        val longest = spells.maxByOrNull { Duration.between(it.start, it.end) }
+        val totals = durations.mapValues { (_, duration) -> (duration.toMillis() / 60_000.0).roundToInt() }
         return SleepFigures(
             inBedMinutes = inBed,
             asleepMinutes = asleep,
             fellAsleepMinutes = firstSleep?.let { minutes(night.start, it.start) },
             wakeCount = spells.size,
-            longestWakeMinutes = longest?.let { minutes(it.first, it.second) } ?: 0,
-            longestWakeAt = longest?.first,
-            efficiencyPercent = if (inBed == 0) 0 else (asleep * 100f / inBed).roundToInt().coerceIn(0, 100),
+            longestWakeMinutes = longest?.let { minutes(it.start, it.end) } ?: 0,
+            longestWakeAt = longest?.start,
+            efficiencyPercent = if (inBedMillis <= 0) 0 else (asleepMillis * 100.0 / inBedMillis).roundToInt().coerceIn(0, 100),
             stageMinutes = totals,
         )
     }
@@ -203,14 +235,15 @@ object SleepInsights {
         val figures = nights.map(::figures)
         if (figures.isEmpty()) return SleepAverages(0, 0, null, emptyMap())
         val stages = figures.flatMap { it.stageMinutes.keys }.toSet()
-            .associateWith { code -> (figures.sumOf { it.stageMinutes[code] ?: 0 } / figures.size.toFloat()).roundToInt() }
+            .associateWith { code -> figures.mapNotNull { it.stageMinutes[code] } }
         // Bedtimes after noon count as the evening before, so 23:30 and 00:30 average to midnight, not noon.
         val bedtimes = nights.map { it.start.atZone(zone) }.map { (it.hour * 60 + it.minute).let { m -> if (m < 12 * 60) m + 1440 else m } }
         return SleepAverages(
             nights = figures.size,
             asleepMinutes = (figures.sumOf { it.asleepMinutes } / figures.size.toFloat()).roundToInt(),
             usualBedtimeMinute = bedtimes.sorted()[bedtimes.size / 2] % 1440,
-            stageMinutes = stages,
+            stageMinutes = stages.mapValues { it.value.average().roundToInt() },
+            stageSamples = stages.mapValues { it.value.size },
         )
     }
 
@@ -219,27 +252,38 @@ object SleepInsights {
         val sleep = day.sleep?.takeIf(SleepNight::hasRecordedSleep) ?: return emptyList()
         val earlier = all.filter { it.date < day.date && it.sleep?.hasRecordedSleep == true }
         val dates = earlier.map { it.date }.distinct().sortedDescending().take(RECENT_NIGHTS)
-        val average = averages(earlier.filter { it.date in dates }, zone).stageMinutes
-        if (average.isEmpty()) return emptyList()
+        val average = averages(earlier.filter { it.date in dates }, zone)
         val mine = figures(sleep).stageMinutes
-        return listOf(AWAKE, REM, LIGHT, SLEEPING, DEEP, UNKNOWN).filter { it in mine || it in average }
-            .map { StageComparison(it, mine[it] ?: 0, average[it] ?: 0) }
+        return listOf(AWAKE, REM, LIGHT, SLEEPING, DEEP).mapNotNull { code ->
+            val samples = average.stageSamples[code] ?: return@mapNotNull null
+            if (samples < 2 || code !in mine) return@mapNotNull null
+            StageComparison(code, mine.getValue(code), average.stageMinutes.getValue(code), samples)
+        }
     }
 
     /** Wakes on [day] that began within [NOTICE_WINDOW_MINUTES] of a BedJet step change; the first of each step. */
     private fun wakesAfterSteps(day: SleepDay): List<SleepNoticed> {
         val sleep = day.sleep ?: return emptyList()
         val plan = day.plan ?: return emptyList()
-        val figures = figures(sleep)
-        if (figures.wakeCount == 0) return emptyList()
-        val firstSleep = sleep.stages.first { isAsleep(it.stage) }.start
-        val wakes = sleep.stages.filter { isAwake(it.stage) && it.start > firstSleep }.map { it.start }
-        val changes = plan.steps.drop(1).filter { it.minutes > 0 && it.step.mode != Mode.WAIT }
-        return changes.mapNotNull { change ->
-            val at = change.startsAt.toInstant()
-            wakes.firstOrNull { !it.isBefore(at) && Duration.between(at, it).toMinutes() <= NOTICE_WINDOW_MINUTES }?.let { woke ->
-                SleepNoticed(woke, Duration.between(at, woke).toMinutes().toInt(), change.step.mode, change.step.temperature, 0, 0)
-            }
+        val stages = timeline(sleep)
+        val lastSleep = stages.lastOrNull { isAsleep(it.stage) } ?: return emptyList()
+        val wakes = stages.zipWithNext().mapNotNull { (before, after) ->
+            after.start.takeIf { after.stage == AWAKE && isAsleep(before.stage) &&
+                before.end == it && after.end <= lastSleep.start }
+        }
+        val changes = plan.steps.zipWithNext().mapNotNull { (previous, next) ->
+            val a = previous.step
+            val b = next.step
+            val changed = a.mode != b.mode || b.mode.usesFan && a.fanStep != b.fanStep ||
+                b.mode.usesTemperature && a.temperature != b.temperature
+            next.takeIf { changed && previous.minutes > 0 && next.minutes > 0 &&
+                previous.endsAt.toInstant() == next.startsAt.toInstant() }
+        }
+        return wakes.mapNotNull { woke ->
+            val change = changes.lastOrNull { it.startsAt.toInstant() <= woke } ?: return@mapNotNull null
+            val delay = Duration.between(change.startsAt.toInstant(), woke)
+            if (delay > Duration.ofMinutes(NOTICE_WINDOW_MINUTES)) null
+            else SleepNoticed(woke, delay.toMinutes().toInt(), change.step.mode, change.step.temperature, 0, 0)
         }
     }
 
@@ -249,8 +293,10 @@ object SleepInsights {
      */
     fun noticed(day: SleepDay, all: List<SleepDay>): SleepNoticed? {
         val first = wakesAfterSteps(day).firstOrNull() ?: return null
-        val recent = all.filter { it.sleep != null && it.plan != null && !it.start.isAfter(day.start) }
-            .sortedByDescending { it.start }.take(RECENT_NIGHTS)
+        val previous = all.filter { it.date < day.date && it.sleep?.hasRecordedSleep == true && it.plan != null }
+            .groupBy { it.date }.toSortedMap(reverseOrder()).values.take(RECENT_NIGHTS - 1)
+            .mapNotNull { representative(it) }
+        val recent = listOf(day) + previous
         val count = recent.count { wakesAfterSteps(it).isNotEmpty() }
         return if (count >= NOTICE_MINIMUM_NIGHTS) first.copy(nights = count, ofNights = recent.size) else null
     }

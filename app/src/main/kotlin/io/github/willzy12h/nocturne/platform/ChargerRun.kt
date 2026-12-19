@@ -9,14 +9,11 @@ import io.github.willzy12h.nocturne.core.night.ChangeKind
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.night.PreparedChange
 import io.github.willzy12h.nocturne.core.night.WakeOrigin
-import io.github.willzy12h.nocturne.core.plan.NightPreview
 import io.github.willzy12h.nocturne.core.plan.Profile
-import io.github.willzy12h.nocturne.core.plan.TonightOverride
 import io.github.willzy12h.nocturne.core.plan.WakeChoice
 import io.github.willzy12h.nocturne.core.store.LoggedNotice
 import io.github.willzy12h.nocturne.core.store.NoticeKind
 import io.github.willzy12h.nocturne.core.store.deviceId
-import io.github.willzy12h.nocturne.night.AlarmSource
 import io.github.willzy12h.nocturne.night.CommandOutcome
 import io.github.willzy12h.nocturne.night.CommandOrigin
 import io.github.willzy12h.nocturne.night.NightActions.Command
@@ -40,10 +37,10 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
         val key get() = automatic?.key ?: window.key(device)
         val requiresCharging get() = automatic?.settings?.onlyIfCharging ?: true
     }
-    private fun candidate(): Candidate? {
+    private fun candidate(booking: AutoStartTicket? = ticket): Candidate? {
         val repo = graph.repository; val now = graph.now(); val settings = repo.settings.value
-        if (ticket != null || settings.platform.autoStart != null) {
-            val plan = AutoStartSchedule.due(graph, ticket) ?: return null
+        if (booking != null || settings.platform.autoStart != null) {
+            val plan = AutoStartSchedule.due(graph, booking) ?: return null
             return Candidate(plan.profile, plan.settings.deviceId!!,
                 BedtimeWindow(plan.startAt, plan.startAt, plan.startAt.plusMinutes(15)), plan)
         }
@@ -55,14 +52,10 @@ class ChargerRun(private val graph: Graph, private val charging: () -> Boolean,
     }
     private fun eligible(candidate: Candidate, ownAttempt: Boolean = false, requireReadableData: Boolean = true): Boolean {
         val repo = graph.repository; val settings = repo.settings.value; val now = graph.now()
-        val current = candidate() ?: return false
+        val current = candidate(candidate.automatic?.ticket() ?: ticket) ?: return false
         if (current.key != candidate.key || current.profile != candidate.profile ||
             current.automatic?.fingerprint != candidate.automatic?.fingerprint || settings.deviceId() != candidate.device) return false
-        val alarm = AlarmSource.describe(graph.context, settings)
-        val guardedAlarm = io.github.willzy12h.nocturne.core.plan.AlarmPolicy(settings).requiresWakeConfirmation(candidate.profile) && candidate.automatic?.wakeSource == AutoStartWakeSource.ALARM
-        val override = settings.resolveWakeOverride(now).takeUnless { guardedAlarm }
-            ?: candidate.automatic?.wakeAt?.let { TonightOverride(it.toString(), now.toString()) }
-        val preview = NightPreview.forStartNow(candidate.profile, now, alarm?.time, override, settings, alarm?.creator, candidate.automatic?.startAt)
+        val preview = io.github.willzy12h.nocturne.night.automaticProgramme(graph, candidate.profile, candidate.automatic, now)
         val claims = repo.automation.value.claims
         val active = repo.activeNight.value
         val ownPendingStart = ownAttempt && active?.pending?.kind == ChangeKind.START &&

@@ -37,7 +37,7 @@ class EditorLargeTextReachabilityTest(private val look: FixtureLook) {
             ui.checkControl(ui.compose.onNodeWithTag("step-mode-$mode"), "Mode $mode")
         ui.checkLayout(ui.compose.onNodeWithTag("step-temp"), "Temperature value")
         ui.checkLayout(ui.compose.onNodeWithTag("step-length"), "Length value")
-        for (tag in listOf("step-temp-down", "step-temp-up", "step-length-down", "step-length-up", "step-chip-30", "step-chip-45", "step-chip-60", "step-chip-120", "step-type-time", "step-delete", "step-done"))
+        for (tag in listOf("step-temp-slider", "step-length-down", "step-length-up", "step-chip-30", "step-chip-45", "step-chip-60", "step-chip-120", "step-type-time", "step-delete", "step-done"))
             ui.checkControl(ui.compose.onNodeWithTag(tag), tag)
         ui.compose.onNodeWithTag("step-type-time").performScrollTo().performClick()
         ui.checkControl(ui.compose.onNode(hasText("Done") and hasClickAction() and hasAnyAncestor(isDialog() and hasAnyDescendant(hasTestTag("type-time-hours")))), "Accept typed time", scroll = false)
@@ -54,7 +54,7 @@ class EditorLargeTextReachabilityTest(private val look: FixtureLook) {
         ui.compose.openTonightProfileEditor()
         ui.compose.onNodeWithTag("editor-middle-summary").performScrollTo().performClick()
         for (tag in listOf("middle-temp-start", "middle-temp-end")) ui.checkLayout(ui.compose.onNodeWithTag(tag), tag)
-        for (tag in listOf("middle-temp-start-down", "middle-temp-start-up", "middle-temp-end-down", "middle-temp-end-up", "middle-shape-1", "middle-shape-2", "middle-shape-3", "middle-shape-6"))
+        for (tag in listOf("middle-temp-start-slider", "middle-temp-end-slider", "middle-shape-1", "middle-shape-2", "middle-shape-3", "middle-shape-6"))
             ui.checkControl(ui.compose.onNodeWithTag(tag), tag)
         val plotLabels = ui.compose.onAllNodes(hasAnyAncestor(hasTestTag("editor-middle-sheet")), useUnmergedTree = true)
             .fetchSemanticsNodes().mapNotNull { node ->

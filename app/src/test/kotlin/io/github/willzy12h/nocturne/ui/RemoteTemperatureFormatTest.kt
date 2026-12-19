@@ -12,6 +12,13 @@ class RemoteTemperatureFormatTest {
         assertEquals("78°F", Format.temp(51, fahrenheit = true))
     }
 
+    @Test fun neighbouringFahrenheitTargetsRemainDistinct() {
+        assertEquals("72.5°F", Format.temp(45, true))
+        assertEquals("73.4°F", Format.temp(46, true))
+        val range = 38..86
+        assertEquals(range.count(), range.map { Format.temp(it, true) }.distinct().size)
+    }
+
     @Test fun coolPlannerMaximumStillFormatsAs31C() {
         assertEquals("31°C", Format.temp(Mode.COOL.temperatureRange.last, fahrenheit = false))
     }

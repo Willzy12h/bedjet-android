@@ -40,11 +40,15 @@ import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
+import io.github.willzy12h.nocturne.core.store.ScheduledWake
 import io.github.willzy12h.nocturne.core.plan.AlarmPolicy
 import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.platform.*
 import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.TimeRow
+import io.github.willzy12h.nocturne.night.AutoStartEdit
+import io.github.willzy12h.nocturne.night.saveAutomaticSchedule
+import io.github.willzy12h.nocturne.ui.NapOverlapReview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
@@ -75,26 +79,27 @@ import kotlin.math.roundToInt
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val plan = remember(saved, profiles, resume, automation.claims, automation.skippedStarts) { AutoStartSchedule.nextScheduled(graph) }
-    fun save(expected: AutoStartSettings? = null, expectedTarget: String? = null, transform: (AutoStartSettings) -> AutoStartSettings) {
+    val revision by graph.napRevision.collectAsStateWithLifecycle()
+    val plan = remember(saved, profiles, resume, automation.claims, automation.skippedStarts, revision) { AutoStartSchedule.nextScheduled(graph) }
+    var review by remember(saved.targetDevice) { mutableStateOf<AutoStartEdit.Review?>(null) }
+    fun save(expected: AutoStartSettings? = null, expectedTarget: String? = null, approved: AutoStartEdit.Review? = null,
+        transform: (AutoStartSettings) -> AutoStartSettings) {
         scope.launch {
-            var rejected = false
             try {
-                graph.repository.updateSettings { current ->
-                    val before = AutoStartSchedule.settings(graph)
-                    if (current.demoMode || (expected != null && (before != expected || current.targetDevice != expectedTarget))) {
-                        rejected = true; current
-                    } else {
-                        val next = transform(before)
-                        if (next.validationErrors().isNotEmpty() || (next.enabled && graph.repository.profile(next.profileId!!) == null)) {
-                            rejected = true; current
-                        } else current.copy(platform = current.platform.copy(autoStart = next, chargerAutoStart = false, chargerDevice = null))
-                    }
+                when (val result = saveAutomaticSchedule(graph, expected, expectedTarget, approved, transform)) {
+                    AutoStartEdit.Changed -> message = context.getString(R.string.auto_start_review_settings)
+                    AutoStartEdit.Applied -> message = null
+                    is AutoStartEdit.Review -> review = result
                 }
-                if (rejected) message = context.getString(R.string.auto_start_review_settings)
-                else { message = null; ChargerJobs.sync(graph) }
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) { message = context.getString(R.string.feature_saving_failed) }
+        }
+    }
+    review?.let { checked ->
+        NapOverlapReview(java.time.ZonedDateTime.parse(checked.booking.start), checked.booking.off,
+            checked.overlaps, savingAuto = true, dismiss = { review = null }) {
+            review = null
+            save(checked.prior, checked.booking.device, checked) { checked.updated }
         }
     }
     fun enable(expected: AutoStartSettings, target: String?) {
@@ -172,6 +177,35 @@ import kotlin.math.roundToInt
             NocturneSlider(value = offset, onValueChange = { offset = it }, valueRange = 60f..1080f, steps = 33,
                 enabled = editable, onValueChangeFinished = { save { it.copy(minutesBeforeWake = offset.roundToInt()) } },
                 modifier = Modifier.semantics { contentDescription = duration }, colors = amountSliderColors())
+        }
+        Text(stringResource(R.string.scheduled_wake_title), style = MaterialTheme.typography.titleSmall)
+        ScheduledWake.entries.forEach { source ->
+            val label = when (source) {
+                ScheduledWake.INHERIT -> if (config.mode == AutoStartMode.FIXED) R.string.scheduled_wake_inherit
+                    else R.string.scheduled_wake_relative
+                ScheduledWake.ALARM -> R.string.scheduled_wake_alarm
+                ScheduledWake.USUAL -> R.string.scheduled_wake_usual
+                ScheduledWake.TIME -> R.string.scheduled_wake_specific
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("auto-wake-${source.name}")
+                .selectable(config.wakeMode == source, enabled = editable, role = Role.RadioButton,
+                    onClick = { save { it.copy(wakeMode = source) } }), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(config.wakeMode == source, onClick = null, enabled = editable, colors = nocturneRadioColors())
+                Text(stringResource(label), Modifier.weight(1f))
+            }
+        }
+        if (config.wakeMode == ScheduledWake.ALARM) {
+            AutomationSwitch(stringResource(R.string.scheduled_skip_missing), config.skipIfMissing, editable) { value ->
+                save { it.copy(skipIfMissing = value) }
+            }
+            Text(stringResource(if (config.skipIfMissing) R.string.scheduled_missing_help else R.string.scheduled_fallback_help),
+                style = MaterialTheme.typography.bodySmall)
+        } else if (config.wakeMode == ScheduledWake.TIME && editable) {
+            TimeRow(stringResource(R.string.wake_time), config.specificWakeMinute) { minute ->
+                save(config, saved.targetDevice) { it.copy(specificWakeMinute = minute) }
+            }
+        }
+        if (config.mode == AutoStartMode.BEFORE_WAKE || config.wakeMode != ScheduledWake.INHERIT) {
             // Use the same eligible occurrence as the scheduler. A skipped or guarded night
             // without a plan must never advertise the profile wake as an upcoming start.
             val wake = plan?.wakeAt
@@ -181,9 +215,15 @@ import kotlin.math.roundToInt
                     stringResource(R.string.auto_start_alarm_wake, Format.clock(wake))
                 wake != null && plan.wakeSource == AutoStartWakeSource.OVERRIDE ->
                     stringResource(R.string.auto_start_override_wake, Format.clock(wake))
+                wake != null && config.wakeMode == ScheduledWake.TIME ->
+                    stringResource(R.string.scheduled_wake_at, Format.dayClock(wake))
+                wake != null && config.wakeMode != ScheduledWake.INHERIT ->
+                    stringResource(R.string.scheduled_usual_at, Format.dayClock(wake))
                 wake != null && plan.wakeSource == AutoStartWakeSource.PROFILE ->
                     stringResource(R.string.auto_start_profile_fallback, Format.clock(wake))
                 !config.enabled -> stringResource(R.string.auto_start_disabled)
+                config.wakeMode == ScheduledWake.ALARM && config.skipIfMissing && editable && saved.targetDevice == config.deviceId ->
+                    stringResource(R.string.scheduled_no_alarm)
                 guarded && editable && saved.targetDevice == config.deviceId -> stringResource(R.string.auto_start_no_guarded_wake)
                 else -> stringResource(R.string.auto_start_no_start)
             }, Modifier.testTag("before-wake-preview"), style = MaterialTheme.typography.bodySmall)

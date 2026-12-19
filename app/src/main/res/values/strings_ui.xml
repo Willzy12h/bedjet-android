@@ -75,6 +75,7 @@
     <plurals name="a11y_minutes"><item quantity="one">%d minute</item><item quantity="other">%d minutes</item></plurals>
     <plurals name="a11y_steps"><item quantity="one">%d step</item><item quantity="other">%d steps</item></plurals>
     <!-- History (U09) -->
+    <string name="history_step_no_output">%1$s · %2$s · %3$s · %4$s</string>
     <string name="history_revision">Revision %1$d · wake %2$s · %3$s</string>
     <plurals name="history_steps"><item quantity="one">%d step</item><item quantity="other">%d steps</item></plurals>
     <string name="history_curve_applied">The curve shows the saved programme for this night.</string>
@@ -178,7 +179,7 @@
     <string name="tonight_state_unknown">BedJet state unknown. Check the BedJet before another programme.</string>
     <string name="tonight_state_manual">Tracking manually. Nocturne hasn\'t resumed the programme.</string>
     <!-- The step running now: block, mode and fan. -->
-    <string name="tonight_start_now">Start night now</string>
+    <string name="tonight_start_now">Start night</string>
     <string name="tonight_set_wake">Set tonight</string>
     <string name="tonight_choose_wake_and_start">Choose wake time and start</string>
     <!-- %1$s is a day and time, for example "Tue 07:00". -->
@@ -322,7 +323,7 @@
     <string name="duration_hours">%1$d h</string>
     <string name="duration_hours_minutes">%1$d h %2$d min</string>
     <string name="temp_celsius">%1$s°C</string>
-    <string name="temp_fahrenheit">%1$d°F</string>
+    <string name="temp_fahrenheit">%1$s°F</string>
     <string name="timeline_warming_up">warming up</string>
     <string name="timeline_easing_off">easing off</string>
     <string name="timeline_building">building</string>

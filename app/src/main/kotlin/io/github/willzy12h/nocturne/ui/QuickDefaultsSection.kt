@@ -97,6 +97,7 @@ internal fun QuickDefaultsSection(model: AppViewModel, settings: Settings) {
             title = quickModeLabel(context, preset, settings.fahrenheit),
             subtitle = stringResource(R.string.quick_summary, tempText(preset.temperature, settings.fahrenheit),
                 preset.fanPercent, runLengthText(preset.minutes)), modifier = Modifier.fillMaxWidth().testTag("quick-default-${mode.name}")) {
+                if (mode == Mode.COOL) QuickCoolLink(model, settings)
                 if (!QuickDefaults.valid(preset)) Text(stringResource(R.string.uat_quick_invalid),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 TextButton(onClick = { editing = preset }) {
@@ -120,7 +121,34 @@ internal fun QuickDefaultsSection(model: AppViewModel, settings: Settings) {
  * follows it (none to twenty minutes). Saving changes only the setting and never sends anything.
  */
 @Composable
-internal fun BoostEditor(model: AppViewModel, settings: Settings, onClose: () -> Unit) {
+internal fun QuickCoolLink(model: AppViewModel, settings: Settings) {
+    val choice = QuickDefaults.selection(settings, Mode.COOL)
+    val onSaved = LocalSettingSaved.current
+    val independent = choice.source == QuickDefaults.Source.OVERRIDE
+    val source = stringResource(when (choice.source) {
+        QuickDefaults.Source.BUILT_IN -> R.string.quick_cool_factory
+        QuickDefaults.Source.EXTEND_WARM -> R.string.quick_cool_link_warm
+        QuickDefaults.Source.EXTEND_COOL -> R.string.quick_cool_link_cool
+        QuickDefaults.Source.OVERRIDE -> R.string.quick_cool_independent
+    })
+    val preview = if (independent) QuickDefaults.resolve(QuickDefaults.withoutOverride(settings, Mode.COOL), Mode.COOL)
+        else choice.preset
+    Text(source, Modifier.testTag("quick-cool-source"), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.quick_cool_impact, tempText(preview.temperature, settings.fahrenheit),
+        preview.fanPercent, runLengthText(preview.minutes)), style = MaterialTheme.typography.bodySmall)
+    TextButton(onClick = {
+        model.saveWithReceipt(onSaved) { current ->
+            if (QuickDefaults.selection(current, Mode.COOL) != choice) current
+            else if (independent) QuickDefaults.withoutOverride(current, Mode.COOL)
+            else QuickDefaults.withPreset(current, choice.preset)
+        }
+    }, enabled = QuickDefaults.valid(preview), modifier = Modifier.testTag("quick-cool-link")) {
+        Text(stringResource(if (independent) R.string.quick_cool_reset else R.string.quick_cool_freeze))
+    }
+}
+
+@Composable
+internal fun BoostEditor(model: AppViewModel, settings: Settings, onSaved: () -> Unit = LocalSettingSaved.current, onClose: () -> Unit) {
     val context = LocalContext.current
     val turbo = io.github.willzy12h.nocturne.core.protocol.Limits.TURBO_MINUTES
     var minutes by remember { mutableIntStateOf(settings.boostMinutes.coerceIn(turbo, 30)) }
@@ -159,7 +187,10 @@ internal fun BoostEditor(model: AppViewModel, settings: Settings, onClose: () ->
                     onValueChangeFinished = {}, colors = sliderColors(heatColour))
             }
         },
-        confirmButton = { TextButton(onClick = { model.updateSettings { it.copy(boostMinutes = minutes) }; onClose() }) {
+        confirmButton = { TextButton(onClick = {
+            val requested = minutes
+            model.saveWithReceipt(onSaved) { it.copy(boostMinutes = requested) }
+            onClose() }) {
             Text(stringResource(R.string.uat_quick_save)) } },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.uat_quick_cancel)) } })
 }
@@ -168,6 +199,7 @@ internal fun BoostEditor(model: AppViewModel, settings: Settings, onClose: () ->
 @Composable
 internal fun QuickPresetEditor(model: AppViewModel, settings: Settings, original: ActionPreset, onClose: () -> Unit) {
     val context = LocalContext.current
+    val onSaved = LocalSettingSaved.current
     run {
         var draft by remember(original) { mutableStateOf(original) }
         // The time as typed; what is saved is never longer than these settings allow.
@@ -215,7 +247,10 @@ internal fun QuickPresetEditor(model: AppViewModel, settings: Settings, original
                 }
             },
             confirmButton = { TextButton(onClick = {
-                if (saved != null && QuickDefaults.valid(saved)) { model.updateSettings { QuickDefaults.withPreset(it, saved) }; onClose() }
+                if (saved != null && QuickDefaults.valid(saved)) {
+                    model.saveWithReceipt(onSaved) { QuickDefaults.withPreset(it, saved) }
+                    onClose()
+                }
             }, enabled = valid) { Text(stringResource(R.string.uat_quick_save)) } },
             dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.uat_quick_cancel)) } })
     }

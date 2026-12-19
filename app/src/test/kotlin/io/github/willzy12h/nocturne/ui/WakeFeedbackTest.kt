@@ -64,7 +64,7 @@ class WakeFeedbackTest {
         compose.runOnUiThread { runBlocking { graph.repository.updateSettings { it.setWakeOverride(at, now) } } }
     }
     private fun startNight() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitUntil {
             graph.repository.activeNight.value?.confidence == Confidence.CONFIRMED && graph.actions.busy.value.runningLabel == null
         }
@@ -76,10 +76,10 @@ class WakeFeedbackTest {
     }
 
     @Test fun theNoAlarmNoteDoesNotContradictATonightOnlyWake() {
-        waitFor("Start night now")
+        waitFor("Start night")
         setOverride(graph.now().plusHours(8))
-        waitFor(s(R.string.wake_origin_override))
-        compose.onNodeWithTag("tonight-wake-source").performClick()
+        compose.onNodeWithTag("tonight-wake-source")
+            .assertWakeSource(s(R.string.wake_origin_override)).performClick()
         compose.onNodeWithText(s(R.string.wake_details)).assertExists()
         assertTrue(has("Tonight-only wake", substring = true))
         assertFalse(has(s(R.string.alarm_row_missing)))
@@ -88,7 +88,8 @@ class WakeFeedbackTest {
     @Test fun theTonightOnlyWakeSaysWhenItLapses() {
         val wake = graph.now().plusHours(8)
         setOverride(wake)
-        waitFor(s(R.string.wake_origin_override))
+        waitFor("Start night")
+        compose.onNodeWithTag("tonight-wake-source").assertWakeSource(s(R.string.wake_origin_override))
         val before = requireNotNull(graph.repository.settings.value.resolveWakeOverride(graph.now()))
         compose.onNodeWithTag("tonight-wake-source").performScrollTo().assertIsDisplayed().performClick()
         val expiry = s(R.string.override_expiry, Format.clock(wake),
@@ -130,8 +131,9 @@ class WakeFeedbackTest {
         compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(night.wakeAt))
         compose.onNodeWithTag("tonight-fixed-wake").assertHasNoClickAction()
             .assert(hasAnyDescendant(hasText(s(R.string.quiet_planned))))
-        compose.onNodeWithTag("tonight-card")
-            .assert(hasAnyDescendant(hasText(s(R.string.gpt12_wake_profile_fallback), substring = true)))
+        compose.openTonightDetail()
+        compose.onNodeWithTag("programme-wake-source").performScrollTo()
+            .assertIsDisplayed().assertTextEquals(s(R.string.gpt12_wake_profile_fallback))
     }
 
     @Test fun anEditSavedForTheNextNightSaysSoOnTonight() {

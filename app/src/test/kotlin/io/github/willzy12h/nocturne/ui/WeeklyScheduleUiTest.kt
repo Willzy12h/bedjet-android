@@ -19,6 +19,21 @@ class WeeklyScheduleUiTest {
     private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f)
     @get:Rule val rules = ui.rules
 
+    @Test fun savingFridayOnlyCreatesAnIndependentAssignmentAndReturnsToThatDay() {
+        val repo = ui.graph.repository
+        val original = repo.profiles.value.first()
+        ui.tab(ui.s(R.string.tab_profiles))
+        ui.compose.onNodeWithTag("profiles-weekly-schedule").performClick()
+        ui.compose.onNodeWithTag("weekly-day-5").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("weekly-edit-${original.id}").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("editor-copy-day").performScrollTo().performClick()
+        ui.waitUntil { repo.profiles.value.any { it.name.endsWith(" · Friday") } }
+        val copy = repo.profiles.value.single { it.name.endsWith(" · Friday") }
+        org.junit.Assert.assertEquals(copy.id, repo.settings.value.weeklySchedule?.profileIdFor(java.time.DayOfWeek.FRIDAY))
+        org.junit.Assert.assertEquals(original, repo.profile(original.id))
+        ui.compose.onNodeWithTag("weekly-save-day").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun editingAProfileReturnsToThePendingFridayChoice() {
         val target = ui.graph.repository.profiles.value[1]
         val other = ui.graph.repository.profiles.value.first()
@@ -43,7 +58,9 @@ class WeeklyScheduleUiTest {
         ui.compose.onNodeWithTag("tonight-picker-schedule").assertIsDisplayed()
         ui.compose.onNodeWithTag("tonight-picker-use").performClick()
         ui.waitUntil { ui.graph.repository.settings.value.tonightChoice?.profileId == target.id }
+        ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("tonight-profile-scope").performScrollTo().assertIsDisplayed()
+        ui.compose.onNodeWithTag("programme-close").performClick()
         ui.compose.onNodeWithTag("tonight-change").performScrollTo().performClick()
         ui.compose.onNodeWithTag("tonight-picker-schedule").performClick()
         ui.compose.onNodeWithTag("weekly-tonight-override").performScrollTo().assertIsDisplayed()

@@ -1,13 +1,19 @@
 package io.github.willzy12h.nocturne.core.night
 
 import io.github.willzy12h.nocturne.core.link.SourcedStatus
+import io.github.willzy12h.nocturne.core.link.ReportProgress
+import io.github.willzy12h.nocturne.core.link.DeviceId
+import io.github.willzy12h.nocturne.core.plan.Block
+import io.github.willzy12h.nocturne.core.plan.recoverMetadata
 import io.github.willzy12h.nocturne.core.plan.Plan
 import io.github.willzy12h.nocturne.core.plan.PlanException
 import io.github.willzy12h.nocturne.core.plan.withStageValues
+import io.github.willzy12h.nocturne.core.plan.withQuietLimit
+import io.github.willzy12h.nocturne.core.plan.withoutQuiet
 import io.github.willzy12h.nocturne.core.protocol.CommandSafety
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.core.protocol.Mode
-import io.github.willzy12h.nocturne.core.protocol.ProgramStep
+import io.github.willzy12h.nocturne.core.plan.HeatingRun
 import io.github.willzy12h.nocturne.core.protocol.StoredProgram
 import java.time.Duration
 import java.time.ZonedDateTime
@@ -15,7 +21,9 @@ import java.util.UUID
 
 /** Immutable submission against the programme and the exact row the person saw. */
 data class StageFanChange(val expected: NightIdentity, val deviceId: String, val activeIndex: Int, val values: Map<Int, Int>,
-    val temperatures: Map<Int, Int> = emptyMap()) {
+    val temperatures: Map<Int, Int> = emptyMap(),
+    /** null keeps the current limit, 0 removes it. */
+    val changeQuiet: Int? = null) {
     fun matches(plan: Plan, report: DeviceStatus, now: ZonedDateTime): Boolean {
         val (index, entry) = plan.stepAt(now) ?: return false
         val step = entry.step
@@ -37,6 +45,21 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
             latest.status == beforePrepare.status.copy(extra = null) && matches(plan, beforePrepare.status, now)
     }
 
+    /** A temporary prefix is already on the unit. Prove its return before unlocking a later edit.
+     * The caller holds the command lock and checks the same ready session on both sides of the read. */
+    fun afterReturn(night: ActiveNight, at: ZonedDateTime, report: SourcedStatus, after: Long): ActiveNight? {
+        val temporary = night.temporary ?: return night
+        if (night.identity != expected || night.deviceId != deviceId || night.actualEnd != null ||
+            night.trackingManual || night.pending != null || night.confidence != Confidence.CONFIRMED || night.isTestRun ||
+            at.isBefore(ZonedDateTime.parse(temporary.until)) || (report.source == null && !DeviceId.isDemo(deviceId)) ||
+            !ReportProgress.FRESH_PROGRESS.accepts(report, deviceId, after)) return null
+        val plan = night.applied.plan() ?: return null
+        val base = temporary.base.plan() ?: return null
+        if (plan.steps.size != night.applied.programSteps.size || base.steps.size != temporary.base.programSteps.size ||
+            plan.steps.getOrNull(activeIndex)?.block == Block.TEMPORARY || !matches(plan, report.status, at)) return null
+        return night.copy(temporary = null, applied = AppliedProgram.from(plan.recoverMetadata(base), night.applied.revision))
+    }
+
     fun prepare(night: ActiveNight, now: ZonedDateTime, report: DeviceStatus): Preparation {
         if (night.identity != expected || deviceId != night.deviceId) return Preparation.Stale(expected, night.identity)
         val plan = night.applied.plan()
@@ -46,7 +69,9 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
             night.applied.programSteps.size != plan.steps.size || !matches(plan, report, now))
             return Preparation.Refused("Waiting for a matching BedJet programme report.")
         val indices = values.keys + temperatures.keys
-        if (indices.isEmpty() || indices.any { it !in activeIndex..plan.steps.lastIndex })
+        if (changeQuiet != null && (night.isNap || night.isQuickPreset || !now.isBefore(plan.wake)))
+            return Preparation.Refused("Quiet is only available before this night’s wake.")
+        if ((indices.isEmpty() && changeQuiet == null) || indices.any { it !in activeIndex..plan.steps.lastIndex })
             return Preparation.Refused("That step has already ended or changed.")
         val active = plan.steps[activeIndex]
         // The BedJet accepts whole minutes. Preserve the programme's original minute alignment
@@ -62,28 +87,31 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
                     val clock = start.toLocalTime().plusMinutes(Duration.between(start, entry.endsAt).toMinutes())
                     remaining.copy(step = remaining.step.copy(hours = clock.hour, minutes = clock.minute, endsAtClockTime = true))
                 } else remaining
-                timed.withStageValues(values[activeIndex + offset], temperatures[activeIndex + offset], profile.limits)
+                timed.withoutQuiet().withStageValues(values[activeIndex + offset], temperatures[activeIndex + offset], profile.limits)
             }
             if (night.isQuickPreset || night.isNap) {
-                if (suffix.any { it.step.mode == Mode.TURBO && it.step.fanStep != 19 })
-                    return Preparation.Refused("Turbo uses 100% fan in this programme.")
-                // These editors limit adjacent, identical Heat runs as a whole. Include the played
-                // prefix even when the changed row is in the future. Earlier rewritten prefixes
-                // with unavailable control history are conservatively counted towards the cutoff.
-                var prior: ProgramStep? = plan.steps.first().step
-                var minutes = Duration.between(ZonedDateTime.parse(night.startedAt), plan.start).toMinutes().coerceAtLeast(0)
-                fun fits(step: ProgramStep, duration: Long): Boolean {
-                    if (prior?.let { it.mode == step.mode && it.fanStep == step.fanStep && it.temperature == step.temperature } != true)
-                        minutes = 0
-                    minutes += duration
-                    prior = step
-                    return step.mode !in setOf(Mode.HEAT, Mode.TURBO) || minutes <= step.longestMinutes
+                // An inherited Turbo can have a lower profile ceiling. Preserve the exact
+                // compiled output, with no option to start a different Turbo on this path.
+                suffix.forEachIndexed { i, entry ->
+                    if (entry.step.mode == Mode.TURBO) {
+                        val old = plan.steps[activeIndex + i]
+                        val source = if (old.step.mode == Mode.WAIT) old.fanSource else old.step
+                        if (source?.mode != Mode.TURBO || entry.step.fanStep != source.fanStep ||
+                            entry.step.temperature != source.temperature || (night.isQuickPreset && source.fanStep != 19))
+                            return Preparation.Refused("Keep the original Turbo setting or skip this step.")
+                    }
                 }
-                if (plan.steps.take(activeIndex).any { !fits(it.step, it.minutes.toLong()) } ||
-                    !fits(active.step, elapsed) || suffix.any { !fits(it.step, it.minutes.toLong()) })
-                    return Preparation.Refused("Shorten the uninterrupted heating run or choose another fan speed.")
+                val heat = HeatingRun()
+                // A previous rewrite may have removed some played steps. Count that time
+                // against the first known output. A zero-length slice cannot break a run.
+                heat.append(plan.steps.first().step, Duration.between(ZonedDateTime.parse(night.startedAt), plan.start).toMinutes())
+                plan.steps.take(activeIndex).forEach { heat.append(it.step, it.minutes.toLong()) }
+                heat.append(active.step, elapsed)
+                for (entry in suffix) heat.append(entry.step, entry.minutes.toLong())?.let { return Preparation.Refused(it) }
             }
+            val cap = (changeQuiet ?: plan.quietLimit)?.takeUnless { it == 0 }
             val updated = Plan(start, plan.wake, suffix, plan.firstStageNumber + activeIndex)
+                .withQuietLimit(cap, profile.limits)
             if (CommandSafety.programme(StoredProgram(profile.name, updated.programSteps), start.toLocalTime()) != null)
                 return Preparation.Refused("Outside the limits for this programme.")
             val revision = night.revision + 1
@@ -93,4 +121,27 @@ data class StageFanChange(val expected: NightIdentity, val deviceId: String, val
             Preparation.Ready(PreparedChange(updated, intended, night, request))
         } catch (e: PlanException) { Preparation.Refused(e.message.orEmpty()) }
     }
+}
+
+/** A reset is one normal, guarded rewrite. The currently applied plan owns the baseline,
+ * including its revised alarm and all timing. Never rebuild the night from the library. */
+fun ActiveNight.restoreStages(current: Int, selected: Int? = null): StageFanChange? {
+    if (isTestRun || trackingManual || temporary != null || pending != null || confidence != Confidence.CONFIRMED ||
+        actualEnd != null || (selected == null && (isNap || isQuickPreset))) return null
+    val programme = applied.plan() ?: return null
+    val rows = programme.steps
+    if (current !in rows.indices) return null
+    val fans = mutableMapOf<Int, Int>()
+    val targets = mutableMapOf<Int, Int>()
+    for (i in current..rows.lastIndex) {
+        if (selected != null && selected != i) continue
+        val source = rows[i].fanSource?.takeIf { it.mode.usesFan } ?: continue
+        fans[i] = (source.fanStep + 1) * 5
+        if (source.mode.usesTemperature) targets[i] = source.temperature
+    }
+    // Earlier drafts could contain a temporary ceiling. A whole-programme reset
+    // removes it, but restoring one step must never alter a different step.
+    val clearLimit = selected == null && programme.quietLimit != null && rows[current].startsAt.isBefore(programme.wake)
+    if (fans.isEmpty() && !clearLimit) return null
+    return StageFanChange(identity, deviceId, current, fans, targets, changeQuiet = 0.takeIf { clearLimit })
 }

@@ -22,7 +22,6 @@ import androidx.glance.appwidget.compose
 import androidx.activity.ComponentActivity
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import io.github.willzy12h.nocturne.App
@@ -82,8 +81,7 @@ class WidgetConfirmationTest : io.github.willzy12h.nocturne.platform.PlatformGra
         original = graph.repository.activeNight.value!!
         writes = 0
         val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, QuickControlsReceiver::class.java) }
-        shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(74, info)
-        id = GlanceAppWidgetManager(app).getGlanceIdBy(74)
+        id = bindFeedbackWidget(app, info)
     }
 
     private fun descendants(view: View): List<View> = listOf(view) +
@@ -100,8 +98,7 @@ class WidgetConfirmationTest : io.github.willzy12h.nocturne.platform.PlatformGra
             else widgetPreset(app, key!!)!!.label
         if (single) {
             val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, SingleActionReceiver::class.java) }
-            shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(75, info)
-            id = GlanceAppWidgetManager(app).getGlanceIdBy(75)
+            id = bindFeedbackWidget(app, info)
         }
         val remote = if (single) SingleActionWidget().compose(app, id = id, size = DpSize(340.dp, 240.dp),
             state = preferencesOf(SingleActionWidget.KEY_COMMAND to command.name, SingleActionWidget.KEY_LABEL to label))

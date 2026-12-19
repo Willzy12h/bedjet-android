@@ -34,6 +34,7 @@ internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGu
     val context = LocalContext.current
     var reviewed by remember { mutableStateOf<CapturedQuickAction?>(null) }
     var edit by remember { mutableStateOf(false) }
+    var confirmed by remember { mutableIntStateOf(0) }
     Row(modifier.heightIn(min = 48.dp).testTag("remote-boost-details").nocturneFocusRing(16.dp)
         .modeTileSurface(tokens, tokens.accent, false, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.remote_boost_details)) {
@@ -43,11 +44,14 @@ internal fun RemoteBoost(model: AppViewModel, settings: Settings, guard: NightGu
             else review()
         }.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(R.drawable.ic_nc_ramp), null, Modifier.size(20.dp), tint = tokens.visible(tokens.accent))
+        androidx.compose.foundation.layout.Box(Modifier.size(20.dp)) {
+            Icon(painterResource(R.drawable.ic_nc_ramp), null, Modifier.size(20.dp), tint = tokens.visible(tokens.accent))
+            ConfirmationMark(confirmed, "boost-saved", cover = true, saved = true)
+        }
         Text(stringResource(R.string.shortcut_boost), color = tokens.readableText(tokens.accent, tokens.surface),
             style = MaterialTheme.typography.labelLarge)
     }
-    if (edit) BoostEditor(model, settings) { edit = false }
+    if (edit) BoostEditor(model, settings, onSaved = { confirmed++ }) { edit = false }
     reviewed?.let { captured ->
         val preset = requireNotNull(captured.end.actionPreset)
         val night by model.activeNight.collectAsStateWithLifecycle()

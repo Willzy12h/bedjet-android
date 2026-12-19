@@ -24,7 +24,15 @@ data class HistoryEvent(val at: String, val kind: EventKind, val detail: String,
     val bedding: Bedding? = null)
 
 @Serializable
-data class RecordedStep(val block: Block, val mode: Mode, val temperature: Int, val fanPercent: Int, val startsAt: String, val minutes: Int)
+data class RecordedStep(val block: Block, val mode: Mode, val temperature: Int, val fanPercent: Int, val startsAt: String, val minutes: Int) {
+    // WAIT still carries protocol placeholders in old backups and active programmes.
+    val outputPercent: Int? get() = when {
+        mode == Mode.WAIT -> 0
+        mode.usesFan -> fanPercent
+        else -> null
+    }
+    val targetTemperature: Int? get() = temperature.takeIf { mode.usesTemperature }
+}
 
 @Serializable
 data class TempSample(val at: String, val room: Int, val air: Int)

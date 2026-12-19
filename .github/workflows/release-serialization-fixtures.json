@@ -126,7 +126,10 @@
       "minutesBeforeWake": 510,
       "profileId": "release-profile",
       "deviceId": "ble:AA:BB:CC:DD:EE:FF",
-      "onlyIfCharging": true
+      "onlyIfCharging": true,
+      "wakeMode": "ALARM",
+      "skipIfMissing": false,
+      "specificWakeMinute": 450
     },
     "platform": {
       "bedtimeReminder": true,
@@ -147,7 +150,16 @@
       },
       "fallbackProfileId": "release-profile"
     },
-    "stageFans": { "signature": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "values": { "1": 0, "2": 30 }, "temperatures": { "2": 48 } },
+    "stageFans": {
+      "signature": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "values": { "1": 0, "2": 30 },
+      "temperatures": { "2": 48 },
+      "quietLimit": 30,
+      "restoreFans": { "1": 45 },
+      "originalWake": "2026-10-24T07:00Z",
+      "evening": "2026-10-23"
+    },
+    "archivePart": {"hash":"NYst6LwyHPcBMN2lbowixnUBxxR0NtNnz1joojLPi/s=","data":["eyJzY2hlbWEiOjUsImNyZWF0ZWRBdCI6IjIwMjYtMTItMThUMTk6NDdaIiwicHJvZmlsZXMiOltdLCJzZXR0aW5ncyI6e30sInNsb3RCYWNrdXBzIjpbXSwiaGlzdG9yeSI6W119"]},
     "customPreset": {
       "id": "rest-and-cool",
       "name": "Turbo, rest and cool",
@@ -312,10 +324,17 @@
     },
     "applied": {
       "firstStageNumber": 2,
+      "quietLimit": 30,
+      "beforeQuiet": { "0": 70 },
+      "skippedControls": { "1": { "$ref": "programStep" } },
       "fanSources": { "0": { "$ref": "programStep" } },
       "steps": [
         {
           "$ref": "recordedStep"
+        },
+        {
+          "block": "MIDDLE", "mode": "WAIT", "temperature": 0, "fanPercent": 0,
+          "startsAt": "2026-10-23T23:47Z", "minutes": 10
         }
       ],
       "start": "2026-10-23T22:30Z",
@@ -324,7 +343,8 @@
       "programSteps": [
         {
           "$ref": "programStep"
-        }
+        },
+        { "mode": "WAIT", "fanStep": 0, "temperature": 0, "hours": 0, "minutes": 10 }
       ]
     },
     "record": {
@@ -610,7 +630,8 @@
       "temporary": {
         "$ref": "temporary"
       },
-      "shortAlarmNightMinutes": 120
+      "shortAlarmNightMinutes": 120,
+      "autoFollowAlarm": true
     },
     "temporary": {
       "base": {
@@ -727,6 +748,11 @@
     ],
     "io.github.willzy12h.nocturne.core.plan.NapPreset": [
       { "$ref": "nap" },
+      {
+        "opening": [{ "$ref": "phase" }],
+        "skippedOpenings": [0],
+        "cooling": { "mode": "COOL", "temperature": 46, "fanPercent": 55, "minutes": 15 }
+      },
       { "untilWake": null, "useProfileOpening": true },
       {}
     ],
@@ -828,7 +854,31 @@
       },
       {}
     ],
+    "io.github.willzy12h.nocturne.core.store.ScheduledWake": [
+      "INHERIT", "ALARM", "USUAL", "TIME"
+    ],
+    "io.github.willzy12h.nocturne.core.store.HistoryArchive$Manifest": [
+      {
+        "schema": 6, "archiveVersion": 1, "records": 0,
+        "library": { "$ref": "archivePart" }, "history": [],
+        "checksum": "G/j5B9PxMYlNJ/1UrtrAt47DLRI2z4BTSjib38RsIUc="
+      }
+    ],
+    "io.github.willzy12h.nocturne.core.store.HistoryArchive$Part": [{ "$ref": "archivePart" }],
+    "io.github.willzy12h.nocturne.core.store.HistoryArchive$Segment": [
+      { "first": 90, "records": [{ "$ref": "record" }] }
+    ],
+    "io.github.willzy12h.nocturne.core.store.BackupScope": [
+      "FULL", "SETTINGS_AND_PROFILES", "PROFILE"
+    ],
     "io.github.willzy12h.nocturne.core.store.BackupBundle": [
+      {
+        "scope": "PROFILE",
+        "schema": 5,
+        "createdAt": "2026-10-23T22:30Z",
+        "profiles": [{ "$ref": "profile" }],
+        "settings": {}, "slotBackups": [], "history": []
+      },
       {
         "$ref": "backup"
       },

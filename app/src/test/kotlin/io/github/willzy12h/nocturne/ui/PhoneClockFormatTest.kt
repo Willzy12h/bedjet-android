@@ -43,6 +43,7 @@ class PhoneClockFormatTest {
         Format.followPhoneClock(app)
         val alarm = ZonedDateTime.parse("2026-11-11T07:14:59Z")
         assertEquals("07:15", Format.alarmClock(alarm))
+        assertEquals("07:14:59", Format.exactAlarmClock(alarm))
         assertEquals("07:14", Format.clock(alarm))
         assertEquals("07:14", Format.alarmClock(alarm.withSecond(29)))
         assertEquals("07:15", Format.alarmClock(alarm.withMinute(15).withSecond(0)))
@@ -51,6 +52,8 @@ class PhoneClockFormatTest {
         ShadowPhoneClock.twentyFourHour = false
         Format.followPhoneClock(app)
         assertEquals("7:15 AM", Format.alarmClock(alarm).uppercase().replace(' ', ' '))
+        assertEquals("7:14:59 AM", Format.exactAlarmClock(alarm).uppercase().replace(' ', ' '))
+        assertEquals("11:59:30 PM", Format.exactAlarmClock(midnight).uppercase().replace(' ', ' '))
         assertEquals("THU 12:00 AM", Format.alarmDayClock(midnight).uppercase().replace(' ', ' '))
     }
 }

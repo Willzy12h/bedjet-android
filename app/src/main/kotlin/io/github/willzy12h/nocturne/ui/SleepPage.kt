@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -258,6 +259,12 @@ internal fun SleepTrendCard(days: List<SleepDay>, today: LocalDate, range: Int, 
     }
 }
 
+/** Anchor the two ends. Omit a weekly tick if the opening partial week is shorter
+ * than four days — in the 30-day view it would sit one bar from the first date. */
+internal fun showTrendDate(index: Int, range: Int): Boolean =
+    range <= 7 || index == 0 || index == range - 1 ||
+        (range <= 30 && index >= 4 && (range - 1 - index) % 7 == 0)
+
 private fun trendGap(range: Int) = when {
     range <= 7 -> 10.dp
     range <= 30 -> 3.dp
@@ -330,8 +337,7 @@ private fun BedJetTrendRow(slots: List<LocalDate>, bedJetByDate: Map<LocalDate, 
                         drawRoundRect(tint, Offset(left, bottom - markHeight), Size(width, markHeight),
                             CornerRadius(minOf(width / 2, 2.dp.toPx())), style = androidx.compose.ui.graphics.drawscope.Stroke(.75.dp.toPx()))
                     }
-                    val showLabel = range <= 7 || i == 0 || i == slots.lastIndex || (range <= 30 && i % 7 == slots.lastIndex % 7)
-                    if (showLabel) {
+                    if (showTrendDate(i, range)) {
                         val label = measurer.measure(date.format(dayFormat), if (date == selected) selectedStyle else labelStyle)
                         val x = (i * slot + (slot - label.size.width) / 2).coerceIn(0f, (size.width - label.size.width).coerceAtLeast(0f))
                         drawText(label, topLeft = Offset(x, size.height - label.size.height))
@@ -632,7 +638,8 @@ internal fun SleepCompareCard(day: SleepDay, all: List<SleepDay>, zone: ZoneId) 
             Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(colour))
-                    Text(stringResource(SleepLane.of(row.stage).label), Modifier.weight(1f), color = tokens.ink, fontSize = 14.sp)
+                    Text(pluralStringResource(R.plurals.sleep_comparison_sample, row.samples,
+                        stringResource(SleepLane.of(row.stage).label), row.samples), Modifier.weight(1f), color = tokens.ink, fontSize = 14.sp)
                     Text(durationText(row.minutes), color = tokens.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(delta, Modifier.width(78.dp), color = tokens.ink2, fontSize = 13.sp, textAlign = TextAlign.End)
                 }
@@ -858,27 +865,48 @@ internal fun lastNight(days: List<SleepDay>, today: LocalDate): SleepDay? {
 /** Opening a report uses its own record or tracker identity, never the date as an identifier. */
 @Composable
 internal fun TonightHistory(model: AppViewModel, onOpen: () -> Unit, review: TonightReview,
-    data: SleepPageData, visibleRecap: String?) {
+    data: SleepPageData, visibleRecap: String?, paired: Boolean,
+    morningToggle: (@Composable (Modifier, Boolean) -> Unit)?, morningContent: @Composable () -> Unit) {
     val now = model.now()
     val today = now.toLocalDate()
     val zone = now.zone
     val recent = remember(data.days, today) {
         SleepInsights.inRange(data.days, today, 7).filter { it.record != null || it.sleep?.hasRecordedSleep == true }
     }
-    val latest = recent.firstOrNull() ?: return
-    val last = remember(recent) { lastNight(recent, today) }
+    if (recent.isEmpty()) {
+        morningToggle?.invoke(Modifier, false)
+        morningContent()
+        return
+    }
+    val latest = recent.first()
+    val last = remember(recent, today) { lastNight(recent, today) }
     val key = latest.selectionId
     fun open(day: SleepDay) {
         model.selectedSleepSession.value = day.record?.let { "bedjet:" + it.id } ?: day.selectionId
         onOpen()
     }
     val expanded = review.expandedNight == key
-    val duration = last?.sleep?.takeIf { last.date == today && last == latest }
+    // Starting tonight or recording a later nap does not erase last night's sleep.
+    val duration = last?.sleep?.takeIf { last.date == today }
         ?.let { durationText(SleepInsights.figures(it).asleepMinutes) }
-    TonightHistoryAction(stringResource(R.string.history_title),
-        detail = duration?.let { stringResource(R.string.last_night_duration, it) },
-        expanded = expanded, modifier = Modifier.testTag("last-night")) {
-        review.expandedNight = if (expanded) null else key
+    val pair = paired && morningToggle != null
+    @Composable fun history(modifier: Modifier) {
+        TonightHistoryAction(stringResource(R.string.history_title),
+            detail = duration?.let { stringResource(if (pair) R.string.motion_short_sleep else R.string.last_night_duration, it) },
+            expanded = expanded, paired = pair, modifier = modifier.testTag("last-night")) {
+            review.expandedNight = if (expanded) null else key
+        }
+    }
+    if (pair) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            morningToggle(Modifier.weight(1f), true)
+            history(Modifier.weight(1f))
+        }
+        morningContent()
+    } else {
+        morningToggle?.invoke(Modifier, false)
+        morningContent()
+        history(Modifier)
     }
     LakeDisclosure(expanded) {
         // The matching sleep strip may already be visible under Morning recap.
@@ -891,17 +919,74 @@ internal fun TonightHistory(model: AppViewModel, onOpen: () -> Unit, review: Ton
         }
     }
     val weekOpen = review.expandedWeek == key
-    TonightHistoryAction(stringResource(R.string.lake_week), expanded = weekOpen, weekly = true,
-        modifier = Modifier.testTag("weekly-recap-toggle")) {
+    val heading = stringResource(R.string.lake_week)
+    TonightHistoryAction(heading, expanded = weekOpen, weekly = true,
+        modifier = Modifier.testTag("weekly-recap-toggle"),
+        summary = { ThreeDaySummary(heading, today, recent) }) {
         review.expandedWeek = if (weekOpen) null else key
         review.weekSelection = null
     }
     LakeDisclosure(weekOpen) {
-        val picked = recent.firstOrNull { it.selectionId == review.weekSelection } ?: latest
-        SleepTrendCard(recent, today, 7, picked, zone) { review.weekSelection = it.selectionId }
+        var range by androidx.compose.runtime.saveable.rememberSaveable(key) { mutableIntStateOf(7) }
+        var all by androidx.compose.runtime.saveable.rememberSaveable(range, key) { mutableStateOf(false) }
+        Segmented(listOf(7 to stringResource(R.string.motion_period_7),
+            14 to stringResource(R.string.motion_period_14), 30 to stringResource(R.string.motion_period_30)),
+            range, tag = "week-range") { range = it; review.weekSelection = null }
+        // Only ask Health Connect for older readings when that range is opened.
+        val extended = if (range > 7) rememberSleepDays(model, range + 1) else data
+        val readings = if (!extended.healthOff && extended.availability == null) data else extended
+        val sessions = remember(readings.days, today, range) {
+            SleepInsights.inRange(readings.days, today, range).filter { it.record != null || it.sleep?.hasRecordedSleep == true }
+        }
+        val picked = sessions.firstOrNull { it.selectionId == review.weekSelection } ?: sessions.firstOrNull() ?: latest
+        SleepTrendCard(sessions, today, range, picked, zone) { review.weekSelection = it.selectionId }
         NocturneOutlinedButton(onClick = { open(picked) },
             modifier = Modifier.fillMaxWidth().testTag("lake-week-open")) {
             Text(stringResource(R.string.lake_more_history))
+        }
+        sessions.take(if (all) sessions.size else 3).forEachIndexed { i, day ->
+            RecentSession(day, zone, "week-session-$i") { open(day) }
+        }
+        if (sessions.size > 3) TextButton(onClick = { all = !all },
+            modifier = Modifier.fillMaxWidth().testTag("week-sessions-all")) {
+            Text(stringResource(if (all) R.string.motion_collapse_sessions else R.string.motion_expand_sessions))
+        }
+    }
+}
+
+/** Compare like with like. Only the tracker can supply sleep. Without it, label
+ * BedJet evidence separately and leave days without both reports blank. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThreeDaySummary(heading: String, today: LocalDate, recent: List<SleepDay>) {
+    val tokens = paletteTokens
+    val (sleep, values) = remember(today, recent) {
+        val days = recent.filter { it.record?.isNap != true }.groupBy { it.date }
+        val showSleep = recent.any { it.record?.isNap != true && it.sleep?.hasRecordedSleep == true }
+        showSleep to (2 downTo 0).map { offset ->
+            val date = today.minusDays(offset.toLong())
+            val day = SleepInsights.representative(days[date].orEmpty())
+            val time = if (showSleep) day?.sleep?.takeIf { it.hasRecordedSleep }?.let { SleepInsights.figures(it).asleepMinutes }
+                else day?.record?.let { SleepInsights.bedJetEvidence(it).minutesBetweenReports }
+            date to time
+        }
+    }
+    val small = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(heading, Modifier.weight(1f), color = tokens.ink, style = MaterialTheme.typography.labelLarge)
+        Text(stringResource(if (sleep) R.string.sleep_figure_asleep else R.string.motion_reports),
+            color = tokens.ink2, style = small)
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        values.forEachIndexed { i, (date, minutes) ->
+            val amount = when {
+                minutes == null -> "—"
+                minutes < 60 -> stringResource(R.string.motion_preview_mins, minutes)
+                else -> stringResource(R.string.motion_preview_hours, minutes / 60, minutes % 60)
+            }
+            Text(date.format(DateTimeFormatter.ofPattern("EEE")) + " " + amount, Modifier.testTag("week-preview-$i"),
+                style = small, color = tokens.ink)
         }
     }
 }

@@ -355,8 +355,11 @@ private fun NightCard(model: AppViewModel, night: NightRecord,
                     Text(
                         if (step.mode.usesTemperature) stringResource(R.string.history_step_temp, Format.clock(step.startsAt), blockName(step.block),
                             modeName(step.mode), tempText(step.temperature, settings.fahrenheit), step.fanPercent, durationText(step.minutes))
-                        else stringResource(R.string.history_step, Format.clock(step.startsAt), blockName(step.block), modeName(step.mode),
-                            step.fanPercent, durationText(step.minutes)),
+                        else step.outputPercent?.let { output ->
+                            stringResource(R.string.history_step, Format.clock(step.startsAt), blockName(step.block), modeName(step.mode),
+                                output, durationText(step.minutes))
+                        } ?: stringResource(R.string.history_step_no_output, Format.clock(step.startsAt), blockName(step.block),
+                            modeName(step.mode), durationText(step.minutes)),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

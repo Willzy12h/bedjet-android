@@ -30,7 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,8 +55,13 @@ import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.AlarmSource
 import io.github.willzy12h.nocturne.night.ScheduledNap
+import io.github.willzy12h.nocturne.night.NapOverlap
+import io.github.willzy12h.nocturne.night.napOverlaps
 import io.github.willzy12h.nocturne.night.alarmSourceName
 import io.github.willzy12h.nocturne.night.napWakeMinute
+import io.github.willzy12h.nocturne.core.plan.Phase
+import io.github.willzy12h.nocturne.core.protocol.Mode
+import kotlinx.serialization.json.Json
 import java.time.Duration
 import java.time.ZonedDateTime
 
@@ -65,12 +70,21 @@ internal enum class NapEnd(val label: Int) {
 }
 
 internal data class NapChoice(val minutes: String, val startAt: String? = null, val endMode: NapEnd = NapEnd.DURATION,
-    val endAt: String? = null, val creator: String? = null, val uid: Int? = null) : java.io.Serializable {
+    val endAt: String? = null, val creator: String? = null, val uid: Int? = null, val coolMinutes: Int = 0,
+    val programme: String? = null) : java.io.Serializable {
+    fun preset(saved: NapPreset): NapPreset = programme?.let { Json.decodeFromString(NapPreset.serializer(), it) } ?: saved
+    fun withPreset(value: NapPreset) = copy(programme = Json.encodeToString(NapPreset.serializer(), value),
+        coolMinutes = value.cooling?.minutes ?: 0)
+    fun cooling(value: NapPreset) = if (coolMinutes == 0) null else
+        value.cooling?.copy(minutes = coolMinutes) ?: Phase(Mode.COOL, 44, 40, coolMinutes)
+
     fun start(now: ZonedDateTime): ZonedDateTime = startAt?.let(ZonedDateTime::parse) ?: now
     fun selectedAlarm(report: AlarmSource.NextAlarm?): AlarmSource.NextAlarm? = report?.takeIf {
         endMode == NapEnd.ALARM && endAt != null && it.time.isEqual(ZonedDateTime.parse(endAt)) && it.creator == creator && it.creatorUid == uid
     }
     fun preview(context: android.content.Context, now: ZonedDateTime, preset: NapPreset, profile: Profile?, alarm: AlarmSource.NextAlarm?): Result<Plan> = runCatching {
+        val selected = this.preset(preset)
+        require(!NapProgramme.needsReview(selected)) { context.getString(R.string.motion_nap_review) }
         val from = start(now)
         require(!from.isBefore(now)) { context.getString(R.string.nap_start_passed) }
         val duration = if (endMode == NapEnd.DURATION) {
@@ -78,7 +92,7 @@ internal data class NapChoice(val minutes: String, val startAt: String? = null, 
             require(value > 0) { context.getString(R.string.nap_positive_minutes) }
             require(value <= NapProgramme.MAX_MINUTES) { context.getString(R.string.nap_ten_hours) }
             value.toInt()
-        } else preset.durationMinutes
+        } else selected.durationMinutes
         val wake = when (endMode) {
             NapEnd.DURATION -> null
             NapEnd.TIME -> endAt?.let(ZonedDateTime::parse) ?: error(context.getString(R.string.nap_choose_end))
@@ -91,13 +105,17 @@ internal data class NapChoice(val minutes: String, val startAt: String? = null, 
         require(wake == null || !wake.isAfter(from.plusHours(10))) {
             context.getString(if (endMode == NapEnd.ALARM) R.string.nap_far_alarm else R.string.nap_far_end)
         }
-        NapProgramme.plan(preset.copy(durationMinutes = duration, afterWake = emptyList()), from, wake, profile)
+        NapProgramme.plan(selected.copy(durationMinutes = duration, afterWake = emptyList()), from, wake, profile, coolMinutes)
     }
 }
 
+private data class CheckedNap(val choice: NapChoice, val profile: Profile?, val plan: Plan, val booked: ScheduledNap?,
+    val overlaps: List<NapOverlap>)
+
 private fun ScheduledNap.choice(): NapChoice = NapChoice(duration?.toString().orEmpty(), start,
     when { alarmAt != null -> NapEnd.ALARM; duration != null -> NapEnd.DURATION; else -> NapEnd.TIME },
-    alarmAt ?: end, alarmCreator, alarmUid)
+    alarmAt ?: end, alarmCreator, alarmUid, coolMinutes,
+    programme?.let { Json.encodeToString(NapPreset.serializer(), it) })
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -107,40 +125,72 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
     val now = model.now()
     val target = settings.deviceId()
     val saved = settings.napPreset
-    val initial = NapChoice(saved.durationMinutes.toString())
+    val onSaved = LocalSettingSaved.current
+    val initial = NapChoice(saved.durationMinutes.toString(), coolMinutes = saved.cooling?.minutes ?: 0)
     var choice by rememberSaveable(target, saved) { mutableStateOf(model.savedNapChoice?.takeIf { it.first == target }?.second ?: initial) }
     fun saveChoice(value: NapChoice?) {
         model.savedNapChoice = value?.let { target to it }
         choice = value ?: initial
     }
-    var draft by rememberSaveable(target) { mutableStateOf<NapChoice?>(null) }
-    var editingPreset by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable(target, saved) { mutableStateOf<NapChoice?>(null) }
+    var editingJob by rememberSaveable(target, saved) { mutableStateOf<String?>(null) }
+    var editingPreset by rememberSaveable(target, saved) { mutableStateOf(false) }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
+    val revision by model.graph.napRevision.collectAsStateWithLifecycle()
     val scheduled = remember(target, revision, now.toEpochSecond() / 60) {
         ScheduledNap.pending(model.graph)?.takeIf { it.device == target && ZonedDateTime.parse(it.start).isAfter(now) }
     }
     val shown = scheduled?.choice() ?: choice
-    val preview = shown.preview(context, now, saved, profile, alarm)
+    fun opening(c: NapChoice): Profile? = if (c.startAt == null) profile else model.graph.repository.tonightsProfile(c.start(now))
+    val preview = shown.preview(context, now, saved, opening(shown), alarm)
     val plan = preview.getOrNull()
     val guardLabel = stringResource(R.string.nap_guard)
-    fun capture(c: NapChoice) = model.captureNap(profile,
+    var review by remember(target, saved) { mutableStateOf<CheckedNap?>(null) }
+    var collision by remember(target, saved) { mutableStateOf<CheckedNap?>(null) }
+    fun capture(c: NapChoice) = model.graph.actions.captureNap(opening(c),
         wake = c.endAt?.takeUnless { c.endMode == NapEnd.DURATION }?.let(ZonedDateTime::parse),
-        alarm = c.selectedAlarm(alarm), durationOverride = c.minutes.toIntOrNull().takeIf { c.endMode == NapEnd.DURATION })
-    fun applyChoice(c: NapChoice, schedule: Boolean) {
+        alarm = c.selectedAlarm(alarm), durationOverride = c.minutes.toIntOrNull().takeIf { c.endMode == NapEnd.DURATION },
+        coolMinutes = c.coolMinutes, programme = c.preset(saved))
+    fun canSaveDraft(): Boolean {
+        val current = ScheduledNap.pending(model.graph)?.takeIf { it.device == target }
+        if (editingJob == current?.id && current == scheduled) return true
+        problem = context.getString(R.string.motion_nap_schedule_review)
+        return false
+    }
+    fun applyChoice(c: NapChoice, schedule: Boolean, reviewed: CheckedNap? = null, approved: Boolean = false) {
+        if (schedule && !canSaveDraft()) return
         val at = model.now()
-        val checked = c.preview(context, at, saved, profile, alarm)
+        val selected = opening(c)
+        val checked = c.preview(context, at, saved, selected, alarm)
         val p = checked.getOrElse { problem = it.message; return }
         val captured = capture(c)
-        if (!model.graph.actions.napStillCurrent(captured)) {
+        val overlaps = if (schedule) napOverlaps(model.graph, c.start(at), p.end) else emptyList()
+        if (schedule) {
+            val current = CheckedNap(c, selected, p, scheduled, overlaps)
+            if (reviewed != null && reviewed != current) {
+                problem = context.getString(R.string.motion_nap_schedule_review)
+                return
+            }
+            if (captured.preset.useProfileOpening && selected != null && selected != profile && reviewed == null) {
+                review = current
+                return
+            }
+            if (overlaps.isNotEmpty() && !approved) {
+                collision = current
+                return
+            }
+        }
+        if (!model.graph.actions.napStillCurrent(captured, c.start(at))) {
             model.refreshAlarm()
             problem = context.getString(R.string.nap_review_changed)
             return
         }
         if (schedule) {
-            val result = runCatching { ScheduledNap.schedule(model.graph, captured, c.start(at), p.end) }.getOrNull()
+            val result = runCatching {
+                ScheduledNap.schedule(model.graph, captured, c.start(at), p.wake, overlaps, scheduled)
+            }.getOrNull()
             if (result == null) { problem = context.getString(R.string.nap_schedule_failed); return }
-            revision++
+            draft = null
             saveChoice(null)
         } else {
             closeNightOffer()
@@ -148,15 +198,30 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
         }
     }
     val compact = scheduled == null && shown.endMode == NapEnd.DURATION && shown.startAt == null && plan != null
-    val options: () -> Unit = { model.refreshAlarm(); draft = shown }
+    val options: () -> Unit = { model.refreshAlarm(); editingJob = scheduled?.id; draft = shown }
     if (compact) {
-        CompactNapActions(shown.minutes.toInt(), !busy, { applyChoice(shown, false) }, options, resumeAction)
+        val actual = requireNotNull(plan)
+        CompactNapActions(Duration.between(actual.start, actual.wake).toMinutes().toInt(), !busy,
+            { applyChoice(shown, false) }, options, actual, resumeAction = resumeAction, schedule = {
+                model.refreshAlarm()
+                editingJob = null
+                draft = shown.copy(startAt = now.plusMinutes(15).withSecond(0).withNano(0).toString())
+                    .withPreset(shown.preset(saved).copy(cooling = shown.cooling(shown.preset(saved))))
+            })
     } else Surface(shape = MaterialTheme.shapes.large, color = paletteTokens.surface,
         modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(if (scheduled == null) R.string.nap_title else R.string.nap_scheduled_title),
                 style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            if (scheduled != null) {
+                val startsReviewed = remember(scheduled, settings, profile, alarm, now.toEpochSecond() / 60) {
+                    scheduled.reviewedStarts(model.graph)
+                }
+                if (!scheduled.matchesProgramme(model.graph))
+                    Note(stringResource(R.string.motion_nap_schedule_review))
+                else if (!startsReviewed) Note(stringResource(R.string.motion_clash_review))
+            }
             if (shown.endMode == NapEnd.ALARM && shown.endAt != null)
                 Text(stringResource(R.string.nap_chosen_alarm, Format.dayClock(shown.endAt)), style = MaterialTheme.typography.titleMedium)
             if (plan != null) Text(stringResource(R.string.nap_range, Format.dayClock(plan.start), Format.dayClock(plan.end),
@@ -167,7 +232,7 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     enabled = !busy && plan != null, modifier = Modifier.testTag("quick-nap-start")) {
                     Text(stringResource(if (shown.startAt == null) R.string.nap_start else R.string.nap_schedule))
-                } else NocturneOutlinedButton(onClick = { ScheduledNap.cancel(model.graph, scheduled.id); revision++; saveChoice(null) }) {
+                } else NocturneOutlinedButton(onClick = { ScheduledNap.cancel(model.graph, scheduled.id); saveChoice(null) }) {
                     Text(stringResource(R.string.nap_cancel_schedule))
                 }
                 NocturneTextButton(onClick = options, enabled = !busy,
@@ -184,17 +249,60 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
             Text(stringResource(R.string.nap_start))
         } })
 
-    draft?.let { d ->
-        NapTimingEditor(d, now, profile, saved, alarm, onChange = { draft = it }, onSave = {
-            if (scheduled != null && d.startAt != null) applyChoice(d, true) else {
-                scheduled?.let { ScheduledNap.cancel(model.graph, it.id); revision++ }
-                saveChoice(d)
+    draft?.takeIf { review == null && collision == null }?.let { d ->
+        val selected = d.preset(saved)
+        val privateCopy = d.startAt != null || scheduled != null
+        val duration = d.minutes.toIntOrNull()?.takeIf { d.endMode == NapEnd.DURATION && it in 1..NapProgramme.MAX_MINUTES }
+        fun saveDefault() {
+            val chosen = selected.copy(durationMinutes = duration ?: selected.durationMinutes,
+                cooling = d.cooling(selected), afterWake = emptyList())
+            if (!NapProgramme.canStart(chosen)) {
+                problem = context.getString(R.string.motion_nap_review)
+                return
             }
+            model.saveWithReceipt(onSaved) {
+                if (it.napPreset == saved && it.deviceId() == target) it.copy(napPreset = chosen) else it
+            }
+            saveChoice(null)
             draft = null
-        }, onDismiss = { draft = null }, onPreset = { draft = null; editingPreset = true })
+        }
+        if (editingPreset) {
+            NapPresetEditor(selected.copy(durationMinutes = duration ?: selected.durationMinutes,
+                cooling = d.cooling(selected)), opening(d), settings.fahrenheit, d.start(now), oneOff = true,
+                onSave = { updated ->
+                    draft = d.withPreset(updated).copy(minutes = updated.durationMinutes.toString())
+                    editingPreset = false
+                }, onDismiss = { editingPreset = false })
+        } else NapTimingEditor(d, now, opening(d), selected, alarm, settings.fahrenheit, onChange = { draft = it },
+            onSave = {
+                if (d.startAt != null) applyChoice(d, true)
+                else if (canSaveDraft()) {
+                    if (scheduled == null || ScheduledNap.cancel(model.graph, scheduled.id)) {
+                        saveChoice(d)
+                        draft = null
+                        editingJob = null
+                    } else problem = context.getString(R.string.motion_nap_schedule_review)
+                }
+            }, onDefault = if (!privateCopy && d.endMode == NapEnd.DURATION) ({ saveDefault() }) else null,
+            onDismiss = { draft = null }, onPreset = { editingPreset = true })
     }
-    if (editingPreset) NapPresetEditor(saved, profile, settings.fahrenheit, now,
-        onSave = { preset -> saveChoice(null); model.updateSettings { it.copy(napPreset = preset) }; editingPreset = false }, onDismiss = { editingPreset = false })
+    review?.let { pending ->
+        val (choiceToBook, opening, proposed) = pending
+        val chosen = requireNotNull(opening)
+        AlertDialog(onDismissRequest = { review = null }, title = { Text(stringResource(R.string.nap_changed_title)) },
+            text = { Text(stringResource(R.string.nap_changed_confirm, chosen.name, Format.dayClock(proposed.wake),
+                Format.dayClock(proposed.end))) },
+            confirmButton = { NocturneTextButton(onClick = { review = null; applyChoice(choiceToBook, true, pending) }) {
+                Text(stringResource(R.string.nap_schedule))
+            } }, dismissButton = { NocturneTextButton(onClick = { review = null }) { Text(stringResource(android.R.string.cancel)) } })
+    }
+    collision?.let { pending ->
+        NapOverlapReview(pending.plan.start, pending.plan.end, pending.overlaps, savingAuto = false,
+            dismiss = { collision = null }, approve = {
+                collision = null
+                applyChoice(pending.choice, true, pending, approved = true)
+            })
+    }
     problem?.let { detail -> AlertDialog(onDismissRequest = { problem = null }, title = { Text(stringResource(R.string.nap_time_unavailable)) },
         text = { Text(detail) }, confirmButton = { NocturneTextButton(onClick = { problem = null }) { Text(stringResource(android.R.string.ok)) } }) }
 }
@@ -202,7 +310,8 @@ internal fun QuickNapControls(model: AppViewModel, settings: Settings, profile: 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NapTimingEditor(draft: NapChoice, now: ZonedDateTime, profile: Profile?, preset: NapPreset, alarm: AlarmSource.NextAlarm?,
-    onChange: (NapChoice) -> Unit, onSave: () -> Unit, onDismiss: () -> Unit, onPreset: () -> Unit) {
+    fahrenheit: Boolean, onChange: (NapChoice) -> Unit, onSave: () -> Unit, onDefault: (() -> Unit)?,
+    onDismiss: () -> Unit, onPreset: () -> Unit) {
     val context = LocalContext.current
     val start = draft.start(now)
     val offered = alarm?.takeIf { it.time.isAfter(start) }
@@ -257,14 +366,25 @@ private fun NapTimingEditor(draft: NapChoice, now: ZonedDateTime, profile: Profi
                 }) { Text(stringResource(R.string.nap_end_time, Format.dayClock(draft.endAt.orEmpty()))) }
                 NapEnd.ALARM -> if (offered != null && offered.napWakeMinute() != offered.time) Note(stringResource(R.string.nap_minute_clock))
             }
-            preview.getOrNull()?.let { Text(stringResource(R.string.nap_range, Format.dayClock(it.start), Format.dayClock(it.end),
+            if (preset.useProfileOpening && profile != null) Note(stringResource(R.string.nap_opening_review, profile.name))
+            if (draft.startAt != null) Note(stringResource(R.string.motion_nap_copy))
+            NocturneTextButton(onClick = onPreset, modifier = Modifier.testTag("nap-edit-stages")) {
+                Text(stringResource(R.string.motion_nap_steps))
+            }
+            if (!NapProgramme.needsReview(preset)) NapCooling(draft.cooling(preset), fahrenheit) { cooling ->
+                onChange(draft.withPreset(preset.copy(cooling = cooling)))
+            }
+            preview.getOrNull()?.let {
+                Text(stringResource(R.string.nap_wake_and_off, Format.dayClock(it.wake), Format.dayClock(it.end)))
+                Text(stringResource(R.string.nap_range, Format.dayClock(it.start), Format.dayClock(it.end),
                 durationText(Duration.between(it.start, it.end).toMinutes().toInt()))) }
             preview.exceptionOrNull()?.message?.let { Text(it, color = tokens.readableText(tokens.bad)) }
             if (draft.startAt != null) Note(stringResource(R.string.nap_schedule_conditions))
-            NocturneTextButton(onClick = onPreset, modifier = Modifier.testTag("nap-edit-stages")) { Text(stringResource(R.string.nap_edit)) }
+            if (onDefault != null) NocturneTextButton(onClick = onDefault, enabled = preview.isSuccess,
+                modifier = Modifier.testTag("nap-save-default")) { Text(stringResource(R.string.motion_nap_save)) }
         }
     }, confirmButton = { NocturneTextButton(onClick = onSave, enabled = preview.isSuccess, modifier = Modifier.testTag("nap-save-plan")) {
-        Text(stringResource(R.string.nap_save_plan))
+        Text(stringResource(if (draft.startAt == null) R.string.motion_nap_apply else R.string.nap_schedule))
     } }, dismissButton = { NocturneTextButton(onClick = onDismiss) { Text(stringResource(R.string.feature_cancel)) } })
 }
 
@@ -273,11 +393,18 @@ private fun NapTimingEditor(draft: NapChoice, now: ZonedDateTime, profile: Profi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CompactNapActions(minutes: Int, enabled: Boolean, start: () -> Unit, edit: () -> Unit,
-    resumeAction: (@Composable () -> Unit)? = null) {
+    plan: Plan? = null, schedule: (() -> Unit)? = null, resumeAction: (@Composable () -> Unit)? = null) {
     val durationStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
     val sample = stringResource(R.string.tonight_nap_minutes, NapProgramme.MAX_MINUTES).replace(Regex("[0-9]"), "8")
-    val measured = rememberTextMeasurer().measure(sample, durationStyle, maxLines = 1).size.width
-    val reserved = with(LocalDensity.current) { measured.toDp() + 2.dp }
+    val finishStyle = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+    val finish = plan?.let {
+        if (it.end.isEqual(it.wake)) stringResource(R.string.nap_actual_finish, Format.clock(it.wake))
+        else stringResource(R.string.nap_wake_and_off, Format.clock(it.wake), Format.clock(it.end))
+    }
+    val measure = rememberTextMeasurer()
+    val measured = maxOf(measure.measure(sample, durationStyle, maxLines = 1).size.width,
+        measure.measure(finish.orEmpty().replace(Regex("[0-9]"), "8"), finishStyle, maxLines = 1).size.width)
+    val reserved = with(LocalDensity.current) { measured.toDp() + 3.dp }
     FlowRow(Modifier.fillMaxWidth().testTag("tonight-nap-row"),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         NocturneOutlinedButton(onClick = start, enabled = enabled,
@@ -286,12 +413,19 @@ internal fun CompactNapActions(minutes: Int, enabled: Boolean, start: () -> Unit
             Text(stringResource(R.string.nap_start))
         }
         Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.tonight_nap_minutes, minutes), Modifier.width(reserved).testTag("nap-duration"),
-                color = paletteTokens.ink2, style = durationStyle)
+            Column {
+                Text(stringResource(R.string.tonight_nap_minutes, minutes), Modifier.width(reserved).testTag("nap-duration"),
+                    color = paletteTokens.ink2, style = durationStyle)
+                if (finish != null) Text(finish, color = paletteTokens.ink2, style = finishStyle)
+            }
             NocturneTextButton(onClick = edit, enabled = enabled, contentPadding = PaddingValues(horizontal = 4.dp),
                 modifier = Modifier.widthIn(min = 48.dp).testTag("quick-nap-options")) {
                 Text(stringResource(R.string.tonight_nap_edit), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
+        }
+        if (schedule != null) NocturneTextButton(onClick = schedule, enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.testTag("quick-nap-schedule")) {
+            Text(stringResource(R.string.motion_nap_schedule), fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         if (resumeAction != null) Box(
             if (LocalDensity.current.fontScale > 1.2f) Modifier.fillMaxWidth() else Modifier.weight(1f),

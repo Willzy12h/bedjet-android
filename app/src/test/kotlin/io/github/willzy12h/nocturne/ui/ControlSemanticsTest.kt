@@ -163,8 +163,8 @@ internal class ControlSemanticsTest(look: FixtureLook) {
             data class Preset(val title: Int, val rawTemperature: Float, val celsius: String, val fahrenheit: String,
                 val fan: Int, val minutes: Int)
             val presets = listOf(
-                Preset(R.string.settings_preset_snooze_warm, 65f, "32.5", "91", 40, 10),
-                Preset(R.string.settings_preset_snooze_cool, 45f, "22.5", "73", 50, 15),
+                Preset(R.string.settings_preset_snooze_warm, 65f, "32.5", "90.5", 40, 10),
+                Preset(R.string.settings_preset_snooze_cool, 45f, "22.5", "72.5", 50, 15),
                 Preset(R.string.settings_preset_extend_warm, 64f, "32", "90", 30, 30),
                 Preset(R.string.settings_preset_extend_cool, 44f, "22", "72", 40, 35),
             )
@@ -284,7 +284,7 @@ internal class ControlSemanticsTest(look: FixtureLook) {
             range(s(R.string.slider_fan_limits), 5f, 100f,
                 s(R.string.a11y_range, percent(5), percent(100)))
             range(s(R.string.slider_temp_limits), 38f, 86f,
-                s(R.string.a11y_range, temperature("19", "66", useFahrenheit), temperature("43", "109", useFahrenheit)))
+                s(R.string.a11y_range, temperature("19", "66", useFahrenheit), temperature("43", "109.4", useFahrenheit)))
             compose.onAllNodes(adjustable, useUnmergedTree = true).assertCountEquals(4)
             data class PhaseValues(val block: String, val temp: Float, val celsius: String, val fahrenheit: String, val fan: Int, val minutes: Int)
             for (phase in listOf(PhaseValues("START", 44f, "22", "72", 70, 30),

@@ -60,3 +60,12 @@ internal fun ComposeTestRule.openTonightDetail() {
     onNodeWithTag("tonight-detail-toggle")
         .performScrollTo().performClick()
 }
+
+/** On the compact card the source is spoken by the wake button. The large-type
+ * layout prints the same source on its own line. Check the exact value in either. */
+internal fun androidx.compose.ui.test.SemanticsNodeInteraction.assertWakeSource(expected: String) = apply {
+    val state = fetchSemanticsNode().config
+    val key = androidx.compose.ui.semantics.SemanticsProperties.StateDescription
+    if (key in state) org.junit.Assert.assertEquals(expected, state[key])
+    else org.junit.Assert.assertTrue(state[androidx.compose.ui.semantics.SemanticsProperties.Text].any { it.text == expected })
+}

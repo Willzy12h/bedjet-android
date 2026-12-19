@@ -44,7 +44,9 @@ class EditorTypedDurationTest {
                 androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(results) }
             val value = results.single()
             assertEquals("The complete temperature and unit must fit together: ${value.layoutInput.text}", 1, value.lineCount)
-            org.junit.Assert.assertFalse("Temperature must not be clipped", value.hasVisualOverflow)
+            org.junit.Assert.assertFalse("Temperature ${value.layoutInput.text} at ${value.size} within " +
+                "${value.layoutInput.constraints} must not be clipped (width=${value.didOverflowWidth}, " +
+                "height=${value.didOverflowHeight})", value.hasVisualOverflow)
         }
     }
 

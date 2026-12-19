@@ -18,11 +18,11 @@ Bluetooth only. No account, no cloud, no internet permission. Not affiliated wit
 </p>
 <p align="center"><sub>Rendered against the simulated BedJet used by the tests.</sub></p>
 
-**[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** It opens at 18:46 on Saturday with a simulated BedJet.
+**[Try the interactive demo →](https://willzy12h.github.io/bedjet-android/demo/)** A fresh demo opens at 23:30 with a simulated BedJet.
 Try a [five-minute nap](https://willzy12h.github.io/bedjet-android/demo/?nap=5&view=card#tonight),
 [adjust a running step’s fan](https://willzy12h.github.io/bedjet-android/demo/?case=heat&detail=open#tonight) or
 [build a Turbo then cool preset](https://willzy12h.github.io/bedjet-android/demo/?presets=example#remote).
-Settings → Simulator lets you preview a running night, the morning recap and Android widgets.
+Tap the demo clock to try sample nights or advance time. Open Settings to explore widgets, history and backups.
 
 **[See every screen →](https://github.com/Willzy12h/bedjet-android/blob/gallery/README.md)** Every tab, page, sheet,
 menu and widget in the Midnight Ink palette. It is re-rendered automatically after each change to `main`.
@@ -53,7 +53,8 @@ first, so you can compare and download it; the app never checks or downloads any
   time a slot is overwritten, what was in it is saved so you can put it back.
 - **Waits for the BedJet.** Commands connect first and only count as done when the BedJet reports back. If it
   can't be reached, nothing is sent and the app tells you so.
-- **Stage breakdown.** The numbered bars show fan speed by height. Expand the programme to adjust an eligible stage. Setting it to 0% pauses airflow during that stage and keeps later stages in the programme.
+- **My programme.** Tap a bar to edit that step and tap again to close. Set the fan to 0% to skip airflow until the next step.
+  Open **Details** to rehearse the night without sending commands to your BedJet.
 - **Quick nap.** Choose a duration, an end time or the next phone alarm, including an alarm only five minutes away. The card shows the selected end. Nap settings are independent of the overnight wake target.
 - **Remote** for mode, temperature, fan and run time, with a **Max** option for the longest run the mode allows,
   plus **Boost** (Turbo, then Heat). **Saved presets** also lets you name a timed sequence, for example Turbo, a ten-minute fan pause and Cool.
@@ -75,10 +76,14 @@ first, so you can compare and download it; the app never checks or downloads any
   alongside if you turn that on. You choose how long nights are kept (7 days to 1 year); they are stored only on the phone.
 - **Palettes and themes**: seven colour palettes, separate night and day palettes on a schedule, and Light, Dark or
   System theme.
-- **Backups**: automatic and manual snapshots, and export/import to a file you choose.
+- **Bedside view** works in portrait and landscape. You can keep the screen awake while the view is open.
+  This switches off at 20% battery or below when unplugged.
+- **Backups** include automatic and manual snapshots and file export with a restore review. Large histories can
+  use a segmented backup that requires Nocturne 2.1.0 or later to restore.
 
 If a full backup cannot be saved, keep the existing installation. Very large libraries from earlier versions
-may exceed the 5 MiB archive limit or another import limit. Share individual profiles from Profiles, and use
+may exceed the 5 MiB archive limit or another import limit. Save a separate settings and profiles file, or
+share individual profiles from Profiles. Those copies exclude history and original BedJet slots. Use
 Night history to export a readable history CSV. The CSV cannot restore nights, settings or original BedJet slot contents.
 
 ## Permissions

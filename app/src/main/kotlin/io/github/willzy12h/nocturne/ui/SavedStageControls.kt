@@ -41,6 +41,7 @@ internal fun SavedStageControls(
     byDuration: Boolean,
     revision: Int,
     nap: NapPreset? = null,
+    onSkip: ((Int, Boolean) -> Unit)? = null,
     onChange: (EditorPhaseSelection, Phase) -> Unit,
     onAdvanced: (EditorPhaseSelection) -> Unit,
     onAdd: (Block) -> Unit,
@@ -57,7 +58,7 @@ internal fun SavedStageControls(
     val index = selection?.let { selected -> phases.indices.firstOrNull { keyAt(it) == selected } }
     val tokens = paletteTokens
     val selected = index?.let { phases[it] }
-    val open: (Int) -> Unit = { selection = keyAt(it) }
+    val open: (Int) -> Unit = { i -> selection = keyAt(i).takeUnless { it == selection } }
     val edit: (Int) -> Unit = { i ->
         if (nap?.useProfileOpening == true || nap != null && phases.getOrNull(i)?.block == Block.MIDDLE) open(i)
         else phases.getOrNull(i)?.let(onAdvanced)
@@ -71,6 +72,12 @@ internal fun SavedStageControls(
     if (index == null || selected == null) return
     val section = selected.block
     val pos = selected.index
+    if (nap != null && section == Block.AFTER_WAKE) {
+        val cool = plan.steps[index]
+        StageFact(stringResource(R.string.motion_cool_for), stringResource(R.string.motion_nap_after,
+            tempText(cool.step.temperature, fahrenheit), cool.fanPercent))
+        return
+    }
     val middle = section == Block.MIDDLE
     val phase = when (section) {
         Block.START -> profile.start.getOrNull(pos)
@@ -94,7 +101,7 @@ internal fun SavedStageControls(
         middle -> nap.opening.isNotEmpty()
         else -> nap.opening.size > 1 || nap.untilWake != null
     }
-    val label = modeName(original.mode)
+    val label = if (entry.skippedControls != null) stringResource(R.string.step_skipped) else modeName(original.mode)
     val description = if (original.mode.usesTemperature || original.mode == Mode.TURBO)
         stringResource(R.string.ux_curve_phase_target, label, Format.clock(entry.startsAt),
             Format.clock(entry.endsAt), tempText(original.temperature, fahrenheit))
@@ -150,7 +157,10 @@ internal fun SavedStageControls(
             }
             val temp = stringResource(R.string.parity_temperature)
             val fan = stringResource(R.string.quick_sequence_fan)
-            val fanText = stringResource(R.string.midnight_fan_percent, phase.fanPercent)
+            val skippable = nap != null && section == Block.START && onSkip != null && !inherited
+            val skipped = skippable && pos in nap!!.skippedOpenings
+            val fanValue = if (skipped) 0 else phase.fanPercent
+            val fanText = stringResource(R.string.midnight_fan_percent, fanValue)
             val low = maxOf(mode.temperatureRange.first, limits.minTemp)
             val high = minOf(mode.temperatureRange.last, limits.maxTemp)
             val minFan = ((limits.minFan + 4) / 5 * 5).coerceIn(5, 100)
@@ -165,7 +175,16 @@ internal fun SavedStageControls(
                 StageFact(fan, if (ramp.quietFan != null) stringResource(R.string.fan_shape_quiet)
                     else "${ramp.fanStart}% → ${ramp.fanEnd}%")
             } else {
-                if (mode.usesTemperature && high > low) {
+                // Restore occupies the temperature track. Keep the fan and the actions
+                // below it in place when crossing zero, including with enlarged text.
+                if (skipped) StageControl(temp, stringResource(R.string.stage_off)) {
+                    NocturneTextButton({ onSkip?.invoke(pos, false) },
+                        modifier = Modifier.fillMaxWidth().testTag("nap-restore"),
+                        contentPadding = PaddingValues(horizontal = 2.dp)) {
+                        Text(stringResource(R.string.motion_nap_reset, phase.fanPercent),
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                } else if (mode.usesTemperature && high > low) {
                     StageControl(temp, tempText(phase.temperature, fahrenheit)) {
                         NocturneSlider(phase.temperature.coerceIn(low, high).toFloat(), {
                             update(phase.copy(temperature = it.roundToInt().coerceIn(low, high)))
@@ -175,14 +194,19 @@ internal fun SavedStageControls(
                             colors = sliderColors(tokens.stepColor(mode, phase.temperature)))
                     }
                 } else StageFact(temp, stageTarget(mode, original.temperature, fahrenheit))
-                if (mode == Mode.TURBO || minFan >= maxFan) StageFact(fan, fanText)
+                val min = if (skippable) 0 else minFan
+                val fixed = mode == Mode.TURBO
+                if ((fixed && !skippable) || min >= maxFan) StageFact(fan, fanText)
                 else StageControl(fan, fanText) {
-                    NocturneSlider(phase.fanPercent.coerceIn(minFan, maxFan).toFloat(), {
-                        update(phase.copy(fanPercent = ((it / 5).roundToInt() * 5).coerceIn(minFan, maxFan)))
-                    }, valueRange = minFan.toFloat()..maxFan.toFloat(), steps = (maxFan - minFan) / 5 - 1,
+                    NocturneSlider(fanValue.coerceIn(min, maxFan).toFloat(), {
+                        val speed = if (fixed) (if (it < 50f) 0 else 100) else ((it / 5).roundToInt() * 5).coerceIn(min, maxFan)
+                        if (skippable && (speed == 0) != skipped) onSkip?.invoke(pos, speed == 0)
+                        if (speed != 0 && speed != phase.fanPercent) update(phase.copy(fanPercent = speed))
+                    }, valueRange = min.toFloat()..maxFan.toFloat(), steps = if (fixed) 0 else (maxFan - min) / 5 - 1,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$prefix-fan")
-                            .sliderSemantics(fan, spokenPercent(phase.fanPercent)),
-                        colors = sliderColors(tokens.stepColor(mode, phase.temperature)))
+                            .sliderSemantics(fan, spokenPercent(fanValue)),
+                        colors = sliderColors(if (skipped) tokens.ink2 else tokens.stepColor(mode, phase.temperature)),
+                        limitFeedback = skippable)
                 }
             }
         }
@@ -218,28 +242,33 @@ private fun StageRibbon(plan: Plan, selected: Int?, fahrenheit: Boolean, prefix:
             Duration.between(plan.start, bar.planned.startsAt).toMinutes())
         else Format.clock(bar.planned.startsAt)
     }
-    val modes = bars.map { modeName(it.planned.step.mode) }
-    val width = with(LocalDensity.current) {
-        (modes + labels).maxOfOrNull { measurer.measure(it, textStyle, maxLines = 1).size.width }
-            ?.toDp()?.plus(10.dp) ?: 48.dp
-    }.coerceAtLeast(48.dp)
+    val skip = stringResource(R.string.step_skipped)
+    val modes = bars.map { if (it.planned.skippedControls != null) skip else modeName(it.planned.step.mode) }
+    val originals = bars.map { modeName((it.planned.skippedControls ?: it.planned.step).mode) }
+    val density = LocalDensity.current
+    val longest = (modes + labels + originals).maxOfOrNull { measurer.measure(it, textStyle, maxLines = 1).size.width } ?: 0
+    val minPixels = with(density) { maxOf(48.dp.roundToPx(), longest + 10.dp.roundToPx()) }
     val open = stringResource(R.string.lake_advanced)
     val scroll = rememberScrollState()
     val style = RoundedCornerShape(12.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Use adjacent, disjoint touch slots. Trim the ink inside each cell so the vertical
         // centre of an even-sized chart is still reachable by a long press.
-        val cell = maxOf(width, maxWidth / bars.size.coerceAtLeast(1))
+        // Share whole pixels so the last slot is never clipped by accumulated rounding.
+        val count = bars.size.coerceAtLeast(1)
+        val base = constraints.maxWidth / count
+        val remainder = constraints.maxWidth % count
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()
             .testTag(if (proportional || prefix == "nap") "$prefix-ribbon" else "night-curve"),
             horizontalArrangement = Arrangement.Start) {
             bars.forEachIndexed { i, bar ->
+                val cell = with(density) { maxOf(minPixels, base + if (i < remainder) 1 else 0).toDp() }
                 val isSelected = selected == bar.index
                 val phase = bar.planned
                 val tone = tokens.readableText(if (tokens.dark) tokens.modeTileInk(phase.step.mode) else bar.colour, tokens.surface)
                 val description = stringResource(R.string.lake_stage_read, plan.firstStageNumber + bar.index, labels[i],
                     if (phase.step.mode.usesFan) stepText(phase.step, fahrenheit)
-                    else stringResource(R.string.quiet_waiting), bar.fanPercent)
+                    else if (phase.skippedControls != null) skip else stringResource(R.string.quiet_waiting), bar.fanPercent)
                 Column(Modifier.width(cell).heightIn(min = 48.dp).testTag("$prefix-select-${plan.firstStageNumber + bar.index}")
                     .nocturneFocusRing(12.dp, inside = true)
                     .combinedClickable(onClick = { onSelect(bar.index) }, role = Role.Button,

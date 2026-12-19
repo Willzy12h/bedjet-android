@@ -46,7 +46,8 @@ class QuietLakeRoundTripTest {
         ui.waitUntil { ui.model.settings.value.tonightStageFans?.temperatures?.get(0) == next.toInt() }
         assertEquals(before, ui.graph.repository.profiles.value)
         assertNull(ui.graph.repository.activeNight.value)
-        ui.compose.onNodeWithTag("stage-open").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("stage-select-1").performScrollTo().performClick()
+        ui.compose.openTonightDetail()
         ui.compose.onNodeWithTag("lake-edit-saved-preview").performScrollTo().performClick()
         ui.compose.onNodeWithTag("editor-timing").assertExists()
     }
@@ -174,17 +175,18 @@ class QuietLakeRoundTripTest {
         ui.renderPendingFrames()
         val notice = c.onNodeWithTag("feedback-bubble").assertIsDisplayed()
         val pill = notice.fetchSemanticsNode().boundsInRoot
-        val before = stop.fetchSemanticsNode().boundsInRoot
+        val details = c.onNodeWithTag("tonight-detail-toggle")
+        val before = details.fetchSemanticsNode().boundsInRoot
         ui.capture("short-notice")
         assertEquals("A message must not change the layout of the running plan", original, fixed())
         val content = c.onNodeWithTag("tonight-content").fetchSemanticsNode().boundsInRoot
         assertTrue("The scroll viewport $content should end above the notice $pill", content.bottom <= pill.top)
-        assertFalse("A short notice $pill covers Stop tracking $before", before.overlaps(pill))
-        val fullHeight = stop.fetchSemanticsNode().size.height
-        assertTrue("The reference layout must keep the full Stop tracking outline in view before scrolling",
+        assertFalse("A short notice $pill covers Details $before", before.overlaps(pill))
+        val fullHeight = details.fetchSemanticsNode().size.height
+        assertTrue("The reference layout must keep the full Details outline in view before scrolling",
             before.height >= fullHeight - 1)
-        stop.performScrollTo().assertIsDisplayed()
-        val action = stop.fetchSemanticsNode()
+        details.performScrollTo().assertIsDisplayed()
+        val action = details.fetchSemanticsNode()
         val scale = action.layoutInfo.density.density
         val visible = action.boundsInRoot
         assertTrue("Show the entire target above the notice: $visible vs $pill",
@@ -195,6 +197,8 @@ class QuietLakeRoundTripTest {
         ui.capture("notice-after-scroll")
         // Use the edge closest to the notice. Never dismiss the notice to reach this button.
         c.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(visible.center.x, visible.bottom - scale)) }
+        c.onNodeWithTag("programme-details").assertIsDisplayed()
+        ui.checkControl(stop, "Stop tracking inside programme details").performTouchInput { click() }
         c.onNode(hasText(ui.s(R.string.recovery_stop_tracking_title)) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertEquals(started.recordId, active.value?.recordId)
     }
@@ -325,7 +329,7 @@ class QuietLakeRoundTripTest {
         sample("stopped", "tonight-start")
         tag("tonight-hero-wake").assertTextEquals(Format.clock(nextWake))
         tag("tonight-off-confirmed").assertDoesNotExist()
-        tag("tonight-set").assertIsDisplayed()
+        tag("tonight-change").assertIsDisplayed().assertTextEquals(ui.s(R.string.tonight_set_wake))
         tag("tonight-start").assertTextEquals(ui.s(R.string.tonight_start_now))
         assertEquals(offer, repo.runtime.value.resumeOffer)
         tag("tonight-resume").performTouchInput { click() }
@@ -361,10 +365,15 @@ class QuietLakeRoundTripTest {
         c.onNode(hasText(ui.s(R.string.guard_confirm)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         ui.waitUntil { repo.activeNight.value == null && repo.runtime.value.resumeOffer != null && !ui.model.busy.value }
         val offer = requireNotNull(repo.runtime.value.resumeOffer)
-        tap("tonight-set") // Clear the one-night override, not the retained offer.
+        // A confirmed end consumes the original wake. Clear a new draft without changing that offer.
+        assertNull(repo.settings.value.resolveWakeOverride(graph.now()))
+        c.runOnIdle { runBlocking { repo.updateSettings { it.setWakeOverride(first.plusMinutes(15), graph.now()) } } }
+        ui.renderPendingFrames()
+        tap("tonight-wake-source")
+        tap("tonight-clear-wake")
         ui.waitUntil { repo.settings.value.resolveWakeOverride(graph.now()) == null }
         for (positive in listOf(false, true)) {
-            tap("tonight-set")
+            tap("tonight-fixed-wake")
             c.onNodeWithText(ui.s(R.string.wake_exact_time)).performClick()
             val picker = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.TimePickerDialog
             c.runOnUiThread {

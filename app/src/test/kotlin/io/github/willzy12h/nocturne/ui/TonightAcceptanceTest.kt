@@ -103,7 +103,9 @@ class TonightAcceptanceTest {
         restartWithLegacyCollapse("connection")
         ui.compose.openRemote()
         ui.compose.onNodeWithTag("main-navigation").assertIsDisplayed()
-        ui.compose.onNode(hasText(ui.s(R.string.remote_title)) and isHeading()).assertExists()
+        ui.compose.onNode(isHeading() and hasAnyAncestor(hasTestTag("remote-landscape"))).assertIsDisplayed()
+        ui.compose.onNodeWithTag("remote-mode-COOL").assertIsDisplayed().assertIsEnabled()
+        ui.compose.onNodeWithTag("remote-mode-STANDBY").assertIsDisplayed().assertIsEnabled()
     }
 
     @Test fun legacyQuickCollapseCannotHideTheApprovedPresetsAfterRestart() {
@@ -154,7 +156,7 @@ class TonightAcceptanceTest {
     }
 
     private fun openWakeDetails(source: Int) {
-        ui.compose.onNodeWithTag("tonight-wake-source").assertTextContains(ui.s(source)).performClick()
+        ui.compose.onNodeWithTag("tonight-wake-source").assertWakeSource(ui.s(source)).performClick()
         ui.compose.onNode(hasText(ui.s(R.string.wake_details)) and hasAnyAncestor(isDialog())).assertExists()
     }
 

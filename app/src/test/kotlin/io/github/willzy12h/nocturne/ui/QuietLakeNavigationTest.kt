@@ -144,6 +144,7 @@ class QuietLakeNavigationTest {
 
     @Test fun savedEditAndRemoteReturnToTheSamePlanUnlessTheProfileChanges() {
         tap("stage-select-2")
+        tap("tonight-detail-toggle")
         tap("lake-edit-saved")
         tag("editor-timing").assertExists()
         tap("editor-back")

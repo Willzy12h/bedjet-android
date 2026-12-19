@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.app.TimePickerDialog
 import android.content.Intent
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -227,7 +228,10 @@ class AlarmExplanationTest(private val scenario: Scenario) {
             }
             return
         }
-        ui.compose.onNodeWithTag("tonight-alarm-row").assertHasClickAction().performScrollTo().performClick()
+        // Manual tracking keeps the recovery layout. A tracked programme puts the
+        // same alarm explanation in Details so it cannot move the stage controls.
+        if (!night.trackingManual) ui.compose.openTonightDetail()
+        ui.compose.onNodeWithTag("tonight-alarm-row").assertHasClickAction().performScrollTo().assertIsDisplayed().performClick()
         if (scenario in setOf(Scenario.NULL_DENIED, Scenario.NULL_ALLOWED, Scenario.NO_ALARM)) {
             ui.compose.onNodeWithTag("missing-alarm-dialog").assertExists()
         } else {

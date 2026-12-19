@@ -82,17 +82,22 @@ class PlatformSettingsUiTest : PlatformGraphFixture() {
         assertNull(AutoStartSchedule.next(graph))
     }
 
-    @Test fun deletingTheChosenProfileDoesNotPreventTurningAutoStartOff() {
+    @Test fun deletingAndReAddingTheChosenProfileCannotSilentlyRestartAutoStart() {
         val graph = setup()
-        val selected = graph.repository.profiles.value.first().id
+        val selected = graph.repository.profiles.value.first()
         runBlocking {
             graph.repository.updateSettings { it.copy(platform = it.platform.copy(autoStart = AutoStartSettings(
-                enabled = true, profileId = selected, deviceId = it.targetDevice))) }
-            graph.repository.deleteProfile(selected)
+                enabled = true, profileId = selected.id, deviceId = it.targetDevice))) }
+            graph.repository.deleteProfile(selected.id)
         }
         content(graph)
-        compose.onNodeWithContentDescription("Auto-start").assertIsOn().assertIsEnabled().performClick()
-        compose.waitUntil(5_000) { graph.repository.settings.value.platform.autoStart?.enabled == false }
+        compose.onNodeWithContentDescription("Auto-start").assertIsOff()
+        assertNull(graph.repository.settings.value.platform.autoStart?.profileId)
+        assertNull(AutoStartSchedule.next(graph))
+        runBlocking { graph.repository.saveProfile(selected) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Auto-start").assertIsOff()
+        assertEquals(false, graph.repository.settings.value.platform.autoStart?.enabled)
         assertNull(AutoStartSchedule.next(graph))
     }
 

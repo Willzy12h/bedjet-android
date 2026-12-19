@@ -166,12 +166,16 @@ private class CaptureViews(private val ui: LargeTextActivityFixture) {
         captureScrollEnd(ui)
         ui.capture("running-night-change-confirmation-bottom")
         button(R.string.guard_keep).performClick()
+        if (compose.onAllNodesWithTag("saved-presets-close").fetchSemanticsNodes().isNotEmpty()) compose.closeSavedPresets()
         ui.tab("Tonight")
+        val compact = compose.onAllNodesWithTag("tonight-summary").fetchSemanticsNodes().isNotEmpty()
+        if (compact) compose.openTonightDetail()
         button(R.string.recovery_more).performScrollTo().performClick()
         compose.onNodeWithText(ui.s(R.string.recovery_recheck_alarm)).assertIsDisplayed()
         ui.capture("recovery-menu")
         compose.onNodeWithText(ui.s(R.string.recovery_recheck_alarm)).performClick()
         ui.waitUntil { !ui.model.busy.value && ui.graph.actions.status.value.confidence == Confidence.CONFIRMED }
+        if (compact) compose.onNodeWithTag("programme-close").performClick()
 
         // manualChange journals PENDING before work begins. The connection, the last
         // applied programme and its identity must survive the in-flight request.

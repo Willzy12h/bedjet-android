@@ -74,8 +74,8 @@ internal object TemporaryProgramme {
         steps[anchorIndex] = anchor.copy(step = anchor.step.copy(hours = endOnUnitClock.hour,
             minutes = endOnUnitClock.minute, endsAtClockTime = true))
         if (steps.size > Limits.STEPS_PER_PROGRAM) throw Refusal(TemporaryRefusal.TOO_MANY_STEPS)
-        val plan = Plan(start, original.wake, steps)
-        val expanded = AppliedProgram.from(Plan(start, original.wake, prefix)).steps
+        val plan = Plan(start, original.wake, steps).recoverMetadata(original).withQuietLimit(original.quietLimit, profile.limits)
+        val expanded = AppliedProgram.from(Plan(start, original.wake, plan.steps.take(prefix.size))).steps
         return Composition(plan, TemporaryOverride(base, expanded, until.toString()))
     }
 

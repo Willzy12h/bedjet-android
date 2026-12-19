@@ -114,7 +114,8 @@ internal fun MorningRecap(model: AppViewModel, record: NightRecord, now: ZonedDa
 /** Compact routes preserve the same History/recap click handlers and take a full, labelled touch row. */
 @Composable
 internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, dawn: Boolean = false,
-    expanded: Boolean = false, detail: String? = null, weekly: Boolean = false, onClick: () -> Unit) {
+    expanded: Boolean = false, detail: String? = null, weekly: Boolean = false, paired: Boolean = false,
+    summary: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(24.dp)
     val fill = if (!tokens.dark) tokens.surface else if (weekly) Color(0xFF192942) else Color(0xFF1B1B34)
@@ -126,16 +127,20 @@ internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, 
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
             fill, fill.copy(alpha = .86f), fill.copy(alpha = if (tokens.dark) .46f else .88f),
         ))))
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else if (weekly) R.drawable.ic_nc_list else R.drawable.ic_nc_moon),
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .padding(horizontal = if (paired) 9.dp else 12.dp, vertical = if (paired) 2.dp else 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (paired) 4.dp else 8.dp)) {
+            if (!weekly && !paired) androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else R.drawable.ic_nc_moon),
                 null, Modifier.size(20.dp), tint = tokens.visible(when {
                     dawn -> tokens.warn
                     weekly -> tokens.cool
                     else -> tokens.ink
                 }, fill))
             Column(Modifier.weight(1f)) {
-                Text(title, color = tokens.ink, style = MaterialTheme.typography.labelLarge)
+                if (summary != null) summary()
+                else Text(title, color = tokens.ink,
+                    style = if (paired) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
                 if (detail != null) Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodySmall)
             }
             androidx.compose.material3.Icon(painterResource(if (expanded) R.drawable.ic_nc_chevron_down else R.drawable.ic_nc_chevron_next),

@@ -20,6 +20,7 @@ import io.github.willzy12h.nocturne.core.protocol.StoredProgram
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.BackupBundle
 import io.github.willzy12h.nocturne.core.store.BackupCodec
+import io.github.willzy12h.nocturne.core.store.BackupScope
 import io.github.willzy12h.nocturne.core.store.BackupException
 import io.github.willzy12h.nocturne.core.store.BackupFailure
 import io.github.willzy12h.nocturne.core.store.BackupValidator
@@ -178,6 +179,27 @@ class Repository(
     val notices: StateFlow<List<LoggedNotice>> = _notices.asStateFlow()
     private val _snapshotList = MutableStateFlow(snapshots.list())
     val snapshotList: StateFlow<List<SnapshotInfo>> = _snapshotList.asStateFlow()
+    private val backupState = context.getSharedPreferences("backup-status", Context.MODE_PRIVATE)
+    private val _backupProblem = MutableStateFlow(backupState.getString("problem", null))
+    internal val backupProblem = _backupProblem.asStateFlow()
+
+    private fun backupResult(operation: String, error: Throwable? = null) {
+        if (isDemoSession || error is kotlinx.coroutines.CancellationException) return
+        if (error == null && _backupProblem.value?.startsWith("$operation/") != true) return
+        val value = if (error == null) null else "$operation/" + when (error) {
+            is BackupException -> if (error.failure == BackupFailure.TOO_LARGE) "size" else "validation"
+            else -> "storage"
+        }
+        _backupProblem.value = value
+        backupState.edit { putString("problem", value) }
+    }
+
+    private inline fun <T> trackedSnapshot(action: () -> T): T = try {
+        action().also { backupResult("snapshot") }
+    } catch (e: Exception) {
+        backupResult("snapshot", e)
+        throw e
+    }
     private val _historyErasurePending = MutableStateFlow(hasPendingErasure())
     val historyErasurePending = _historyErasurePending.asStateFlow()
 
@@ -205,9 +227,9 @@ class Repository(
         writeValue(AUTOMATION, io.github.willzy12h.nocturne.platform.AutomationState.serializer(), state)
         _automation.value = state
     }
-    suspend fun claimAutomation(key: String): Boolean = serially {
+    suspend fun claimAutomation(key: String, eligible: () -> Boolean = { true }): Boolean = serially {
         val current = _automation.value
-        if (key in current.claims) false else {
+        if (key in current.claims || !eligible()) false else {
             val next = current.copy(claims = (current.claims + key).takeLast(256))
             writeValue(AUTOMATION, io.github.willzy12h.nocturne.platform.AutomationState.serializer(), next)
             _automation.value = next
@@ -432,6 +454,20 @@ class Repository(
         writeProfileLibrary(updated)
     }
 
+    /** One weekday and its new profile are a single write. Other assignments and auto-start keep their IDs. */
+    internal suspend fun saveEveningCopy(original: Profile, edited: Profile, day: DayOfWeek, reviewed: WeeklySchedule,
+        label: String, session: Long): String = serially {
+        val library = _profiles.value
+        val current = _settings.value
+        if (session != _sessionRevision.value || current.effectiveWeeklySchedule(library) != reviewed ||
+            profile(original.id) != original || edited.id != original.id) throw IOException(context.getString(R.string.shortcut_changed))
+        if (library.size >= BackupValidator.PROFILE_CREATION_LIMIT)
+            throw IOException(context.getString(R.string.profile_library_full, BackupValidator.PROFILE_CREATION_LIMIT))
+        val duplicate = edited.copy(id = java.util.UUID.randomUUID().toString(), name = label, days = emptySet())
+        writeProfileLibrary(library + duplicate, current.copy(weeklySchedule = reviewed.withProfile(day, duplicate.id)), journal = true)
+        duplicate.id
+    }
+
     suspend fun answerCooldownOffer(expected: Map<String, List<Phase>>, expectedSessionRevision: Long = sessionRevision.value): Boolean {
         val admission = operationAdmission.tryCommand() ?: throw importBusy()
         try {
@@ -468,13 +504,35 @@ class Repository(
         writeProfileLibrary(ids.distinct().mapNotNull(byId::get) + list.filterNot { it.id in ids })
     }
 
-    suspend fun deleteProfile(id: String) = serially {
+    suspend fun deleteProfile(id: String, reviewed: Profile? = null) = serially {
         val list = _profiles.value
+        val removed = list.firstOrNull { it.id == id } ?: return@serially
+        if (reviewed != null && reviewed != removed) throw IOException(context.getString(R.string.shortcut_changed))
+        val nap = if (isDemoSession) null else io.github.willzy12h.nocturne.night.ScheduledNap.pending(context)
+            ?.takeIf { it.usesOpening(removed) }
         val remaining = list.filterNot { it.id == id }
-        if (remaining.size == list.size) return@serially
         val settings = _settings.value
         val schedule = settings.effectiveWeeklySchedule(list).retainingProfiles(remaining)
-        writeProfileLibrary(remaining, settings.copy(weeklySchedule = schedule))
+        writeProfileLibrary(remaining, settings.copy(weeklySchedule = schedule).detachProfiles(setOf(id)), journal = true)
+        if (nap != null) io.github.willzy12h.nocturne.night.ScheduledNap.cancel(context, nap.id)
+    }
+
+    /** Removing and re-adding the same built-in ID must never silently re-enable a start. */
+    private fun Settings.detachProfiles(ids: Set<String>): Settings {
+        val automatic = platform.autoStart
+        val linked = automatic?.profileId in ids
+        val choice = tonightChoice?.profileId in ids || selectedProfileId in ids
+        val legacy = automatic == null && platform.chargerAutoStart && resolveBedtimeProfile(_profiles.value, now())?.id in ids
+        return copy(
+            tonightChoice = tonightChoice.takeUnless { choice },
+            selectedProfileId = selectedProfileId.takeUnless { choice },
+            tonightStageFans = tonightStageFans.takeUnless { choice || resolveProfile(_profiles.value, now())?.id in ids },
+            platform = platform.copy(
+                autoStart = if (linked) automatic?.copy(enabled = false, profileId = null) else automatic,
+                chargerAutoStart = platform.chargerAutoStart && !legacy && !linked,
+                chargerDevice = platform.chargerDevice.takeUnless { legacy || linked },
+            ),
+        )
     }
 
     suspend fun setWeeklyProfile(day: DayOfWeek, profileId: String?) = updateWeeklySchedule(profileId) {
@@ -827,7 +885,7 @@ class Repository(
 
     suspend fun snapshotNow(label: String) = serially {
         requireRealSession()
-        snapshots.save(bundle(), label.ifBlank { context.getString(R.string.snapshot_label_manual) }, manual = true)
+        trackedSnapshot { snapshots.save(bundle(), label.ifBlank { context.getString(R.string.snapshot_label_manual) }, manual = true) }
         _snapshotList.value = snapshots.list()
     }
 
@@ -839,7 +897,7 @@ class Repository(
 
     private fun snapshotBeforeResetLocked() {
         if (isDemoSession) return
-        snapshots.save(bundle(), context.getString(R.string.snapshot_label_before_reset), manual = true)
+        trackedSnapshot { snapshots.save(bundle(), context.getString(R.string.snapshot_label_before_reset), manual = true) }
         _snapshotList.value = snapshots.list()
     }
 
@@ -849,7 +907,18 @@ class Repository(
      */
     suspend fun restoreBuiltInProfiles() = serially {
         snapshotBeforeResetLocked()
-        writeProfileLibrary(Presets.restore(_profiles.value))
+        val current = _profiles.value
+        val restored = Presets.restore(current)
+        val returning = restored.map { it.id }.toSet() - current.map { it.id }.toSet()
+        if (returning.isNotEmpty() && !isDemoSession) {
+            val booked = io.github.willzy12h.nocturne.night.ScheduledNap.pending(context)
+            if (booked != null && restored.any { it.id in returning && booked.usesOpening(it) })
+                io.github.willzy12h.nocturne.night.ScheduledNap.cancel(context, booked.id)
+        }
+        val settings = _settings.value
+        writeProfileLibrary(restored, settings.copy(
+            weeklySchedule = settings.effectiveWeeklySchedule(current).retainingProfiles(current)
+        ).detachProfiles(returning))
     }
 
     suspend fun deleteSnapshot(id: String) = serially {
@@ -872,6 +941,7 @@ class Repository(
         requireRealSession()
         val errors = BackupValidator.validate(bundle)
         if (errors.isNotEmpty()) throw BackupException(errors)
+        if (bundle.scope == BackupScope.PROFILE) return applyImport(previewImport(bundle, label))
         val admission = operationAdmission.tryImport() ?: throw importBusy()
         try { serially {
             requireImportIdle()
@@ -879,7 +949,7 @@ class Repository(
             // then freeze it so a mutable caller cannot change what is written after this final validation.
             val finalErrors = BackupValidator.validate(bundle)
             if (finalErrors.isNotEmpty()) throw BackupException(finalErrors)
-            val checked = BackupCodec.decode(BackupCodec.encode(bundle))
+            val checked = BackupCodec.decode(BackupCodec.portable(bundle))
             val checkedErrors = BackupValidator.validate(checked)
             if (checkedErrors.isNotEmpty()) throw BackupException(checkedErrors)
             restoreLocked(checked, label)
@@ -907,10 +977,20 @@ class Repository(
         val current = _settings.value.migrateTonightChoice(restoreAt)
         // Tonight's choice and override stay as they are. A version 1 selection in the bundle is migrated, as the
         // app's own is, so it becomes tonight's choice only when there is none (IR-30).
-        val importedSettings = bundle.settings.copy(tonightChoice = current.tonightChoice, tonightOverride = current.tonightOverride)
+        val window = current.wakeWindow(restoreAt)?.takeIf { current.validWakeProtection() != null }
+        val partial = bundle.scope == BackupScope.SETTINGS_AND_PROFILES
+        val choice = current.resolveTonightChoice(restoreAt)
+        val importedSettings = bundle.settings.copy(tonightChoice = choice, tonightOverride = current.resolveWakeOverride(restoreAt),
+            tonightWakeWindow = window, tonightStageFans = null,
+            wakeProtection = bundle.settings.validWakeProtection() ?: current.validWakeProtection()?.takeIf { window != null },
+            historyKeepDays = if (partial) current.historyKeepDays else bundle.settings.historyKeepDays)
             .migrateTonightChoice(restoreAt)
         val schedule = importedSettings.effectiveWeeklySchedule(bundle.profiles).retainingProfiles(bundle.profiles)
-        val settings = importedSettings.copy(weeklySchedule = schedule,
+        val before = current.resolveProfile(_profiles.value, restoreAt)
+        val after = importedSettings.resolveProfile(bundle.profiles, restoreAt)
+        val edits = current.tonightStageFans?.takeIf { it.evening == null || it.evening == current.manualNightDate(restoreAt).toString() }
+            ?.takeIf { before != null && before == after }
+        val settings = importedSettings.copy(weeklySchedule = schedule, tonightStageFans = edits,
             allowLockedOff = current.allowLockedOff, demoMode = current.demoMode, targetDevice = current.targetDevice,
             rememberedBedJets = current.rememberedBedJets, demoTargetMigrated = current.demoTargetMigrated,
             setupFanCheckedDevice = current.setupFanCheckedDevice,
@@ -919,6 +999,7 @@ class Repository(
             // Like the automatic actions above, "always use unnamed alarms" is chosen again on this phone, not restored.
             .let { if (it.unnamedAlarms == io.github.willzy12h.nocturne.core.store.UnnamedAlarms.ALWAYS)
                 it.copy(unnamedAlarms = io.github.willzy12h.nocturne.core.store.UnnamedAlarms.ASK) else it }
+        if (partial) return bundle().copy(profiles = bundle.profiles, settings = settings)
         // Tonight's record, and that of a night being ended (its end is still to be added), are kept as they are.
         val tonight = setOfNotNull(_activeNight.value?.recordId, _runtime.value.ending?.identity?.nightId)
         val carried = _history.value.filter { it.id in tonight }
@@ -948,7 +1029,7 @@ class Repository(
 
     /** Locally protected originals and nights may take a valid incoming archive beyond the reader's limits. */
     private fun requireRestorableProjection(projected: BackupBundle) {
-        BackupCodec.verifiedBytes(BackupCodec.encode(projected))
+        BackupCodec.verifiedBytes(BackupCodec.portable(projected))
     }
 
     /** Called only with exclusive import admission and the repository writer held. */
@@ -959,8 +1040,13 @@ class Repository(
         val settings = projected.settings
         val history = projected.history
         val slotBackups = projected.slotBackups
-        snapshots.save(bundle(), label, manual = true)
+        trackedSnapshot { snapshots.save(bundle(), label, manual = true) }
         _snapshotList.value = snapshots.list()
+        if (bundle.scope == BackupScope.SETTINGS_AND_PROFILES) {
+            writeProfileLibrary(profiles, settings, journal = true)
+            _sessionRevision.value += 1
+            return
+        }
         writeAllOrNone(listOf(
             Write(PROFILES, encode(ListSerializer(Profile.serializer()), _profiles.value), encode(ListSerializer(Profile.serializer()), profiles)) {
                 _profiles.value = profiles
@@ -984,6 +1070,7 @@ class Repository(
     suspend fun previewImport(bundle: BackupBundle,
         label: String = context.getString(R.string.snapshot_label_before_import), profilesOnly: Boolean = false,
         sourceSnapshotId: String? = null): ImportPreview {
+        val onlyProfiles = profilesOnly || bundle.scope == BackupScope.PROFILE
         val admission = operationAdmission.tryImport() ?: throw importBusy()
         try { return serially {
             requireImportIdle()
@@ -991,25 +1078,34 @@ class Repository(
             val errors = BackupValidator.validate(bundle)
             if (errors.isNotEmpty()) return@serially ImportPreview("", "", label, bundle.createdAt,
                 ImportArea.entries.map { ImportSection(it, emptyList()) }, emptySet(), emptyList(), errors.size, profilesOnly)
-            val encoded = BackupCodec.encode(bundle)
+            // A newly shared profile never silently replaces a locally assigned profile with the same ID.
+            val shared = bundle.profiles.singleOrNull()?.takeIf { bundle.scope == BackupScope.PROFILE }
+            val copy = shared?.takeIf { profile(it.id)?.let { local -> local != it } == true }
+            val input = if (copy == null) bundle else bundle.copy(profiles = listOf(copy.copy(
+                id = java.util.UUID.randomUUID().toString(), days = emptySet(),
+                name = context.getString(R.string.profiles_copy_name, copy.name.take(100)))))
+            val encoded = BackupCodec.portable(input)
             val checked = BackupCodec.decode(encoded)
             val finalErrors = BackupValidator.validate(checked)
             if (finalErrors.isNotEmpty()) throw BackupException(finalErrors)
-            val projected = if (profilesOnly) profileImportProjection(checked) else restoreProjection(checked, now())
+            val projected = if (onlyProfiles) profileImportProjection(checked) else restoreProjection(checked, now())
             try {
                 requireRestorableProjection(projected)
             } catch (e: BackupException) {
                 return@serially ImportPreview("", "", label, checked.createdAt,
                     ImportArea.entries.map { ImportSection(it, emptyList()) }, emptySet(), emptyList(), e.errors.size, profilesOnly)
             }
-            val sections = importSections(current, if (profilesOnly) projected else checked, projected)
-            if (profilesOnly) return@serially ImportPreview(encoded, importFingerprint(projected), label, checked.createdAt,
-                sections, emptySet(), emptyList(), 0, profilesOnly = true)
+            val sections = importSections(current, if (onlyProfiles) projected else checked, projected)
+            val impact = importImpact(current, projected, now())
+            if (onlyProfiles) return@serially ImportPreview(encoded, importFingerprint(projected), label, checked.createdAt,
+                sections, emptySet(), emptyList(), 0, profilesOnly = true, impact = impact, addedAsCopy = copy != null)
             val originals = checked.slotBackups + projected.slotBackups
             val devices = (listOfNotNull(checked.settings.targetDevice, checked.settings.setupFanCheckedDevice,
                 checked.settings.platform.chargerDevice, checked.settings.platform.autoStart?.deviceId) +
                 checked.settings.rememberedBedJets + checked.slotBackups.map { it.deviceId } + checked.history.map { it.deviceId }).distinct().sorted()
             val warnings = buildSet {
+                if (io.github.willzy12h.nocturne.core.plan.NapProgramme.needsReview(checked.settings.napPreset))
+                    add(ImportWarning.NAP_REVIEW)
                 if (originals.any { it.uncertain || savedAfterLoss(it) }) add(ImportWarning.UNCERTAIN_ORIGINALS)
                 if (originals.any { it.deviceId == Migrations.UNKNOWN_DEVICE }) add(ImportWarning.UNASSIGNED_ORIGINALS)
                 if (devices.isNotEmpty()) add(ImportWarning.DEVICE_ASSOCIATIONS)
@@ -1027,7 +1123,7 @@ class Repository(
                     add(ImportWarning.AUTOMATIC_ACTIONS_DISABLED)
             }
             ImportPreview(encoded, importFingerprint(projected), label, checked.createdAt, sections, warnings, devices, 0,
-                sourceSnapshotId = sourceSnapshotId)
+                sourceSnapshotId = sourceSnapshotId, impact = impact, settingsOnly = checked.scope == BackupScope.SETTINGS_AND_PROFILES)
         } } finally { admission.close() }
     }
 
@@ -1077,7 +1173,7 @@ class Repository(
                 throw BackupException(context.getString(R.string.import_preview_changed), failure = BackupFailure.CHANGED)
             if (preview.profilesOnly) {
                 requireRestorableProjection(projected)
-                snapshots.save(bundle(), preview.snapshotLabel, manual = true)
+                trackedSnapshot { snapshots.save(bundle(), preview.snapshotLabel, manual = true) }
                 _snapshotList.value = snapshots.list()
                 writeProfileLibrary(projected.profiles, projected.settings, journal = true)
             } else restoreLocked(checked, preview.snapshotLabel, projected)
@@ -1099,7 +1195,7 @@ class Repository(
 
     /** Capture the exact selected profile, with default settings only, in the existing backup format. */
     internal fun profileShareRequest(profile: Profile): ProfileShareRequest = ProfileShareRequest(
-        BackupCodec.encode(BackupBundle(createdAt = now().toString(), profiles = listOf(profile), settings = Settings())),
+        BackupCodec.encode(BackupBundle(createdAt = now().toString(), profiles = listOf(profile), settings = Settings(), scope = BackupScope.PROFILE)),
         sessionRevision.value, shareInstanceNonce)
 
     /** A provider result cannot read a new profile or cross a real/demo session boundary. */
@@ -1116,15 +1212,23 @@ class Repository(
         }
     }
 
-    suspend fun exportTo(uri: Uri) {
+    suspend fun exportTo(uri: Uri, settingsOnly: Boolean = false) {
         ExportDestination.check(context, uri)
-        val bytes = serially {
-            requireRealSession()
-            BackupCodec.verifiedBytes(BackupCodec.encode(bundle()))
-        }
-        // A document provider may wait indefinitely; only capturing the real data needs the night writer.
-        withContext(Dispatchers.IO) {
-            ExportDestination.open(context, uri, openOutput).use { it.write(bytes) }
+        try {
+            val bytes = serially {
+                val current = bundle()
+                val copy = if (settingsOnly) current.copy(history = emptyList(), slotBackups = emptyList(),
+                    scope = BackupScope.SETTINGS_AND_PROFILES) else current
+                BackupCodec.verifiedBytes(BackupCodec.portable(copy))
+            }
+            // Document providers can block. Only capturing the real data needs the night writer.
+            withContext(Dispatchers.IO) {
+                ExportDestination.open(context, uri, openOutput).use { it.write(bytes) }
+            }
+            if (!settingsOnly) backupResult("export")
+        } catch (e: Exception) {
+            if (!settingsOnly) backupResult("export", e)
+            throw e
         }
     }
 
@@ -1170,11 +1274,13 @@ class Repository(
             if (latest != null && !latest.isBefore(at.minusDays(1))) return@serially
         }
         try {
-            if (snapshots.saveIfChanged(bundle())) _snapshotList.value = snapshots.list()
+            if (trackedSnapshot { snapshots.saveIfChanged(bundle()) }) _snapshotList.value = snapshots.list()
         } catch (e: BackupException) {
             // A legacy library may need repair. Keep the previous usable snapshot and avoid
             // crashing the application from the background snapshot job.
             Log.w(TAG, "Automatic snapshot could not be verified (${e.failure.name})")
+        } catch (_: IOException) {
+            Log.w(TAG, "Could not save an automatic snapshot")
         }
     }
 

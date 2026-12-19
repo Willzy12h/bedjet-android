@@ -11,9 +11,11 @@ import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.WakeResolver
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
+import io.github.willzy12h.nocturne.core.store.ScheduledWake
 import io.github.willzy12h.nocturne.core.store.BackupCodec
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.AlarmSource
+import io.github.willzy12h.nocturne.night.ScheduledNap
 import java.security.MessageDigest
 import java.time.ZonedDateTime
 
@@ -73,7 +75,8 @@ object AutoStartSchedule {
         var changed = false
         graph.repository.updateAutomation { state ->
             val occurrence = nextEditable(graph)
-            if (occurrence?.ticket() != ticket || (ticket.key in state.skippedStarts) == skip) return@updateAutomation state
+            if (occurrence?.ticket() != ticket || ScheduledNap.skips(graph, ticket) ||
+                (ticket.key in state.skippedStarts) == skip) return@updateAutomation state
             // A wake just after midnight can belong to yesterday's key. Keep that day's choices too.
             val oldest = graph.now().toLocalDate().minusDays(1).toString()
             val retained = state.skippedStarts.filterTo(mutableSetOf()) { it.substringAfterLast(':') >= oldest }
@@ -105,27 +108,48 @@ object AutoStartSchedule {
         }
     }
 
-    /** Earliest future alarm. An unaccepted phone alarm falls back to this explicitly chosen profile. */
-    fun next(graph: Graph, after: ZonedDateTime = graph.now()): AutoStartPlan? {
+    /** All surfaces and the final command guard resolve the same dated wake and fallback. */
+    fun next(graph: Graph, after: ZonedDateTime = graph.now(), config: AutoStartSettings = settings(graph)): AutoStartPlan? {
         val saved = graph.repository.settings.value
-        val config = settings(graph)
         if (saved.demoMode || !config.enabled || config.validationErrors().isNotEmpty() ||
             saved.deviceId() != config.deviceId) return null
         val profile = graph.repository.profile(config.profileId!!) ?: return null
         val alarmPolicy = AlarmPolicy(saved)
         val guarded = alarmPolicy.requiresWakeConfirmation(profile)
+        val inherit = config.wakeMode == ScheduledWake.INHERIT
+        val followAlarm = config.wakeMode == ScheduledWake.ALARM
+        val requireAlarm = followAlarm && config.skipIfMissing
+        val specific = config.specificWakeMinute.takeIf { config.wakeMode == ScheduledWake.TIME }
+        val override = saved.resolveWakeOverride(after)?.wakeAt?.let { runCatching { ZonedDateTime.parse(it) }.getOrNull() }
         if (config.mode == AutoStartMode.FIXED) {
             val at = config.nextFixedStart(after)
-            val fixedWake = if (guarded) WakeResolver.resolve(profile, at, null, alarmPolicy).time else null
-            return AutoStartPlan(config, profile, at, fixedWake, fixedWake?.let { AutoStartWakeSource.PROFILE }, saved.workingSlot)
+            if (inherit) {
+                // The old fixed schedule defers the ordinary profile decision to the moment of start.
+                val wake = if (guarded) WakeResolver.resolve(profile, at, null, alarmPolicy).time else null
+                return AutoStartPlan(config, profile, at, wake, wake?.let { AutoStartWakeSource.PROFILE }, saved.workingSlot)
+            }
+            if (override != null && override.isAfter(at)) {
+                if (!alarmPolicy.inWindow(override, at)) return null
+                return AutoStartPlan(config, profile, at, override, AutoStartWakeSource.OVERRIDE, saved.workingSlot)
+            }
+            if (followAlarm) {
+                val alarm = AlarmSource.describe(graph.context, saved)
+                if (alarm != null && alarmPolicy.accept(alarm.time, alarm.creator, at) &&
+                    alarmPolicy.acceptsGuardedWake(alarm.time, profile, at))
+                    return AutoStartPlan(config, profile, at, alarm.time.withZoneSameInstant(at.zone),
+                        AutoStartWakeSource.ALARM, saved.workingSlot, alarm.creator, alarm.creatorUid)
+                if (requireAlarm) return null
+            }
+            val wake = specific?.let { WakeResolver.nextOccurrence(it, at) }
+                ?: WakeResolver.resolve(profile, at, null, alarmPolicy).time
+            if (!alarmPolicy.inWindow(wake, at) || !alarmPolicy.acceptsGuardedWake(wake, profile, at)) return null
+            return AutoStartPlan(config, profile, at, wake, AutoStartWakeSource.PROFILE, saved.workingSlot)
         }
-        val override = saved.resolveWakeOverride(after)?.wakeAt?.let { runCatching { ZonedDateTime.parse(it) }.getOrNull() }
-        val alarm = AlarmSource.describe(graph.context, saved)
+        val alarm = if (inherit || followAlarm) AlarmSource.describe(graph.context, saved) else null
         val offset = config.minutesBeforeWake.toLong()
         val accepted = alarm?.takeIf {
             val plannedStart = it.time.minusMinutes(offset)
-            // The person chose this offset, so the 3-hour shortest-night rule for an ordinary start doesn't apply; the
-            // offset itself (1 to 18 hours) is the night's length. Only the alarm's app still has to be ticked.
+            // The chosen offset is already bounded to 1–18 hours. Recheck the source and protected window.
             alarmPolicy.acceptsSource(it.creator) && alarmPolicy.acceptsGuardedWake(it.time, profile, plannedStart) &&
                 !plannedStart.isAfter(after.plusHours(24))
         }?.time
@@ -137,27 +161,51 @@ object AutoStartSchedule {
         if (preferred != null && start != null && !start.isBefore(after) && !start.isAfter(after.plusHours(24)))
             return AutoStartPlan(config, profile, start.withZoneSameInstant(after.zone), preferred.withZoneSameInstant(after.zone),
                 if (suitableOverride != null) AutoStartWakeSource.OVERRIDE else AutoStartWakeSource.ALARM, saved.workingSlot,
-                alarm?.creator.takeIf { suitableOverride == null && guarded },
-                alarm?.creatorUid.takeIf { suitableOverride == null && guarded })
-        if (guarded) return null
+                alarm?.creator.takeIf { suitableOverride == null && (guarded || followAlarm) },
+                alarm?.creatorUid.takeIf { suitableOverride == null && (guarded || followAlarm) })
+        if ((inherit && guarded) || requireAlarm) return null
         // A missed alarm-relative start cannot turn into a second, later fallback for that same wake date.
         val fallbackFrom = if (preferred != null && preferred.isAfter(after) && start!!.isBefore(after))
             maxOf(after.plusMinutes(offset), preferred.withZoneSameInstant(after.zone).toLocalDate().plusDays(1).atStartOfDay(after.zone))
             else after.plusMinutes(offset)
-        val wake = WakeResolver.nextOccurrence(profile.wakeSource.defaultWakeMinute, fallbackFrom)
-        return AutoStartPlan(config, profile, wake.minusMinutes(config.minutesBeforeWake.toLong()), wake,
+        val wake = if (specific == null && alarmPolicy.hasGlobalProtection) {
+            // Use the rule for the date of waking, including the morning after a late start.
+            val base = fallbackFrom.minusMinutes(offset)
+            (0L..2L).firstNotNullOfOrNull { day ->
+                alarmPolicy.usualWake(base.plusDays(day))?.takeUnless { it.isBefore(fallbackFrom) }
+            } ?: return null
+        } else WakeResolver.nextOccurrence(specific ?: profile.wakeSource.defaultWakeMinute, fallbackFrom)
+        if (!alarmPolicy.acceptsGuardedWake(wake, profile, wake.minusMinutes(offset))) return null
+        return AutoStartPlan(config, profile, wake.minusMinutes(offset), wake,
             AutoStartWakeSource.PROFILE, saved.workingSlot)
     }
 
     fun due(graph: Graph, ticket: AutoStartTicket? = null): AutoStartPlan? {
         val now = graph.now()
-        val candidate = if (ticket == null) next(graph, now.minusMinutes(15).minusNanos(1)) else {
+        if (ticket != null) {
             val start = runCatching { ZonedDateTime.parse(ticket.startsAt) }.getOrNull() ?: return null
-            if (start.zone != now.zone) return null
-            next(graph, start.minusNanos(1))?.takeIf { it.ticket() == ticket }
-        } ?: return null
-        if (now.isBefore(candidate.startAt) || !now.isBefore(candidate.startAt.plusMinutes(15))) return null
-        return candidate
+            if (start.zone != now.zone || now.isBefore(start) || !now.isBefore(start.plusMinutes(15))) return null
+            // A ticket can already be owned by a running job. Validate these exact inputs, never substitute another.
+            if (ScheduledNap.skips(graph, ticket)) return null
+            return next(graph, start.minusNanos(1))?.takeIf { it.ticket() == ticket }
+        }
+        // A notice about an unplugged charger is not an attempted start. A later plug-in
+        // inside the grace period may still claim this exact occurrence once.
+        val state = graph.repository.automation.value
+        return dueEligible(graph, now) { it.key in state.skippedStarts || ScheduledNap.skips(graph, it.ticket()) ||
+            "charger:${it.key}" in state.claims || "cancel:${it.key}" in state.claims }
+    }
+
+    /** Two different weekday rules can put two starts in the same delivery window across midnight. */
+    private fun dueEligible(graph: Graph, now: ZonedDateTime, blocked: (AutoStartPlan) -> Boolean): AutoStartPlan? {
+        var after = now.minusMinutes(15).plusNanos(1)
+        while (!after.isAfter(now)) {
+            val candidate = next(graph, after) ?: return null
+            if (candidate.startAt.isAfter(now) || candidate.startAt.isBefore(after)) return null
+            if (!blocked(candidate)) return candidate
+            after = candidate.startAt.plusNanos(1)
+        }
+        return null
     }
 
     fun stillCurrent(graph: Graph, plan: AutoStartPlan): Boolean = due(graph, plan.ticket()) == plan
@@ -178,12 +226,14 @@ object AutoStartSchedule {
         val blocked = graph.repository.automation.value.claims.mapNotNull { claim ->
             claimPrefixes.firstOrNull { claim.startsWith(it) }?.let { claim.removePrefix(it) }
         }.toSet() + listOfNotNull(queued) + if (includeSkipped) emptySet() else graph.repository.automation.value.skippedStarts
-        val due = due(graph)
-        if (due != null && due.key !in blocked) return due
+        val reserved = if (includeSkipped) emptySet() else ScheduledNap.reservedStarts(graph)
+        fun excluded(plan: AutoStartPlan): Boolean = plan.key in blocked ||
+            (reserved.isNotEmpty() && plan.fingerprint in reserved)
+        dueEligible(graph, graph.now(), ::excluded)?.let { return it }
         var after = graph.now()
-        repeat(blocked.size + 1) {
+        repeat(blocked.size + reserved.size + 1) {
             val candidate = next(graph, after) ?: return null
-            if (candidate.key !in blocked) return candidate
+            if (!excluded(candidate)) return candidate
             // A skip belongs to a local date, including both instances of a repeated wall-clock time.
             // Relative starts are keyed by their wake date, which may differ from their start date.
             val wake = candidate.wakeAt.takeUnless { candidate.settings.mode == AutoStartMode.FIXED }

@@ -67,6 +67,8 @@ internal fun rememberScreenInteractive(): Boolean {
 
 @Composable
 internal fun rememberMotionAllowed(): Boolean {
+    // Reuse the window observer. Standalone widget and test surfaces supply their own.
+    LocalMotion.current?.let { return it }
     val foreground = rememberScreenInteractive()
     val context = LocalContext.current
     fun animationScale() = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)

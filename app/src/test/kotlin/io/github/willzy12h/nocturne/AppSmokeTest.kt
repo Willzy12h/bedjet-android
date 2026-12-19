@@ -2,6 +2,7 @@ package io.github.willzy12h.nocturne
 
 import io.github.willzy12h.nocturne.ui.Format
 import io.github.willzy12h.nocturne.ui.openRemote
+import io.github.willzy12h.nocturne.ui.openTonightDetail
 import io.github.willzy12h.nocturne.ui.navTab
 import io.github.willzy12h.nocturne.ui.openSettingsPage
 
@@ -141,7 +142,7 @@ class AppSmokeTest {
 
     @Test
     fun confirmationCannotStopANightThatChangedWhileDialogWasOpen() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
         compose.onNodeWithTag("tonight-end-night").performScrollTo().performClick()
         val original = graph.repository.activeNight.value!!
@@ -156,7 +157,7 @@ class AppSmokeTest {
 
     @Test
     fun everyTabOpens() {
-        compose.onNodeWithText("Start night now").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Start night").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Profiles").performClick()
         compose.onNodeWithTag("profiles-new", useUnmergedTree = true).assertIsDisplayed()
         compose.openRemote()
@@ -189,7 +190,7 @@ class AppSmokeTest {
 
     @Test
     fun anUnknownNightDoesNotClaimTheBedJetIsRunningItsPlan() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
         runBlocking {
             val night = graph.repository.activeNight.value!!
@@ -205,9 +206,10 @@ class AppSmokeTest {
         compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(planned))
         compose.onNodeWithTag("tonight-fixed-wake").performScrollTo().assertIsDisplayed().assertHasNoClickAction()
             .assert(hasAnyDescendant(hasText(s(R.string.quiet_planned))))
-        // The plan footer now owns the wake's origin, separate from the live status.
-        compose.onNodeWithTag("tonight-card")
-            .assert(hasAnyDescendant(hasText(s(R.string.gpt12_wake_profile_fallback), substring = true)))
+        // The planned origin is in Details, independent of the unconfirmed live report.
+        compose.openTonightDetail()
+        compose.onNodeWithTag("programme-wake-source").assertTextEquals(s(R.string.gpt12_wake_profile_fallback))
+        compose.onNodeWithTag("programme-close").performClick()
         compose.onNodeWithText("Waking you at").assertDoesNotExist()
         assertTrue(compose.onAllNodes(hasText("Now:", substring = true)).fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("night-active-phase").assertDoesNotExist()
@@ -224,9 +226,11 @@ class AppSmokeTest {
 
     @Test
     fun stoppedNightOffersIdleResumeUntilItExpires() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
+        compose.openTonightDetail()
         compose.onNodeWithText("Stop tracking").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("programme-close").performClick()
         runBlocking { graph.actions.execute(graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.STOP_TRACKING)) }
         assertNotNull(graph.repository.runtime.value.resumeOffer)
         compose.waitUntil(5_000) {
@@ -242,11 +246,12 @@ class AppSmokeTest {
 
     @Test
     fun aReplacedNightCanBeResumedFromTonightWhileItsOfferLasts() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
         runBlocking { graph.actions.execute(graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.START_NIGHT,
             requireIdentity = true).copy(replacementConfirmed = true)) }
         assertNotNull(graph.repository.runtime.value.resumeOffer)
+        compose.openTonightDetail()
         compose.waitUntil(5_000) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
             compose.onAllNodes(hasText(s(R.string.recovery_resume_previous))).fetchSemanticsNodes().isNotEmpty()
@@ -256,7 +261,7 @@ class AppSmokeTest {
 
     @Test
     fun aKeptManualRunShowsItsEndNotAWakeUp() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
         runBlocking {
             graph.actions.execute(graph.actions.capture(io.github.willzy12h.nocturne.night.NightActions.Command.SNOOZE_WARM))
@@ -305,12 +310,12 @@ class AppSmokeTest {
     fun completedNightCheckInRecordsComfortWithoutChangingAProfile() {
         val controller = Robolectric.buildService(BedJetService::class.java).create()
         try {
-            compose.onNodeWithText("Start night now").performScrollTo().performClick()
+            compose.onNodeWithText("Start night").performScrollTo().performClick()
             waitForConfirmedNight(controller.get())
             val profileBefore = graph.repository.profiles.value.first { it.id == graph.repository.activeNight.value!!.profileId }
             compose.onNodeWithTag("tonight-end-night").performScrollTo().performClick()
             confirmStopNight()
-            waitForText("Start night now", controller.get())
+            waitForText("Start night", controller.get())
             compose.navTab("History")
             waitForText("Morning check-in", controller.get())
             compose.onNodeWithText("Morning check-in").performScrollTo().performClick()
@@ -381,7 +386,7 @@ class AppSmokeTest {
             compose.waitForIdle()
             destination.assertIsSelected()
             when (label) {
-                "Tonight" -> compose.onNodeWithText("Start night now").performScrollTo().assertIsDisplayed()
+                "Tonight" -> compose.onNodeWithText("Start night").performScrollTo().assertIsDisplayed()
                 "Profiles" -> compose.onNodeWithTag("profiles-new", useUnmergedTree = true).assertIsDisplayed()
                 "Remote" -> compose.onNodeWithTag("header-readings").assertIsDisplayed()
                 "Settings" -> compose.onNodeWithTag("settings-page-bedjet").assertIsDisplayed()
@@ -391,7 +396,7 @@ class AppSmokeTest {
 
     @Test
     fun startingANightOnTheDemoBedJetShowsItRunning() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         // Waiting on what is shown lets Robolectric run the main thread, where the work happens.
         waitForConfirmedNight()
         assertNotNull(graph.repository.activeNight.value)
@@ -400,13 +405,13 @@ class AppSmokeTest {
         compose.onNodeWithTag("tonight-end-night").performScrollTo().performClick()
         // Ending a running night asks first.
         confirmStopNight()
-        waitForText("Start night now")
+        waitForText("Start night")
         assertNull(graph.repository.activeNight.value)
     }
 
     @Test
     fun aStrayTapDuringANightAsksBeforeStoppingIt() {
-        compose.onNodeWithText("Start night now").performScrollTo().performClick()
+        compose.onNodeWithText("Start night").performScrollTo().performClick()
         waitForConfirmedNight()
         // Let the "started" message bar time out; it sits over the bottom of the screen.
         compose.waitUntil(10_000) {

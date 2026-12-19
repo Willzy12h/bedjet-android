@@ -460,9 +460,9 @@ internal fun nightSummary(context: Context, active: ActiveNight?, reading: Widge
             ?: context.getString(R.string.feature_deleted_profile)
         return NightSummary(name, reading.step?.usesFan == true, widgetWakeShort(context, active, runtime))
     }
-    val planned = runCatching { io.github.willzy12h.nocturne.platform.AutoStartSchedule.next(graph) }.getOrNull()
+    val planned = runCatching { io.github.willzy12h.nocturne.platform.AutoStartSchedule.nextScheduled(graph) }.getOrNull()
     val profile = planned?.profile ?: graph.repository.tonightsProfile() ?: return null
-    val time = planned?.let { context.getString(R.string.widget_night_starts, io.github.willzy12h.nocturne.ui.Format.clock(it.startAt)) }
+    val time = planned?.let { context.getString(R.string.widget_night_starts, io.github.willzy12h.nocturne.ui.Format.dayClock(it.startAt)) }
         ?: context.getString(R.string.widget_night_tonight)
     return NightSummary(profile.name, false, time)
 }

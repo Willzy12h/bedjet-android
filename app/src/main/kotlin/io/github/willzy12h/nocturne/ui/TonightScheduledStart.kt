@@ -20,9 +20,14 @@ internal fun TonightScheduledStart(model: AppViewModel, now: ZonedDateTime) {
     val alarm by model.nextAlarm.collectAsStateWithLifecycle()
     val automation by model.graph.repository.automation.collectAsStateWithLifecycle()
     if (settings.demoMode || !AutoStartSchedule.settings(model.graph).enabled) return
-    val plan = remember(settings, profiles, alarm, automation, now.truncatedTo(ChronoUnit.MINUTES)) {
+    val revision by model.graph.napRevision.collectAsStateWithLifecycle()
+    val plan = remember(settings, profiles, alarm, automation, revision, now.truncatedTo(ChronoUnit.MINUTES)) {
         AutoStartSchedule.nextEditable(model.graph)
     } ?: return
+    if (io.github.willzy12h.nocturne.night.ScheduledNap.skips(model.graph, plan.ticket())) {
+        Text(stringResource(R.string.motion_clash_skipped, Format.dayClock(plan.startAt)))
+        return
+    }
     val skipped = plan.key in automation.skippedStarts
     Column {
         Text(stringResource(if (skipped) R.string.tonight_start_skipped else R.string.tonight_start_scheduled,

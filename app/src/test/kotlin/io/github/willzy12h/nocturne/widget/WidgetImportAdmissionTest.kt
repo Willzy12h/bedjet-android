@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
@@ -56,8 +55,7 @@ class WidgetImportAdmissionTest : PlatformGraphFixture() {
         graph.actions.confirmMs = 25
         graph.actions.freshStatusMs = 25
         val info = AppWidgetProviderInfo().apply { provider = ComponentName(app, QuickControlsReceiver::class.java) }
-        shadowOf(AppWidgetManager.getInstance(app)).addBoundWidget(73, info)
-        id = GlanceAppWidgetManager(app).getGlanceIdBy(73)
+        id = bindFeedbackWidget(app, info)
     }
 
     private suspend fun submit(): Job = WidgetDelivery.submit(app, id, WidgetActionCallback.QUICK,

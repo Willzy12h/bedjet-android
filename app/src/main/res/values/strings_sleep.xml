@@ -83,15 +83,19 @@
         <item quantity="one">Compared with the previous sleep session</item>
         <item quantity="other">Compared with your %1$d-session average</item>
     </plurals>
-    <string name="sleep_compare_none">Comparisons appear once there is an earlier night with sleep stages.</string>
-    <string name="sleep_compare_footer">The line is your average. Observations only, not medical advice.</string>
+    <string name="sleep_compare_none">Each stage needs readings on this night and at least two earlier nights.</string>
+    <plurals name="sleep_comparison_sample">
+        <item quantity="one">%1$s · %2$d night</item>
+        <item quantity="other">%1$s · %2$d nights</item>
+    </plurals>
+    <string name="sleep_compare_footer">The line shows your average for nights that recorded this stage.</string>
     <string name="sleep_compare_more">+%1$s</string>
     <string name="sleep_compare_less">−%1$s</string>
     <string name="sleep_compare_same">same</string>
     <string name="sleep_noticed">Noticed</string>
     <plurals name="sleep_noticed_text">
-        <item quantity="one">You woke at %1$s, %2$s after the planned change to %3$s. That happened on %4$d of the last %5$d session.</item>
-        <item quantity="other">You woke at %1$s, %2$s after the planned change to %3$s. That happened on %4$d of the last %5$d sessions.</item>
+        <item quantity="one">Your tracker recorded a wake at %1$s, %2$s after the planned change to %3$s. Wakes followed a change on %4$d of the last %5$d night.</item>
+        <item quantity="other">Your tracker recorded a wake at %1$s, %2$s after the planned change to %3$s. Wakes followed a change on %4$d of the last %5$d nights.</item>
     </plurals>
     <string name="sleep_noticed_caveat">Nocturne only points out patterns; it can\'t say what caused them.</string>
     <string name="sleep_timeline">Stage by stage</string>

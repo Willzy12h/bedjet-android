@@ -53,6 +53,7 @@ abstract class LakeStages(private val width: Int, look: FixtureLook = FixtureLoo
     @Test fun advancedStepKeepsItsModeAndFooterWhenChangingOutput() {
         val repo = ui.graph.repository
         val saved = repo.profiles.value
+        c.openTonightDetail()
         tag("lake-edit-saved-preview").performScrollTo().performTouchInput { click() }
         tag("editor-phase-START-1").performScrollTo().performTouchInput { click() }
         c.mainClock.advanceTimeBy(550)
@@ -118,6 +119,11 @@ abstract class LakeStages(private val width: Int, look: FixtureLook = FixtureLoo
             println("Lake selection $width $step $graph $editor")
             ui.capture("select-$width-$step")
             if (step == 4) {
+                // This WAIT belongs to the profile. It is never a user-skipped fan step.
+                button.assert(hasContentDescription(ui.s(R.string.mode_pause), substring = true))
+                c.onNode(hasText(ui.s(R.string.mode_pause), substring = true) and
+                    hasAnyAncestor(hasTestTag("stage-breakdown"))).assertIsDisplayed()
+                tag("stage-skip-4").assertDoesNotExist()
                 tag("stage-slider-4").assertDoesNotExist()
                 tag("stage-temp-4").assertDoesNotExist()
                 tag("stage-static-fan").assertTextContains("Fan off", substring = true)
@@ -144,7 +150,13 @@ abstract class LakeStages(private val width: Int, look: FixtureLook = FixtureLoo
             val range = tag("tonight-content").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
             assertEquals("Open selection in usable 411dp viewport", 0f, range.maxValue(), 1f)
         }
+        c.openTonightDetail()
+        val edits = requireNotNull(repo.settings.value.tonightStageFans)
         tag("stage-reset").performScrollTo().performClick()
+        tag("stage-reset-cancel").performScrollTo().performClick()
+        assertEquals(edits, repo.settings.value.tonightStageFans)
+        tag("stage-reset").performScrollTo().performClick()
+        tag("stage-reset-confirm").performScrollTo().performClick()
         ui.waitUntil { repo.settings.value.tonightStageFans == null }
         assertEquals(before, repo.profiles.value)
         assertNull(repo.activeNight.value)
@@ -193,6 +205,7 @@ abstract class LakeStages(private val width: Int, look: FixtureLook = FixtureLoo
     @Test fun savedStageSelectionStaysInPlaceAndCancelKeepsTheProfile() {
         val repo = ui.graph.repository
         val saved = repo.profiles.value
+        c.openTonightDetail()
         tag("lake-edit-saved-preview").performScrollTo().performClick()
         ui.renderPendingFrames()
         ui.capture("profile-$width")
@@ -229,7 +242,7 @@ class LakeStageReferenceTest : LakeStages(411) {
 
     @Test fun scrollingPastTonightMustNotMoveTheProgrammeBackUnderMyFinger() {
         val scroll = tag("tonight-content")
-        tag("tonight-detail-toggle").performTouchInput { click() }
+        tag("weekly-recap-toggle").performTouchInput { click() }
         ui.renderPendingFrames()
         val range = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         fun move(pixels: Float) {
@@ -342,11 +355,14 @@ class LakeStageReferenceTest : LakeStages(411) {
         tag("stage-next").assertTextContains("03:30", substring = true)
         c.mainClock.autoAdvance = false
         try {
-            tag("stage-open").performClick()
+            tag("stage-select-4").performClick()
             c.mainClock.advanceTimeBy(48L)
             tag("stage-slider-1").assertDoesNotExist()
             tag("stage-temp-1").assertDoesNotExist()
-            tag("stage-next").assertTextContains("03:30", substring = true)
+            // Motion closes immediately. No old target may remain actionable during the tint.
+            tag("stage-next").assertDoesNotExist()
+            tag("stage-slider-4").assertDoesNotExist()
+            tag("stage-temp-4").assertDoesNotExist()
             c.mainClock.advanceTimeBy(250L)
             tag("stage-breakdown").assertDoesNotExist()
         } finally { c.mainClock.autoAdvance = true }
@@ -433,7 +449,7 @@ class LakeStageReferenceTest : LakeStages(411) {
             ui.renderPendingFrames()
             tag("stage-next").assertTextContains("03:30", substring = true)
             c.mainClock.autoAdvance = false
-            tag("stage-open").performClick()
+            tag("stage-select-4").performClick()
             c.mainClock.advanceTimeByFrame()
             tag("stage-breakdown").assertDoesNotExist()
             tag("stage-next").assertDoesNotExist()
@@ -445,6 +461,7 @@ class LakeStageReferenceTest : LakeStages(411) {
     }
 
     private fun openSaved() {
+        c.openTonightDetail()
         tag("lake-edit-saved-preview").performScrollTo().performClick()
         ui.renderPendingFrames()
     }

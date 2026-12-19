@@ -416,7 +416,12 @@ class RedesignTextContrastTest {
                 ui.waitUntil { ui.compose.onAllNodesWithText(ui.s(R.string.theme_switch_now)).fetchSemanticsNodes().isNotEmpty() }
                 ui.compose.onNodeWithText(ui.s(R.string.theme_switch_now)).performClick()
             }
-            ui.waitUntil { layout(ui.s(R.string.tab_tonight), scroll = false).layoutInput.style.color == choice.tokens.ink }
+            val fill = choice.tokens.accent.copy(alpha = .15f).compositeOver(choice.tokens.ground)
+            val ink = choice.tokens.readableText(choice.tokens.accent, fill)
+            ui.waitUntil { layout(ui.s(R.string.tab_tonight), scroll = false).layoutInput.style.color == ink }
+            val selected = layout(ui.s(R.string.tab_tonight), scroll = false)
+            checkText("$choice selected label", selected, choice.tokens.ground)
+            checkText("$choice selected pill", selected, fill)
             ui.compose.waitForIdle()
             checkText("$choice navigation", layout(ui.s(R.string.tab_profiles), scroll = false), choice.tokens.ground)
         }

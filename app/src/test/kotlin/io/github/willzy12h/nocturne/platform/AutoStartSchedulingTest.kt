@@ -9,6 +9,11 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
 import io.github.willzy12h.nocturne.Graph
+import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.ui.Format
+import io.github.willzy12h.nocturne.widget.WidgetReading
+import io.github.willzy12h.nocturne.widget.nightSummary
 import io.github.willzy12h.nocturne.core.link.DemoBedJet
 import io.github.willzy12h.nocturne.core.store.BackupCodec
 import io.github.willzy12h.nocturne.core.store.PlatformSettings
@@ -213,6 +218,72 @@ class AutoStartSchedulingTest : PlatformGraphFixture() {
         ChargerJobs.sync(graph)
         assertEquals(1, pendingStarts().size)
         assertEquals(Instant.parse("2026-10-26T23:00:00Z").toEpochMilli(), pendingStarts().single().triggerAtMs)
+    }
+
+    @Test fun widgetNamesTheNextEligibleDayAndTimeAfterSkipUndoQueueAndClaim() = runBlocking {
+        // The idle widget reads the application's graph, including the native job queue.
+        val graph = context.graph
+        graph.clock = Clock.fixed(Instant.parse("2026-10-26T20:00:00Z"), ZoneOffset.UTC)
+        graph.repository.updateSettings { it.copy(demoMode = false, targetDevice = device) }
+        explicit(graph)
+        val today = requireNotNull(AutoStartSchedule.nextScheduled(graph))
+        fun checkDay(offset: Long) {
+            val at = today.startAt.plusDays(offset)
+            assertEquals(at, AutoStartSchedule.nextScheduled(graph)?.startAt)
+            val widget = requireNotNull(nightSummary(context, null, WidgetReading(null, null, null),
+                graph.repository.runtime.value))
+            assertEquals(today.profile.name, widget.name)
+            assertEquals(context.getString(R.string.widget_night_starts, Format.dayClock(at)), widget.time)
+            assertFalse(widget.running)
+        }
+        checkDay(0)
+        assertTrue(AutoStartSchedule.setSkipped(graph, today.ticket(), true))
+        checkDay(1)
+        assertTrue(AutoStartSchedule.setSkipped(graph, today.ticket(), false))
+        checkDay(0)
+        graph.clock = Clock.fixed(today.startAt.toInstant(), ZoneOffset.UTC)
+        assertTrue(ChargerJobs.enqueue(graph, today.ticket()))
+        checkDay(1)
+        assertTrue(graph.repository.claimAutomation("charger:${today.key}"))
+        context.getSystemService(JobScheduler::class.java).cancel(ChargerJobs.ID)
+        checkDay(1)
+    }
+
+    @Test fun aSkippedStartBeforeMidnightDoesNotHideTheFollowingDaysValidWindow() = runBlocking {
+        val graph = setup()
+        explicit(graph)
+        graph.clock = Clock.fixed(Instant.parse("2026-10-22T23:50:00Z"), ZoneOffset.UTC)
+        graph.repository.updateSettings { state -> state.copy(platform = state.platform.copy(
+            autoStart = state.platform.autoStart!!.copy(fixedByDay = mapOf("THURSDAY" to 1435, "FRIDAY" to 5)))) }
+        val first = AutoStartSchedule.nextEditable(graph)!!
+        assertTrue(AutoStartSchedule.setSkipped(graph, first.ticket(), true))
+        val next = AutoStartSchedule.nextScheduled(graph)!!
+        assertEquals("2026-10-23T00:05Z", next.startAt.toString())
+        graph.clock = Clock.fixed(Instant.parse("2026-10-23T00:06:00Z"), ZoneOffset.UTC)
+        assertEquals(next, AutoStartSchedule.nextScheduled(graph))
+        assertEquals(next, AutoStartSchedule.due(graph))
+        graph.clock = Clock.fixed(Instant.parse("2026-10-23T00:19:59Z"), ZoneOffset.UTC)
+        assertEquals(next, AutoStartSchedule.due(graph, next.ticket()))
+        assertEquals(next, AutoStartSchedule.due(graph))
+        graph.clock = Clock.offset(graph.clock, java.time.Duration.ofSeconds(1))
+        assertNull(AutoStartSchedule.due(graph, next.ticket()))
+        assertNull(AutoStartSchedule.due(graph))
+    }
+
+    @Test fun deletingAndRestoringABuiltInCannotEnableItsStartOrTonightChoice() = runBlocking {
+        val graph = setup()
+        explicit(graph)
+        val profile = AutoStartSchedule.nextScheduled(graph)!!.profile
+        graph.repository.updateSettings { it.chooseTonight(profile.id, graph.now()) }
+        graph.repository.deleteProfile(profile.id)
+        graph.repository.restoreBuiltInProfiles()
+        val restarted = fresh { Graph(context, DemoBedJet()) }.apply { clock = graph.clock }
+        assertNotNull(restarted.repository.profile(profile.id))
+        val saved = restarted.repository.settings.value
+        assertFalse(saved.platform.autoStart!!.enabled)
+        assertNull(saved.platform.autoStart!!.profileId)
+        assertNull(saved.tonightChoice)
+        assertNull(AutoStartSchedule.nextScheduled(restarted))
     }
 
     @Test fun enteringDemoCancelsTheRealAutomaticStart() = runBlocking {

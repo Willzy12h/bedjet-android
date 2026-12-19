@@ -9,6 +9,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class QuickDefaultsTest {
+    @Test fun coolLinkCanBeMadeIndependentWithoutChangingTheWakeAction() {
+        val custom = ActionPreset(Mode.COOL, 44, 65, 15)
+        val linked = Settings().copy(extendWarm = custom)
+        assertEquals(QuickDefaults.Source.EXTEND_WARM, QuickDefaults.selection(linked, Mode.COOL).source)
+        val independent = QuickDefaults.withPreset(linked, QuickDefaults.resolve(linked, Mode.COOL))
+        assertEquals(custom, independent.extendWarm)
+        val changed = independent.copy(extendWarm = custom.copy(minutes = 30))
+        assertEquals(custom, QuickDefaults.resolve(changed, Mode.COOL))
+        assertEquals(QuickDefaults.Source.OVERRIDE, QuickDefaults.selection(changed, Mode.COOL).source)
+        val reset = QuickDefaults.withoutOverride(changed, Mode.COOL)
+        assertEquals(30, QuickDefaults.resolve(reset, Mode.COOL).minutes)
+        assertEquals(changed.extendWarm, reset.extendWarm)
+    }
+
     @Test fun factoryPresetsChangeWithoutResettingExplicitOrLegacyChoices() {
         val oldHeat = ActionPreset(Mode.HEAT, 64, 30, 30)
         val oldLongHeat = ActionPreset(Mode.EXTENDED_HEAT, 60, 30, 30)

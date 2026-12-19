@@ -20,6 +20,7 @@ import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SleepInsightsTest {
@@ -179,6 +180,55 @@ class SleepInsightsTest {
         assertEquals(60, noticed.temperature)
         assertEquals(2, noticed.nights)
         assertEquals(3, noticed.ofNights)
+    }
+
+    @Test fun shortAndOverlappingStagesAreCountedOnceBeforeRounding() {
+        val start = bed.toInstant()
+        val pieces = List(6) { SleepStage(start.plusSeconds(it * 30L), start.plusSeconds(it * 30L + 30), LIGHT) }
+        val tracker = SleepNight(start, start.plusSeconds(180), pieces + pieces.reversed() +
+            SleepStage(start.minusSeconds(5), start.plusSeconds(300), SLEEPING))
+        val result = SleepInsights.figures(tracker)
+        assertEquals(3, result.asleepMinutes)
+        assertEquals(mapOf(LIGHT to 3), result.stageMinutes)
+        assertEquals(100, result.efficiencyPercent)
+        assertEquals(1, SleepInsights.figures(tracker.copy(stages = pieces.take(1))).asleepMinutes)
+    }
+
+    @Test fun eachStageNeedsTwoMeasuredNightsAndAnAbsentStageDoesNotMeanZero() {
+        fun day(back: Long, stage: Int) = SleepDay(bed.minusDays(back).toLocalDate(),
+            night(bed.minusDays(back), stage to 20), null, null)
+        val earlier = listOf(day(1, DEEP), day(2, SLEEPING))
+        val selected = day(0, DEEP)
+        assertEquals(20, SleepInsights.averages(earlier, zone).stageMinutes[DEEP])
+        assertTrue(SleepInsights.compare(selected, earlier, zone).isEmpty())
+        val at = bed.minusDays(3).toInstant()
+        val brief = day(3, DEEP).copy(sleep = SleepNight(at, at.plusSeconds(120),
+            listOf(SleepStage(at, at.plusSeconds(15), DEEP))))
+        val comparison = SleepInsights.compare(selected, earlier + brief, zone).single()
+        assertEquals(10, comparison.averageMinutes)
+        assertEquals(2, comparison.samples)
+        assertTrue(SleepInsights.compare(day(0, LIGHT), earlier + brief, zone).isEmpty())
+    }
+
+    @Test fun aRepeatedWakeNeedsDistinctDatesAnOutputChangeAndExactContinuousTiming() {
+        fun day(back: Long, offset: Long = 600, changed: Boolean = true, gap: Long = 0): SleepDay {
+            val start = bed.minusDays(back)
+            val at = start.toInstant()
+            val wake = at.plusSeconds(3600 + offset)
+            val sleep = SleepNight(at, at.plusSeconds(8000), listOf(
+                SleepStage(at, wake.minusSeconds(gap), LIGHT),
+                SleepStage(wake, wake.plusSeconds(20), AWAKE),
+                SleepStage(wake.plusSeconds(20), wake.plusSeconds(100), AWAKE),
+                SleepStage(wake.plusSeconds(100), at.plusSeconds(8000), DEEP)))
+            return SleepDay(start.toLocalDate(), sleep, null, plan(start, 64 to 60, (if (changed) 66 else 64) to 100))
+        }
+        val now = day(0)
+        assertNull(SleepInsights.noticed(now, listOf(now, day(0))))
+        for (invalid in listOf(day(1, 601), day(1, 0, false), day(1, -10), day(1, gap = 1))) {
+            assertNull(SleepInsights.noticed(now, listOf(now, invalid)))
+        }
+        assertEquals(10, SleepInsights.noticed(now, listOf(now, day(1, 0), day(1)))!!.minutesAfter)
+        assertEquals(2, SleepInsights.noticed(now, listOf(now, day(1), day(1)))!!.ofNights)
     }
 
     @Test fun demoNightsAreStableAndPlausible() {

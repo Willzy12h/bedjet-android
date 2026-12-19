@@ -26,6 +26,7 @@ import io.github.willzy12h.nocturne.core.protocol.StoredProgram
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
 import io.github.willzy12h.nocturne.core.store.BackupBundle
 import io.github.willzy12h.nocturne.core.store.BackupCodec
+import io.github.willzy12h.nocturne.core.store.BackupScope
 import io.github.willzy12h.nocturne.core.store.BackupException
 import io.github.willzy12h.nocturne.core.store.BackupFailure
 import io.github.willzy12h.nocturne.core.store.BackupValidator
@@ -280,6 +281,28 @@ class RepositoryTest {
 
         assertEquals(replacement, repository().profile(replacement.id))
         assertEquals(Presets.summerCool.id, repository().tonightsProfile()?.id)
+    }
+
+    @Test fun fridayCopyDoesNotChangeWednesdayTheOriginalOrTheAutomaticStart() = runBlocking {
+        val repo = repository()
+        val original = repo.profiles.value.first()
+        val automatic = AutoStartSettings(enabled = true, profileId = original.id, deviceId = "ble:AA:BB:CC:DD:EE:FF")
+        repo.updateSettings { it.copy(platform = it.platform.copy(autoStart = automatic)) }
+        val weekdays = listOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY, DayOfWeek.FRIDAY)
+        weekdays.forEach { repo.setWeeklyProfile(it, original.id) }
+        val before = repo.settings.value.effectiveWeeklySchedule(repo.profiles.value)
+        val draft = original.copy(bedtimeMinute = 20 * 60)
+        val id = repo.saveEveningCopy(original, draft, DayOfWeek.FRIDAY, before, "Fridays", repo.sessionRevision.value)
+        val fresh = repository()
+        val after = fresh.settings.value.effectiveWeeklySchedule(fresh.profiles.value)
+        assertEquals(before.withProfile(DayOfWeek.FRIDAY, id), after)
+        assertEquals(original, fresh.profile(original.id))
+        assertEquals(20 * 60, fresh.profile(id)?.bedtimeMinute)
+        assertEquals(automatic, fresh.settings.value.platform.autoStart)
+        val prior = fresh.profiles.value
+        assertTrue(runCatching { fresh.saveEveningCopy(original, draft, DayOfWeek.FRIDAY, before, "Again",
+            fresh.sessionRevision.value) }.isFailure)
+        assertEquals(prior, fresh.profiles.value)
     }
 
     @Test
@@ -1477,6 +1500,25 @@ class RepositoryTest {
         val before = repo.profiles.value
         assertTrue(runCatching { repo.restoreBuiltInProfiles() }.exceptionOrNull() is BackupException)
         assertEquals(before, repo.profiles.value)
+    }
+
+    @Test fun aFailedFullCopyIsVisibleAfterRestartAndASeparatePartialFileDoesNotClearTheWarning() = runBlocking {
+        val bytes = java.io.ByteArrayOutputStream()
+        val repo = repository(openOutput = { bytes })
+        repo.snapshotNow("Known good")
+        val verified = repo.snapshots.latestVerified(repo.snapshotList.value)
+        assertEquals("Known good", verified?.label)
+        repo.addRecord(NightRecord("bad", "profile", "Night", now.toString(), "broken time", false))
+        assertTrue(runCatching { repo.snapshotNow("Unusable") }.isFailure)
+        assertEquals("snapshot/validation", repo.backupProblem.value)
+        repo.exportTo(writableTestDocument("partial.json"), settingsOnly = true)
+        val copy = repo.importFrom(bytes.toByteArray().inputStream())
+        assertEquals(BackupScope.SETTINGS_AND_PROFILES, copy.scope)
+        assertTrue(copy.history.isEmpty() && copy.slotBackups.isEmpty())
+        assertEquals(repo.profiles.value, copy.profiles)
+        val fresh = repository()
+        assertEquals("snapshot/validation", fresh.backupProblem.value)
+        assertEquals(verified, fresh.snapshots.latestVerified(fresh.snapshotList.value))
     }
 
     @Test

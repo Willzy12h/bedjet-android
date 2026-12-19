@@ -6,6 +6,7 @@ import io.github.willzy12h.nocturne.core.plan.AlarmPolicy
 import io.github.willzy12h.nocturne.core.plan.NightPreview
 import io.github.willzy12h.nocturne.core.plan.Phase
 import io.github.willzy12h.nocturne.core.plan.Plan
+import io.github.willzy12h.nocturne.core.plan.recoverMetadata
 import io.github.willzy12h.nocturne.core.plan.Block
 import io.github.willzy12h.nocturne.core.plan.PlanCompiler
 import io.github.willzy12h.nocturne.core.plan.PlanException
@@ -95,12 +96,12 @@ class NightRunner(private val controller: BedJetController, private val now: () 
     } catch (_: DateTimeException) { false }
 
     fun prepareNap(name: String, preset: NapPreset, wake: ZonedDateTime?, fromAlarm: Boolean, selectedProfile: Profile?,
-        slot: Int, deviceId: String, expected: NightIdentity?, current: ActiveNight?): Preparation {
+        slot: Int, deviceId: String, expected: NightIdentity?, current: ActiveNight?, coolMinutes: Int = 0): Preparation {
         if (current?.identity != expected) return Preparation.Stale(expected, current?.identity)
         if (slot !in 0 until Limits.SLOTS) return Preparation.Refused("Choose BedJet slot 1 to 3.")
         val start = now()
         return try {
-            val plan = NapProgramme.plan(preset, start, wake, selectedProfile)
+            val plan = NapProgramme.plan(preset, start, wake, selectedProfile, coolMinutes)
             val profile = NapProgramme.snapshot(name, preset, selectedProfile)
             val night = ActiveNight("nap-" + UUID.randomUUID(), profile.id, start.toString(), plan.wake.toString(),
                 fromAlarm && wake != null && Duration.between(plan.wake, wake).abs() < Duration.ofMinutes(1),
@@ -175,11 +176,14 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         if (night.wakeOrigin == WakeOrigin.OVERRIDE) return Preparation.Refused("Tonight's wake override is unchanged.", unchanged = true)
         if (night.wakeLocked || profile.wakeSource.usesWakeGuard)
             return Preparation.Refused("Tonight's confirmed wake is unchanged.", unchanged = true)
-        // Auto-start captures the starting wake; the saved profile still controls later alarm following.
-        if (night.wakeOrigin == WakeOrigin.AUTO_START && !profile.wakeSource.useAlarm)
+        // Keep the original decision across subsequent retimes, restarts and schedule changes.
+        if (night.autoFollowAlarm == false ||
+            (night.autoFollowAlarm == null && night.wakeOrigin == WakeOrigin.AUTO_START && !profile.wakeSource.useAlarm))
             return Preparation.Refused("AUTO_START_WAKE_UNCHANGED", unchanged = true)
         val start = ZonedDateTime.parse(night.startedAt)
-        val choice = WakeResolver.resolve(profile, start, alarm, AlarmPolicy(settings), alarmOrigin, night.shortAlarmNightMinutes)
+        val source = if (night.autoFollowAlarm == true)
+            profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = true)) else profile
+        val choice = WakeResolver.resolve(source, start, alarm, AlarmPolicy(settings), alarmOrigin, night.shortAlarmNightMinutes)
         if (choice.time.isEqual(ZonedDateTime.parse(night.wakeAt))) return Preparation.Refused("Wake-up unchanged.", unchanged = true)
         return prepareRewrite(night, expected, profile, choice.time, choice.origin, ChangeKind.RETIME, deadline)
     }
@@ -275,7 +279,12 @@ class NightRunner(private val controller: BedJetController, private val now: () 
                 }
             }
             if (steps.isEmpty() || steps.size > 32) return Preparation.Refused("The remaining programme must contain 1–32 steps.")
-            val plan = Plan(now.withSecond(0).withNano(0), ZonedDateTime.parse(offer.night.wakeAt), steps)
+            val resumed = Plan(now.withSecond(0).withNano(0), wake, steps)
+            val prior = offer.night.applied.plan()
+            val plan = if (prior != null && prior.steps.size == offer.night.applied.programSteps.size) {
+                val removed = prior.steps.indexOfFirst { it.endsAt.isAfter(resumed.start) }.coerceAtLeast(0)
+                resumed.recoverMetadata(prior).copy(firstStageNumber = (prior.firstStageNumber + removed).coerceAtMost(32))
+            } else resumed
             val revision = offer.night.revision + 1
             val intended = offer.night.copy(revision = revision, applied = AppliedProgram.from(plan, revision),
                 wakeUpStart = plan.wakeUpStart.toString(), endsAt = plan.end.toString(), confidence = Confidence.CONFIRMED,

@@ -26,12 +26,13 @@ internal fun PaletteTokens.modeTileInk(mode: Mode?): Color {
     }
 }
 
+@androidx.compose.runtime.Composable
 internal fun Modifier.modeTileSurface(tokens: PaletteTokens, ink: Color, selected: Boolean, shape: Shape): Modifier {
     val base = if (tokens.dark) tokens.ground else tokens.surface
     val fill = if (selected) ink.copy(alpha = .27f) else ink.copy(alpha = .20f)
     val end = if (selected) fill else ink.copy(alpha = .08f)
     val edge = if (selected) tokens.visible(ink, base) else ink.copy(alpha = .31f).compositeOver(base)
     return clip(shape)
-        .background(Brush.linearGradient(listOf(fill.compositeOver(base), end.compositeOver(base))))
-        .border(if (selected) 2.dp else 1.dp, edge, shape)
+        .background(Brush.linearGradient(listOf(motionTint(fill.compositeOver(base)), motionTint(end.compositeOver(base)))))
+        .border(if (selected) 2.dp else 1.dp, motionTint(edge), shape)
 }

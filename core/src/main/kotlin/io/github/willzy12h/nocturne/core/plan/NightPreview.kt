@@ -81,6 +81,27 @@ data class Preview(val plan: Plan?, val wake: WakeChoice, val refusalReason: Str
     }
 }
 object NightPreview {
+    /** Nearest compilable whole minute on each side, bounded by the normal night window.
+     * Never substitute a suggestion for the user's wake, including when a required stage no longer fits. */
+    fun alternatives(profile: Profile, now: ZonedDateTime, requested: ZonedDateTime, settings: Settings): List<Plan> {
+        val first = now.plus(WakeResolver.MIN_NIGHT).plusSeconds(59).plusNanos(999_999_999)
+            .truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+        val last = now.plus(WakeResolver.MAX_NIGHT).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+        fun nearest(direction: Long): Plan? {
+            var time = requested.withZoneSameInstant(now.zone).truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+            if (time.isEqual(requested) || direction > 0) time = time.plusMinutes(direction)
+            time = if (direction < 0) minOf(time, last) else maxOf(time, first)
+            while (!time.isBefore(first) && !time.isAfter(last)) {
+                val choice = TonightOverride(time.toString(), now.toString())
+                val plan = forStartNow(profile, now, null, choice, settings).plan
+                if (plan != null) return plan
+                time = time.plusMinutes(direction)
+            }
+            return null
+        }
+        return listOfNotNull(nearest(-1), nearest(1))
+    }
+
     fun forStartNow(profile: Profile, now: ZonedDateTime, alarm: ZonedDateTime?, override: TonightOverride? = null,
         settings: Settings = Settings(), alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null, tonightFans: Boolean = false): Preview {
         // A due automatic occurrence was agreed at its scheduled start. Compile only the time actually left.
