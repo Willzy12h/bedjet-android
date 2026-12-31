@@ -9,10 +9,12 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.core.content.edit
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.graph
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -20,25 +22,33 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the widgets' BedJet status fresh while the app is closed: every 15 minutes or so the OS runs one read-only
- * status read through the command owner ([io.github.willzy12h.nocturne.night.NightActions.readForWidget]). The job
- * exists only while a widget is placed and a real BedJet is chosen with nearby-device access.
- *
- * To spare the battery, nothing is read while the screen is off (nobody sees the widget then), and a BedJet that is
- * not found is tried less often ([WidgetReadBackoff]); after [WidgetLinkRules.SLEEP_AFTER_MISSES] misses in a row the
- * widget goes to sleep and the job is cancelled. Nothing is read until Nocturne has connected once. Opening the app, a
- * grey widget tap or the BedJet coming into range ([WidgetPresenceService]) wakes it.
+ * Nocturne pushes changes to Glance. Neither widget polls by default. For changes made with another
+ * controller, the owner can opt into one shared, best-effort status check while the screen is on.
+ * This is independent of an explicit widget tap and of Android's optional nearby-device callback.
  */
 object WidgetRefresh {
     // Glance's WorkManager uses the default nonnegative job-ID range; ChargerJobs holds -6100.
     const val ID = -6101
-    private const val PERIOD_MS = 15 * 60_000L
+    internal const val PERIOD_MS = 30 * 60_000L
+    private const val CHECK_BETWEEN = "check_between_updates"
 
-    /** Whether a read is worth trying now: the screen is on and any back-off after missed reads has passed. */
+    // A phone-local choice, not a profile property, exported backup field or per-placement style.
+    private fun prefs(context: Context) = context.getSharedPreferences("widget_refresh", Context.MODE_PRIVATE)
+    fun checksEnabled(context: Context): Boolean = prefs(context).getBoolean(CHECK_BETWEEN, false)
+
+    fun setChecksEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(CHECK_BETWEEN, enabled) }
+        sync(context)
+    }
+
+    internal fun interactive(context: Context) =
+        context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+
+    /** Timing gate shared with the read back-off tests. Admission is checked again at delivery. */
     internal fun due(context: Context, nowMs: Long): Boolean {
-        val interactive = context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
         val facts = WidgetLink.facts(context)
-        return interactive && WidgetLinkRules.readsInBackground(facts) && WidgetReadBackoff.due(nowMs, facts.lastMissMs, facts.misses)
+        return interactive(context) && WidgetLinkRules.readsInBackground(facts) &&
+            WidgetReadBackoff.due(nowMs, facts.lastMissMs, facts.misses)
     }
 
     internal fun record(context: Context, read: io.github.willzy12h.nocturne.night.WidgetRead, nowMs: Long) {
@@ -49,7 +59,7 @@ object WidgetRefresh {
         }
     }
 
-    /** Back to the normal 15 minutes: the BedJet answered, or the app was opened and connects by itself. */
+    /** Clear the optional check's back-off: the BedJet answered, or the app was opened and connects by itself. */
     fun resetBackoff(context: Context) = WidgetLink.clearBackoff(context)
 
     fun placed(context: Context): Boolean {
@@ -59,14 +69,23 @@ object WidgetRefresh {
         }
     }
 
-    private fun wanted(context: Context): Boolean {
+    internal fun readable(context: Context): Boolean {
         val settings = context.graph.repository.settings.value
-        return !settings.demoMode && settings.deviceId() != null && WidgetLinkRules.readsInBackground(WidgetLink.facts(context)) &&
+        return !settings.demoMode && settings.deviceId() != null &&
             placed(context) &&
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** Schedules or cancels the periodic read to match whether a widget needs it. */
+    private fun wanted(context: Context) = checksEnabled(context) &&
+        WidgetLinkRules.readsInBackground(WidgetLink.facts(context)) && readable(context)
+
+    internal fun canCheck(context: Context, nowMs: Long) =
+        checksEnabled(context) && due(context, nowMs) && readable(context) &&
+            !context.graph.sessions.hasStatusDemand && !context.graph.sessions.released.value &&
+            // A report just received during the app's warm connection is already good enough for the widget.
+            quickSurfaceReading(context, active = null, allowLive = true).fresh == null
+
+    /** Drop the persisted 15-minute job on upgrade. Don't reset an already correct interval on each update. */
     fun sync(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
         val pending = scheduler.getPendingJob(ID)
@@ -74,7 +93,7 @@ object WidgetRefresh {
             if (pending != null) scheduler.cancel(ID)
             return
         }
-        if (pending != null) return
+        if (pending?.isPeriodic == true && pending.intervalMillis == PERIOD_MS) return
         runCatching {
             scheduler.schedule(JobInfo.Builder(ID, ComponentName(context, WidgetRefreshService::class.java))
                 .setPeriodic(PERIOD_MS).setPersisted(true).build())
@@ -91,13 +110,19 @@ class WidgetRefreshService : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         if (params.jobId != WidgetRefresh.ID || running != null) return false
-        if (!WidgetRefresh.due(this, System.currentTimeMillis())) return false
+        // A previously persisted job may arrive before the updater has reconciled an upgrade.
+        if (!WidgetRefresh.canCheck(this, System.currentTimeMillis())) {
+            WidgetRefresh.sync(this)
+            return false
+        }
         stopped = false
-        running = scope.launch {
+        running = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                val at = graph.activityMeter.visibility()
                 val read = graph.actions.readForWidget()
+                WidgetMetrics.checked(this@WidgetRefreshService, read, nearby = false, at = at)
                 WidgetRefresh.record(this@WidgetRefreshService, read, System.currentTimeMillis())
-                if (read != io.github.willzy12h.nocturne.night.WidgetRead.STEPPED_ASIDE) WidgetReconnect.redraw(this@WidgetRefreshService)
+                if (read != io.github.willzy12h.nocturne.night.WidgetRead.STEPPED_ASIDE) graph.widgetPush.send()
             } catch (e: CancellationException) { throw e
             } catch (_: Exception) { android.util.Log.w("Widget", "Background status read ended")
             } finally {
@@ -106,6 +131,7 @@ class WidgetRefreshService : JobService() {
                 WidgetRefresh.sync(this@WidgetRefreshService)
             }
         }
+        running?.start()
         return true
     }
 

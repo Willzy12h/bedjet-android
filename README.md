@@ -65,6 +65,18 @@ first, so you can compare and download it; the app never checks or downloads any
 - **Widgets**: a controls widget that grows from one button to a full list, and a single-button widget. When the
   BedJet is out of range the widget goes grey; a tap reconnects and then runs what you tapped (an action that
   needs your confirmation only reconnects, so you can tap it again once it is green).
+  Nocturne pushes changes to the launcher. There is no periodic widget check by default. Changes made with
+  another controller may only appear when Nocturne reconnects. In **Settings → Widgets → Widget updates**,
+  you can review local counters or turn on one shared check roughly every 30 minutes while the screen is on.
+  Nearby wake is separate and also requires the screen to be on.
+  **Settings → Help and about → Diagnostics → Activity in the last 24 hours** shows local counts of widget updates,
+  skipped requests, shared checks and Bluetooth connections across the app. **Foreground** means a Nocturne
+  screen was visible when work began. **Background** includes running nights and widget taps with no app
+  screen visible. **Idle** separately means no tracked night and no live status demand during an automatic update.
+  Switching views filters one snapshot. Refresh reads local counts only. These counts stay out of exported
+  diagnostics. This adds no polling, alarms or Bluetooth scans. Counts are grouped by minute and saved in
+  batches, so a process stop can lose recent events. Clearing this view leaves the widget totals intact.
+  The counts cannot tell you how often a launcher drew a widget or how much battery it used.
 - **Shortcuts** for Start tonight, Turbo, Boost and Off, usable from Samsung Modes & Routines and Bixby, and a
   **Quick Settings tile** that shows tonight's status and opens the app.
 - **Auto-start** at a fixed time or a set time before your alarm, optionally only while charging, and a

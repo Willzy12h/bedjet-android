@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -254,8 +255,8 @@ internal fun TonightProgrammeBar(plan: Plan, activeStep: Int?, fahrenheit: Boole
     }
 }
 
-/** A single row keeps the chart anchored as its editor opens. Duration weighting shares
- * remaining space only after each stage has a complete touch target. */
+/** Keep the graph anchored. If equal-width steps no longer fit, balance complete rows.
+ * A proportional time axis always stays continuous and can pan. */
 @Composable
 private fun ProgrammeStrip(plan: Plan, bars: List<BarSegment>, labels: List<String>, values: List<List<String>>,
     active: Int?, selected: Int?, byDuration: Boolean, captionBelow: Boolean, prefix: String, choose: (Int) -> Unit) {
@@ -286,52 +287,65 @@ private fun ProgrammeStrip(plan: Plan, bars: List<BarSegment>, labels: List<Stri
             // used to clip the final stage even when the entire programme should fit.
             val density = LocalDensity.current
             val minPixels = with(density) { minCell.roundToPx() }
-            val spare = (constraints.maxWidth - minPixels * bars.size).coerceAtLeast(0)
-            val weights = if (byDuration) total else bars.size.toLong().coerceAtLeast(1)
-            val edges = bars.runningFold(0L) { sum, bar -> sum + if (byDuration) bar.minutes else 1L }
-                .map { (it * spare + weights / 2) / weights }
-            Row(Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup().testTag(if (prefix == "stage") "tonight-stage-values" else "$prefix-values")) {
-                bars.forEachIndexed { i, bar ->
-                    val tone = if (bar.planned.step.mode.usesFan) tokens.modeTileInk(bar.planned.step.mode) else tokens.ink2
-                    val width = with(density) { (minPixels + (edges[i + 1] - edges[i]).toInt()).toDp() }
-                    val h = animateFloatAsState(bar.heightFraction, if (motion) tween(105) else snap(), label = "step-airflow")
-                    val chosen = selected == bar.index
-                    val live = bar.index == active
-                    Column(Modifier.width(width)
-                        .stageButton(prefix, plan.firstStageNumber + bar.index, labels[i], chosen, tokens.accent) { choose(bar.index) }
-                        .padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(values[i][0], Modifier.timeHighlight(plan.wake, values[i][0], bar.index),
-                            style = font, color = if (live) tokens.ink else tokens.ink2)
-                        Box(Modifier.height(10.dp), contentAlignment = Alignment.Center) {
-                            if (live) Box(Modifier.size(7.dp).background(tokens.connected, CircleShape))
-                        }
-                        Canvas(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 5.dp)) {
-                            for (level in 0..3) {
-                                val y = (size.height - 1.dp.toPx()) * level / 3 + .5.dp.toPx()
-                                drawLine(tokens.outline.copy(alpha = .42f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            val rowWidth = constraints.maxWidth
+            val perLine = (rowWidth / minPixels).coerceAtLeast(1)
+            val wrap = !byDuration && bars.size > perLine && bars.size <= 2 * perLine && density.fontScale <= 1.1f
+            val plotHeight = if (wrap && prefix == "stage" && maxWidth < 320.dp) 28.dp else 34.dp
+            val rows = if (wrap) bars.indices.chunked((bars.size + 1) / 2) else listOf(bars.indices.toList())
+            val chart = Modifier.fillMaxWidth().selectableGroup().testTag(
+                if (prefix == "stage") "tonight-stage-values" else "$prefix-values")
+            Column(if (wrap) chart else chart.horizontalScroll(scroll), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                rows.forEach { entries ->
+                    val spare = (rowWidth - minPixels * entries.size).coerceAtLeast(0)
+                    val weights = if (byDuration) total else entries.size.toLong().coerceAtLeast(1)
+                    val edges = entries.runningFold(0L) { sum, id -> sum + if (byDuration) bars[id].minutes else 1L }
+                        .map { (it * spare + weights / 2) / weights }
+                    Row {
+                        entries.forEachIndexed { position, i ->
+                            val bar = bars[i]
+                            val tone = if (bar.planned.step.mode.usesFan) tokens.modeTileInk(bar.planned.step.mode) else tokens.ink2
+                            val width = with(density) { (minPixels + (edges[position + 1] - edges[position]).toInt()).toDp() }
+                            val h = animateFloatAsState(bar.heightFraction, if (motion) tween(105) else snap(), label = "step-airflow")
+                            val chosen = selected == bar.index
+                            val live = bar.index == active
+                            Column(Modifier.width(width)
+                                .stageButton(prefix, plan.firstStageNumber + bar.index, labels[i], chosen, tokens.accent) { choose(bar.index) }
+                                .padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(values[i][0], Modifier.timeHighlight(plan.wake, values[i][0], bar.index).padding(horizontal = 2.dp),
+                                    style = font, color = if (live) tokens.ink else tokens.ink2)
+                                Box(Modifier.height(10.dp), contentAlignment = Alignment.Center) {
+                                    if (live) Box(Modifier.size(7.dp).background(tokens.connected, CircleShape))
+                                }
+                                Canvas(Modifier.fillMaxWidth().height(plotHeight).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                                    for (level in 0..3) {
+                                        val y = (size.height - 1.dp.toPx()) * level / 3 + .5.dp.toPx()
+                                        drawLine(tokens.outline.copy(alpha = if (tokens.dark) .30f else .38f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                                    }
+                                    val height = (size.height * h.value).coerceAtLeast(2.dp.toPx())
+                                    drawRoundRect(Brush.verticalGradient(listOf(tone, bar.colour.copy(alpha = .8f)),
+                                        startY = size.height - height), Offset(0f, size.height - height), Size(size.width, height),
+                                        CornerRadius(minOf(4.dp.toPx(), height / 2)))
+                                    // Distinguish a deliberate skip from a low fan or a scheduled rest.
+                                    if (bar.planned.restorePercent != null) {
+                                        val half = 5.dp.toPx()
+                                        val centre = Offset(size.width / 2, size.height - 11.dp.toPx())
+                                        drawPath(Path().apply {
+                                            moveTo(centre.x - half, centre.y - half)
+                                            lineTo(centre.x + half * .45f, centre.y)
+                                            lineTo(centre.x - half, centre.y + half)
+                                            close()
+                                        }, tokens.accent)
+                                        drawLine(tokens.accent, centre + Offset(half, -half),
+                                            centre + Offset(half, half), 2.dp.toPx())
+                                    }
+                                }
+                                Text(stringResource(R.string.midnight_fan_percent, bar.fanPercent),
+                                    color = tokens.readableText(tone, tokens.surface), style = font.copy(fontWeight = FontWeight.Bold))
+                                Spacer(Modifier.height(2.dp))
+                                Text(if (bar.planned.restorePercent != null) stringResource(R.string.step_skipped) else values[i][1],
+                                    style = font, color = tokens.ink2)
                             }
-                            val height = (size.height * h.value).coerceAtLeast(2.dp.toPx())
-                            drawRoundRect(Brush.verticalGradient(listOf(tone, bar.colour.copy(alpha = .8f)),
-                                startY = size.height - height), Offset(0f, size.height - height), Size(size.width, height),
-                                CornerRadius(minOf(4.dp.toPx(), height / 2)))
-                            // Distinguish a deliberate skip from a low fan or a scheduled rest.
-                            if (bar.planned.restorePercent != null) {
-                                val half = 5.dp.toPx()
-                                val centre = Offset(size.width / 2, size.height - 11.dp.toPx())
-                                drawPath(Path().apply {
-                                    moveTo(centre.x - half, centre.y - half)
-                                    lineTo(centre.x + half * .45f, centre.y)
-                                    lineTo(centre.x - half, centre.y + half)
-                                    close()
-                                }, tokens.accent)
-                                drawLine(tokens.accent, centre + Offset(half, -half),
-                                    centre + Offset(half, half), 2.dp.toPx())
-                            }
                         }
-                        Text(stringResource(R.string.midnight_fan_percent, bar.fanPercent),
-                            color = tokens.readableText(tone, tokens.surface), style = font.copy(fontWeight = FontWeight.Bold))
-                        Text(if (bar.planned.restorePercent != null) stringResource(R.string.step_skipped) else values[i][1],
-                            style = font, color = tokens.ink2)
                     }
                 }
             }
@@ -339,16 +353,16 @@ private fun ProgrammeStrip(plan: Plan, bars: List<BarSegment>, labels: List<Stri
     }
 }
 
-/** Selected means open for editing. Only a fresh device report earns the outline on the active column. */
+/** The outline is selection. Only a matching current report earns the separate live dot. */
 @Composable
 private fun Modifier.stageButton(prefix: String, number: Int, label: String, isOpen: Boolean, tone: Color,
     onSelect: () -> Unit): Modifier {
     val shape = RoundedCornerShape(8.dp)
     return testTag("$prefix-select-$number").nocturneFocusRing(8.dp, inside = true).clip(shape)
-        .background(motionTint(tone.copy(alpha = if (isOpen) .15f else 0f), 80), shape)
-        .border(2.dp, motionTint(tone.copy(alpha = if (isOpen) 1f else 0f), 80), shape)
+        .background(motionTint(tone.copy(alpha = if (isOpen) .12f else 0f), 150), shape)
+        .border(1.5.dp, motionTint(tone.copy(alpha = if (isOpen) 1f else 0f), 150), shape)
         .selectable(isOpen, role = Role.Button, onClick = onSelect)
-        .clearAndSetSemantics { contentDescription = label }
+        .clearAndSetSemantics { contentDescription = label; selected = isOpen }
         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
 }
 

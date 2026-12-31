@@ -21,8 +21,8 @@ class DaylightHeatPaletteTest : ComposeActivityFixture() {
         assertEquals(Color(0xFFF45A40), heat)
         assertEquals(Color(0xFFFF8257), gentle)
         assertEquals(Color(0xFFC0202E), turbo)
-        assertEquals(Color(0xFF2B8EE0), io.github.willzy12h.nocturne.core.store.Palette.OVERCAST.tokens.nocturneColors().cool)
-        assertEquals(Color(0xFFB88C12), io.github.willzy12h.nocturne.core.store.Palette.OVERCAST.tokens.nocturneColors().dry)
+        assertEquals(Color(0xFF20689C), io.github.willzy12h.nocturne.core.store.Palette.OVERCAST.tokens.nocturneColors().cool)
+        assertEquals(Color(0xFF00685F), io.github.willzy12h.nocturne.core.store.Palette.OVERCAST.tokens.nocturneColors().dry)
     }
 
     @Test fun simpleViewUsesTheSamePaletteTokens() {

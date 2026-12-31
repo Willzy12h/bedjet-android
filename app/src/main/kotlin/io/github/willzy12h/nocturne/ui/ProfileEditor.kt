@@ -747,12 +747,12 @@ fun SwitchRow(title: String, detail: String?, checked: Boolean, modifier: Modifi
     Column(modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .semantics { contentDescription = title }) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = paletteTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f).padding(end = LakeControls.gutter)) {
+                Text(title, color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             }
             Switch(checked, onCheckedChange = null, enabled = enabled, colors = nocturneSwitchColors())
         }
-        detail?.let { Text(it, color = paletteTokens.ink2, fontSize = 13.5.sp) }
+        detail?.let { Text(it, color = paletteTokens.ink2, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

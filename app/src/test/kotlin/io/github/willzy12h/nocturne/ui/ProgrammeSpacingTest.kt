@@ -60,7 +60,7 @@ abstract class ProgrammeSpacing(private val width: Int, private val scale: Float
             ui.capture("w$width-f$scale-${profile.id}")
             println("$label chart=${graph.getUnclippedBoundsInRoot()} inline=$visual caption=$captions overflow=${range.maxValue()}")
             if (captions != 1) issues += "$label has $captions chart captions"
-            if (width >= 390 && scale == 1f && range.maxValue() > 1f) issues += "$label needs scrolling"
+            if (width >= 360 && scale == 1f && range.maxValue() > 1f) issues += "$label needs scrolling"
             val cells = plan.steps.indices.map { i -> tag("stage-select-${plan.firstStageNumber + i}") }
             val boxes = cells.map { it.assertHasClickAction().getUnclippedBoundsInRoot() }
             if (!visual) {

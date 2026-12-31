@@ -30,7 +30,6 @@
     <string name="motion_skip_jump" formatted="false">0% fan</string>
     <string name="motion_off">Off</string>
     <string name="motion_wake">Wake</string>
-    <string name="motion_clock">Alarm %1$s</string>
     <string name="motion_details_title">Programme details</string>
     <string name="motion_back">Back</string>
     <string name="motion_prev_move">Previous change</string>
@@ -55,8 +54,6 @@
     <string name="motion_bed_off">Off at %1$s · %2$s left</string>
     <string name="motion_reveal">Show controls</string>
     <string name="motion_fan_target">Fan target</string>
-    <string name="motion_run_left">Run time left</string>
-    <string name="motion_off_at">Off stays at %1$s</string>
     <string name="motion_unavailable">Waiting for a current report</string>
     <string name="motion_draft_compare">This draft is local. Starting Cool still needs your tap.</string>
     <string name="motion_bed_fan">%1$d%% fan</string>
@@ -78,7 +75,7 @@
     <string name="motion_preview_hours">%1$dh %2$02dm</string>
     <string name="motion_preview_mins">%1$dm</string>
     <string name="motion_short_sleep">%1$s asleep</string>
-    <string name="motion_changes">Changes</string>
+    <string name="motion_changes">Wake moved</string>
     <string name="motion_clash_title">These times overlap</string>
     <string name="motion_clash_note">Only one programme can run. You can skip the Auto-starts listed here for this nap. Other nights stay the same.</string>
     <string name="motion_clash_nap">Nap · %1$s to %2$s</string>

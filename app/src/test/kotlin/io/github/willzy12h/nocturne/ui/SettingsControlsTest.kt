@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -65,11 +66,21 @@ class SettingsControlsTest {
         row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
         row.assertIsOff()
         assertTrue(row.fetchSemanticsNode().boundsInRoot.height >= 48f * compose.activity.resources.displayMetrics.density - 1f)
+        // A repository emission can precede the activity's next frame. Check the same
+        // switch the user touched before sending the opposite tap.
+        fun awaitSwitch(checked: Boolean) {
+            val expected = if (checked) ToggleableState.On else ToggleableState.Off
+            waitUntil {
+                graph.repository.settings.value.quietNightNotification == checked &&
+                    row.fetchSemanticsNode().config[SemanticsProperties.ToggleableState] == expected
+            }
+        }
         row.performClick()
-        waitUntil { graph.repository.settings.value.quietNightNotification }
+        awaitSwitch(true)
         row.assertIsOn()
         row.performClick()
-        waitUntil { !graph.repository.settings.value.quietNightNotification }
+        awaitSwitch(false)
+        row.assertIsOff()
     }
 
     @Test fun diagnosticsCanBeExportedFromSettings() {

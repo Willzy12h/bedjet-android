@@ -1,5 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -69,15 +72,27 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
         var useTemporary by remember(captured) { mutableStateOf(preview?.plan != null) }
         val endingRefusal = if (useTemporary) null else temporary?.let { temporaryEndRefusal(context, it) }
         val canConfirm = if (useTemporary) preview?.plan != null else temporary?.canEnd != false
+        val warn = !resume && temporary == null
+        val tokens = paletteTokens
         AlertDialog(
+            shape = LakeControls.dialog, tonalElevation = 2.dp,
             onDismissRequest = { pending = null },
             title = { Text(stringResource(when { resume -> R.string.guard_resume_title; temporary == null -> if (fixedProgramme) stopLabel else R.string.guard_title; else -> R.string.temporary_title })) },
             text = {
                 if (temporary == null) Column(Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (resume) stringResource(R.string.guard_resume_body) else replacement)
-                    if (!fixedProgramme && !running.trackingManual && !running.isTestRun)
-                        Text(stringResource(R.string.confirmed_schedule, name, Format.clock(running.wakeAt), Format.clock(running.endsAt)))
+                    if (!fixedProgramme && !running.trackingManual && !running.isTestRun) {
+                        val wakeTime = Format.clock(running.wakeAt)
+                        val offTime = Format.clock(running.endsAt)
+                        val times = when {
+                            resume -> stringResource(R.string.confirmed_schedule, name, wakeTime, offTime)
+                            running.wakeAt == running.endsAt && wakeTime != "--:--" ->
+                                stringResource(R.string.review_wake_end) + " " + wakeTime
+                            else -> stringResource(R.string.nap_wake_and_off, wakeTime, offTime)
+                        }
+                        Text(times, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                    }
                 } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(useTemporary, { useTemporary = true }, label = { Text(stringResource(R.string.temporary_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
                     FilterChip(!useTemporary, { useTemporary = false }, label = { Text(stringResource(R.string.temporary_end_choice)) }, modifier = Modifier.fillMaxWidth(), colors = nocturneFilterChipColors())
@@ -104,15 +119,23 @@ fun rememberNightGuard(model: AppViewModel): NightGuard {
                     (if (useTemporary) preview?.refusal else endingRefusal)?.let { Text(it) }
                 }
             },
-            confirmButton = { TextButton(onClick = {
+            confirmButton = { TextButton(
+                colors = if (warn) ButtonDefaults.textButtonColors(
+                    containerColor = if (tokens.dark) androidx.compose.ui.graphics.Color(0xFF552A3A)
+                        else androidx.compose.ui.graphics.Color(0xFFFFE3E3),
+                    contentColor = if (tokens.dark) androidx.compose.ui.graphics.Color(0xFFFFDED9)
+                        else androidx.compose.ui.graphics.Color(0xFF712431))
+                    else ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                onClick = {
                 if (!canConfirm) return@TextButton
                 pending = null
                 if (useTemporary && request != null) model.runCaptured(request)
                 else model.withConfirmedNight(running.identity, action)
             }, enabled = canConfirm) {
-                Text(stringResource(when { resume -> R.string.recovery_resume_programme; useTemporary -> R.string.temporary_confirm; else -> stopLabel }))
+                Text(stringResource(when { resume -> R.string.recovery_resume_programme; useTemporary -> R.string.temporary_confirm; else -> stopLabel }), fontWeight = FontWeight.SemiBold)
             } },
-            dismissButton = { TextButton(onClick = { pending = null }) {
+            dismissButton = { TextButton(contentPadding = LakeControls.padding, onClick = { pending = null }) {
                 Text(stringResource(if (resume) R.string.feature_cancel else keepLabel)) } },
         )
     }

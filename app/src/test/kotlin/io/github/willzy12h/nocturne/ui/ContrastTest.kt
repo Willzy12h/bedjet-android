@@ -69,7 +69,7 @@ class ContrastTest {
         assertEquals(tokens.hairline, tokens.materialScheme().outline)
     }
 
-    // R9: Overcast's dividers use the 12% hairline; component outlines use its separate #AAB0BA edge.
+    // The light palette separates divider and component outline colours.
     @Test fun overcastDividersUseHairlineAndOutlinesUseEdge() {
         val tokens = Palette.OVERCAST.tokens
         assertEquals(tokens.hairline, tokens.materialScheme().outlineVariant)

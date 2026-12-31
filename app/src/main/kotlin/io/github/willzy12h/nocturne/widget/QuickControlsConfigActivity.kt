@@ -100,7 +100,11 @@ internal fun ComponentActivity.configureWidget(single: Boolean) {
                     }
                 }
                 if (valid()) {
+                    val at = host.graph.activityMeter.visibility()
+                    if (single) host.graph.widgetPush.invalidateTile(id)
                     widget.update(host, glanceId)
+                    WidgetMetrics.pushed(host, 1, automatic = false,
+                        reason = io.github.willzy12h.nocturne.diagnostics.ActivityField.DESIGN, at = at)
                     setResult(android.app.Activity.RESULT_OK, result)
                 }
                 finish()

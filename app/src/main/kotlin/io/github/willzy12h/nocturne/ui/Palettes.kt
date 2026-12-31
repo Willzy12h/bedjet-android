@@ -17,7 +17,7 @@ import io.github.willzy12h.nocturne.core.store.Palette
 
 // The same semantic roles supply the native screens, Material controls and widgets.
 
-/** One palette's colours. Mode colours are shared by the dark palettes; Overcast has its own, deeper set. */
+/** One palette's colours. Mode colours are shared by the dark palettes; Lake Mist has its own, deeper set. */
 @Immutable
 data class PaletteTokens(
     val dark: Boolean,
@@ -65,7 +65,7 @@ data class PaletteTokens(
     /**
      * A control indicator (a slider's thumb or fill) in [color], moved towards [ink] only as far as it must go
      * to reach [minimumContrast] against [background]. Each palette so keeps the role's hue, just lighter on the
-     * dark grounds or deeper on Overcast where the approved colour alone would be too faint.
+     * dark grounds or deeper on Lake Mist where the approved colour alone would be too faint.
      */
     fun visible(color: Color, background: Color = ground, minimumContrast: Float = 3f): Color {
         val behind = background.luminance()
@@ -120,11 +120,13 @@ private val PLUM = darkPalette(0xFF120A18, 0xFF33204A, 0x13F0DCFF, 0x1FF0DCFF, 0
 private val AUTUMN_RUST = darkPalette(0xFF160D09, 0xFF4A2614, 0x13FFDCBE, 0x1FFFDCBE, 0x14FFDCBE, 0xFFFBF1E9, 0xFFD4C1B2, 0xFF9C8574, 0xFFFFB35C, 0xFF1E120B, 0xFF24160F)
 private val WINTER_STORM = darkPalette(0xFF0F1626, 0xFF34466B, 0x16DCE8FF, 0x21DCE8FF, 0x14DCE8FF, 0xFFEEF3FB, 0xFFC3CFE2, 0xFF8A9AB4, 0xFFAAC4FF, 0xFF111A2C, 0xFF1B2438)
 
-private val OVERCAST = PaletteTokens(
-    dark = false, ground = Color(0xFFCED2D8), glow = Color(0xFFD9DCE1), surface = Color(0xFFE2E5E9), surface2 = Color(0xFFD4D8DE),
-    hairline = Color(0x1F14171D), edge = Color(0xFFAAB0BA), ink = Color(0xFF14171D), ink2 = Color(0xFF444B57), ink3 = Color(0xFF6B7280),
-    accent = Color(0xFF1F7CC2), primary = Color(0xFF2F93DC), onPrimary = Color.White, sheet = Color(0xFFDDE1E6), menu = Color(0xFFEEF0F3),
-    bad = Color(0xFFC62F2A), warn = Color(0xFF9A6A00), cool = Color(0xFF2B8EE0), cool2 = Color(0xFF7FC1F2), dry = Color(0xFFB88C12), off = Color(0xFF7D8696),
+// Keep the OVERCAST key for existing settings, backups and appearance consent.
+private val LAKE_MIST = PaletteTokens(
+    dark = false, ground = Color(0xFFE6E6EE), glow = Color(0xFFF0EFF5), surface = Color(0xFFF7F6FA), surface2 = Color(0xFFE4E2EE),
+    hairline = Color(0xFFD3D2DF), edge = Color(0xFFAEABBF), ink = Color(0xFF242337), ink2 = Color(0xFF414456), ink3 = Color(0xFF5E6074),
+    accent = Color(0xFF594482), primary = Color(0xFF564288), onPrimary = Color(0xFFFFFCFF), sheet = Color(0xFFF2F1F7), menu = Color(0xFFFAF9FE),
+    bad = Color(0xFFA3233A), warn = Color(0xFF795008), cool = Color(0xFF20689C), cool2 = Color(0xFF5699CB), dry = Color(0xFF00685F), off = Color(0xFF555971),
+    connected = Color(0xFF00604F),
 )
 
 val Palette.tokens: PaletteTokens get() = when (this) {
@@ -134,7 +136,7 @@ val Palette.tokens: PaletteTokens get() = when (this) {
     Palette.PLUM -> PLUM
     Palette.AUTUMN_RUST -> AUTUMN_RUST
     Palette.WINTER_STORM -> WINTER_STORM
-    Palette.OVERCAST -> OVERCAST
+    Palette.OVERCAST -> LAKE_MIST
 }
 
 /**

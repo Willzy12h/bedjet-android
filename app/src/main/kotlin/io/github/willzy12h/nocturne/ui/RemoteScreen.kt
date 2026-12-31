@@ -158,7 +158,7 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
         } else Column(modifier.fillMaxSize()) {
         val pinned = device != null && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 460 &&
             LocalDensity.current.fontScale <= 1.35f
-        if (pinned) Box(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 5.dp)) {
+        if (pinned) Box(Modifier.fillMaxWidth().padding(horizontal = LakeControls.inset, vertical = LakeControls.gutter)) {
             RemoteBanner(model, s.takeIf { confirmed }, connection, settings.fahrenheit, running != null,
                 canRequest, off.takeUnless { offInView })
         } else if (device != null) {
@@ -170,8 +170,8 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                 }
             }
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 15.dp)
-            .padding(top = 6.dp, bottom = 8.dp),
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = LakeControls.inset)
+            .padding(top = 2.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (small) 6.dp else 9.dp)) {
             if (device == null) {
                 Text(stringResource(R.string.remote_title), Modifier.semantics { heading() },
@@ -213,7 +213,7 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                     scaled >= 144.dp -> 2
                     else -> 1
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(LakeControls.gutter)) {
                     REMOTE_MODES.chunked(columns).forEach { row ->
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { mode ->
@@ -311,7 +311,8 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                         if (captured.deviceId == device && captured.expected == null)
                             model.remoteCaptured(title, captured, Mode.COOL, draft)
                     }, enabled = canDraft && QuickDefaults.valid(draft),
-                        modifier = Modifier.testTag("remote-start-cool"), contentPadding = PaddingValues(horizontal = 14.dp)) {
+                        modifier = Modifier.testTag("remote-start-cool"), shape = LakeControls.outline,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                         Text(stringResource(R.string.studio_start_cool))
                     } else if (manual && confirmed) RemoteMemory(model, device, s, canControl)
                 }) {
@@ -319,11 +320,9 @@ internal fun RemoteScreen(model: AppViewModel, modifier: Modifier, edits: IdleCo
                         style = MaterialTheme.typography.bodyMedium)
                     if (idle) {
                         CoolDraft(draft, settings.fahrenheit, canDraft, retainColour = busy) { local.edit = it }
-                        RemoteDurationRow(draft.minutes, canDraft, ::openDraftTimer, draft = true)
                     } else {
                         RemoteAdjustments(model, s, device, night?.identity, settings.fahrenheit, canControl, current = confirmed)
                         if (manual && confirmed) {
-                            RemoteTiming(s, model.now(), editable) { timerOpen = true }
                             if (s.mode == Mode.COOL) CompareCool(model, device, s, draft, settings.fahrenheit, canControl) {
                                 local.reference = it
                             }
@@ -365,8 +364,12 @@ private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: Head
     val detail = when {
         s == null -> stringResource(R.string.remote_connect)
         programme -> stringResource(R.string.remote_last_reported)
-        s.isRunning && s.remainingSeconds > 0 -> stringResource(R.string.quick_sequence_until,
-            Format.clock(model.now().plusSeconds(s.remainingSeconds.toLong())))
+        s.isRunning && s.remainingSeconds > 0 -> {
+            val now = model.now()
+            val finish = now.plusSeconds(s.remainingSeconds.toLong())
+            val time = if (finish.toLocalDate() == now.toLocalDate()) Format.clock(finish) else Format.dayClock(finish)
+            stringResource(R.string.quick_sequence_until, time)
+        }
         s.mode == Mode.STANDBY -> stringResource(connection.text) + " · " + stringResource(R.string.studio_ready)
         else -> stringResource(connection.text)
     }
@@ -376,7 +379,7 @@ private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: Head
         val cancellable = tap?.phase?.collectAsStateWithLifecycle()?.value == ConnectingCommand.Phase.CONNECTING
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).heightIn(min = if (short) 86.dp else 98.dp)
-                .padding(horizontal = 16.dp, vertical = if (short) 6.dp else 10.dp),
+                .padding(horizontal = LakeControls.inset, vertical = if (short) 6.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(model.bedJetName() ?: stringResource(R.string.remote_title), Modifier.weight(1f).semantics { heading() },
@@ -391,12 +394,15 @@ private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: Head
                         }, color = tokens.ink, style = MaterialTheme.typography.labelMedium)
                     }
                 }
-                Text(title, color = tokens.ink, style = MaterialTheme.typography.headlineSmall)
-                Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                Text(title, color = tokens.ink,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold))
+                Text(detail, color = tokens.ink2, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
             }
-            if (off != null && !cancellable) NocturneTextButton(onClick = off, enabled = canRequest,
-                modifier = Modifier.testTag("remote-pinned-off"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(stringResource(R.string.remote_turn_off))
+            if (off != null && !cancellable) NocturneOutlinedButton(onClick = off, enabled = canRequest,
+                modifier = Modifier.padding(end = LakeControls.gutter).testTag("remote-pinned-off"),
+                shape = LakeControls.outline, contentPadding = LakeControls.padding) {
+                Text(stringResource(R.string.remote_turn_off), color = if (canRequest) tokens.readableText(tokens.bad, tokens.surface)
+                    else Color.Unspecified, fontWeight = FontWeight.Bold)
             }
             if (tap != null && cancellable) NocturneTextButton(onClick = { tap.cancelWaiting() },
                 modifier = Modifier.testTag("remote-cancel")) { Text(stringResource(android.R.string.cancel)) }
@@ -407,8 +413,8 @@ private fun RemoteBanner(model: AppViewModel, s: DeviceStatus?, connection: Head
 @Composable
 private fun RemoteTimerButton(modifier: Modifier, status: DeviceStatus?, enabled: Boolean, open: Boolean, draft: ActionPreset?, change: () -> Unit) {
     val p = paletteTokens
-    Row(modifier.heightIn(min = 48.dp).modeTileSurface(p, p.ink3, false, RoundedCornerShape(16.dp))
-        .nocturneFocusRing(16.dp, inside = true).testTag("remote-timer")
+    Row(modifier.heightIn(min = 48.dp).modeTileSurface(p, p.ink3, false, LakeControls.panel)
+        .nocturneFocusRing(18.dp, inside = true).testTag("remote-timer")
         .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = change) else Modifier)
         .padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically) {
@@ -434,7 +440,7 @@ private fun RemoteTimerButton(modifier: Modifier, status: DeviceStatus?, enabled
 @Composable
 internal fun RemoteCard(title: String, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val tokens = paletteTokens
-    val shape = RoundedCornerShape(18.dp)
+    val shape = LakeControls.panel
     Column(Modifier.fillMaxWidth().clip(shape).lakeSurface().border(1.dp, tokens.outline, shape)
         .padding(horizontal = 12.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -456,13 +462,13 @@ internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fah
         val max = if (mode == Mode.COOL) liveCoolMax else mode.temperatureRange.last
         val scaled = LocalDensity.current.fontScale
         val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-        Row(modifier.heightIn(min = 55.dp).nocturneFocusRing(corner = 16.dp)
-            .modeTileSurface(tokens, tone, selected, RoundedCornerShape(16.dp))
-            .pressLight(press, RoundedCornerShape(16.dp))
+        Row(modifier.heightIn(min = 56.dp).nocturneFocusRing(corner = 18.dp)
+            .modeTileSurface(tokens, tone, selected, LakeControls.panel)
+            .pressLight(press, LakeControls.panel)
             .selectable(selected, enabled = enabled, role = Role.RadioButton, interactionSource = press,
                 indication = null, onClick = onClick)
             .testTag("remote-mode-${mode.name}").padding(horizontal = 3.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(modeIcon(mode)), null, Modifier.size(if (scaled > 1.15f) 18.dp else 20.dp),
                 tint = tokens.visible(tone).copy(alpha = alpha))
@@ -470,7 +476,8 @@ internal fun RemoteModeTile(mode: Mode, selected: Boolean, enabled: Boolean, fah
                 Text(modeName(mode), color = if (selected) tokens.readableText(tone, tokens.surface) else tokens.ink.copy(alpha = alpha),
                     style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
                 if (rememberedMinutes != null)
-                    Text(durationText(rememberedMinutes), style = MaterialTheme.typography.labelMedium, color = tokens.ink)
+                    Text(durationText(rememberedMinutes), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = tokens.ink2)
                 else if (mode.usesFan && max != null)
                     Text(stringResource(R.string.ux_mode_max, tempText(max, fahrenheit)), style = MaterialTheme.typography.labelSmall,
                         color = tokens.ink2, textAlign = TextAlign.Center)

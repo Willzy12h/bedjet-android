@@ -84,6 +84,14 @@ class QuietLakeNavigationTest {
     @Test fun wakeLinksReturnToWakeAndDirectSettingsLinksReturnHome() {
         ui.tab("Settings")
         c.openSettingsPage("night")
+        c.onAllNodesWithText(ui.s(io.github.willzy12h.nocturne.R.string.settings_nav_night)).assertCountEquals(1)
+        val buttons = listOf("lake-guard-settings", "lake-alert-settings").map { id ->
+            tag(id).assertHasClickAction().assertIsDisplayed().getUnclippedBoundsInRoot()
+        }
+        org.junit.Assert.assertEquals(buttons.first().left, buttons.last().left)
+        org.junit.Assert.assertEquals(buttons.first().right, buttons.last().right)
+        org.junit.Assert.assertTrue(buttons.first().bottom <= buttons.last().top)
+        buttons.forEach { org.junit.Assert.assertTrue((it.bottom - it.top).value >= 48f) }
         ui.capture("wake-reminders")
         tap("lake-guard-settings")
         ui.capture("protection")

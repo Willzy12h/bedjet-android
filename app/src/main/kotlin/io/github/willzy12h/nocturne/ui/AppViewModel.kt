@@ -393,7 +393,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshAlarm()
         refreshClockApps()
         graph.sessions.holdForScreen(true)
-        // The app connects by itself while open: the widget wakes and its background reads go back to every 15 minutes.
+        // The open app supplies readings to the widget. Only opted-in background checks resume.
         io.github.willzy12h.nocturne.widget.WidgetLink.opened(graph.context)
         // An alarm change that couldn't reach the BedJet earlier.
         graph.scope.launch {

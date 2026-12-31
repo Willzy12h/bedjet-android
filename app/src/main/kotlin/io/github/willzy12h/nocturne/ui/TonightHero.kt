@@ -56,13 +56,13 @@ internal fun Modifier.lakeSurface(): Modifier {
 internal fun LakeBackdrop(modifier: Modifier = Modifier, dawn: Boolean = false, content: @Composable BoxScope.() -> Unit) {
     val tokens = paletteTokens
     val shape = RoundedCornerShape(20.dp)
-    val shade = if (tokens.dark) Color(0xFF191B30) else tokens.ground
+    val shade = if (tokens.dark) Color(0xFF191B30) else Color(0xFFF5F2FA)
     Box(modifier.fillMaxWidth().clip(shape).background(shade).then(if (dawn) Modifier.border(1.dp, tokens.outline, shape) else Modifier)
     ) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
             Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = Alignment.CenterEnd)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(shade.copy(alpha = .96f),
-            shade.copy(alpha = .82f), shade.copy(alpha = if (tokens.dark) .24f else .80f)))))
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(shade.copy(alpha = if (tokens.dark) .96f else .97f),
+            shade.copy(alpha = if (tokens.dark) .82f else .93f), shade.copy(alpha = if (tokens.dark) .24f else .845f)))))
         content()
     }
 }
@@ -120,8 +120,9 @@ internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, 
     val shape = RoundedCornerShape(24.dp)
     val fill = if (!tokens.dark) tokens.surface else if (weekly) Color(0xFF192942) else Color(0xFF1B1B34)
     val state = stringResource(if (expanded) R.string.weekly_expanded else R.string.weekly_collapsed)
+    val action = if (dawn) stringResource(if (expanded) R.string.midnight_hide_recap else R.string.midnight_show_recap) else null
     Box(modifier.fillMaxWidth().clip(shape).background(fill).border(1.dp, tokens.outline, shape)
-        .semantics { stateDescription = state }.clickable(role = Role.Button, onClick = onClick)) {
+        .semantics { stateDescription = state }.clickable(role = Role.Button, onClickLabel = action, onClick = onClick)) {
         Image(painterResource(if (dawn) R.drawable.dawn_lake else R.drawable.midnight_lake), null,
             Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
@@ -131,8 +132,8 @@ internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, 
             .padding(horizontal = if (paired) 9.dp else 12.dp, vertical = if (paired) 2.dp else 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (paired) 4.dp else 8.dp)) {
-            if (!weekly && !paired) androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else R.drawable.ic_nc_moon),
-                null, Modifier.size(20.dp), tint = tokens.visible(when {
+            if (!weekly) androidx.compose.material3.Icon(painterResource(if (dawn) R.drawable.ic_nc_sun else R.drawable.ic_nc_moon),
+                null, Modifier.size(if (paired) 16.dp else 20.dp), tint = tokens.visible(when {
                     dawn -> tokens.warn
                     weekly -> tokens.cool
                     else -> tokens.ink
@@ -140,11 +141,12 @@ internal fun TonightHistoryAction(title: String, modifier: Modifier = Modifier, 
             Column(Modifier.weight(1f)) {
                 if (summary != null) summary()
                 else Text(title, color = tokens.ink,
-                    style = if (paired) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
+                    style = if (paired) MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        else MaterialTheme.typography.labelLarge)
                 if (detail != null) Text(detail, color = tokens.ink2, style = MaterialTheme.typography.bodySmall)
             }
             androidx.compose.material3.Icon(painterResource(if (expanded) R.drawable.ic_nc_chevron_down else R.drawable.ic_nc_chevron_next),
-                null, Modifier.size(17.dp), tint = tokens.ink)
+                null, Modifier.size(16.dp), tint = tokens.ink)
         }
     }
 }

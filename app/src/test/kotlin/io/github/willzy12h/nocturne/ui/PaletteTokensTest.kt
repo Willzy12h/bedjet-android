@@ -15,9 +15,15 @@ class PaletteTokensTest {
     }
 
     @Test
-    fun overcastStartButtonIsSkyBlueWithWhiteText() {
-        assertEquals(Color(0xFF2F93DC), Palette.OVERCAST.tokens.primary)
-        assertEquals(Color.White, Palette.OVERCAST.tokens.onPrimary)
+    fun lakeMistUsesTheApprovedVioletActionOnTheExistingLightSlot() {
+        val t = Palette.OVERCAST.tokens
+        assertEquals(Color(0xFFE6E6EE), t.ground)
+        assertEquals(Color(0xFFF7F6FA), t.surface)
+        assertEquals(Color(0xFF564288), t.primary)
+        assertEquals(Color(0xFFFFFCFF), t.onPrimary)
+        assertEquals(Color(0xFF944020), t.modeTileInk(Mode.HEAT))
+        assertEquals(Color(0xFFA3233A), t.bad)
+        assertTrue(contrast(t.onPrimary, t.primary) >= 4.5)
     }
 
     @Test
@@ -58,14 +64,16 @@ class PaletteTokensTest {
         assertEquals(Color(0xFFD5C5FF), tokens.primary)
         assertEquals(Color(0xFF251B40), tokens.onPrimary)
         assertEquals(Color(0xFF85CFB2), tokens.connected)
+        assertEquals(Color(0xFFFFAB87), tokens.modeTileInk(Mode.HEAT))
+        assertEquals(Color(0xFF91D3FF), tokens.modeTileInk(Mode.COOL))
         assertTrue(contrast(tokens.onPrimary, tokens.primary) >= 4.5)
     }
 
     @Test
     fun overcastSplitsDividerHairlineFromTileEdge() {
         val t = Palette.OVERCAST.tokens
-        assertEquals(Color(0x1F14171D), t.hairline)
-        assertEquals(Color(0xFFAAB0BA), t.edge)
+        assertEquals(Color(0xFFD3D2DF), t.hairline)
+        assertEquals(Color(0xFFAEABBF), t.edge)
         assertEquals(t.edge, t.outline)
     }
 

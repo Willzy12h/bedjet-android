@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.heightIn
@@ -16,6 +17,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+/** Shared geometry for matched rows. Give a longer translated or scaled label room to grow. */
+internal object LakeControls {
+    val target = 48.dp
+    val gutter = 8.dp
+    val inset = 16.dp
+    val outline = RoundedCornerShape(20.dp)
+    val padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+    val panel = RoundedCornerShape(18.dp)
+    val dialog = RoundedCornerShape(24.dp)
+}
 
 /** Keep small action labels legible on the palette's page, card and dialog surfaces. */
 @Composable
@@ -59,7 +71,7 @@ fun NocturneButton(
     androidx.compose.material3.Button(onClick, modifier.heightIn(min = 48.dp).nocturneFocusRing(24.dp).pressLight(source, shape),
         enabled, shape, colors, elevation, border, contentPadding, source) {
         val label = MaterialTheme.typography.labelLarge
-        // Overcast's white-on-blue action needs a large, bold label to meet the contrast requirement.
+        // Keep the generous label size for primary actions on light surfaces.
         ProvideTextStyle(if (paletteTokens.dark) label else label.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)) { content() }
     }
 }

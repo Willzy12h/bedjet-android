@@ -34,7 +34,17 @@ class HomeLayoutTest {
         }
         assertEquals(16f, wakeLayouts.single().layoutInput.style.fontSize.value, .01f)
         val wake = ui.compose.onNodeWithTag("tonight-hero-wake").getUnclippedBoundsInRoot()
-        val off = ui.compose.onNodeWithTag("tonight-hero-off").getUnclippedBoundsInRoot()
-        assertTrue(wake.right <= off.left && wake.top < off.bottom && off.top < wake.bottom)
+        val plan = requireNotNull(ui.model.startPreview(requireNotNull(ui.graph.repository.tonightsProfile())).plan)
+        val finish = ui.compose.onNodeWithTag("tonight-hero-off")
+        if (plan.airflowWake().isEqual(plan.end)) {
+            val label = ui.compose.onNodeWithText(ui.s(io.github.willzy12h.nocturne.R.string.review_wake_end))
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+            finish.assertDoesNotExist()
+            ui.compose.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(plan.end))
+            assertTrue(label.right <= wake.left && label.top < wake.bottom && wake.top < label.bottom)
+        } else {
+            val off = finish.assertTextContains(Format.clock(plan.end), substring = true).getUnclippedBoundsInRoot()
+            assertTrue(wake.right <= off.left && wake.top < off.bottom && off.top < wake.bottom)
+        }
     }
 }

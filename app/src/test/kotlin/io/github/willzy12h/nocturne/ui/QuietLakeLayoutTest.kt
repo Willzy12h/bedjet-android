@@ -83,6 +83,11 @@ abstract class QuietLakeLayout(private val width: Int, private val scale: Float,
         resume.assertExists()
         report("resume")
         assertEquals(original, listOf(nap, edit).map { it.getUnclippedBoundsInRoot() })
+        if (scale > 1f) {
+            // The new plan and Resume both end tomorrow. The wake heading distinguishes them
+            // without adding text to the longer source or pushing the controls down.
+            compose.onNodeWithText(ui.s(R.string.review_new_wake_day, Format.shortDay(wake))).assertExists()
+        }
         val rows = listOf(nap, edit, resume)
         if (scale > 1f) { resume.performScrollTo(); ui.capture("larger-text-resume") }
         val touches = rows.map(::target)
@@ -166,7 +171,8 @@ class QuietLakeMorningTest {
         fun measure() = content.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue() /
             c.density.density
         ui.capture("all-recaps-closed")
-        c.onNodeWithText(ui.s(R.string.midnight_show_recap)).assertExists()
+        c.onNode(hasText(ui.s(R.string.review_morning)) and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ui.s(R.string.weekly_collapsed))).assertExists()
         c.onNodeWithTag("last-night").assertExists()
         c.onNodeWithTag("weekly-recap-toggle").assertExists()
         val closed = measure()
@@ -229,7 +235,8 @@ class QuietLakeMorningTest {
 
     @Test fun recapAndHistoryHaveIndependentTargetsAndNeitherCoversNap() {
         ui.renderPendingFrames()
-        val recap = ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap))
+        val recap = ui.compose.onNode(hasText(ui.s(R.string.review_morning)) and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ui.s(R.string.weekly_collapsed)))
         val history = ui.compose.onNodeWithTag("last-night")
         val nap = ui.compose.onNodeWithTag("quick-nap-start")
         val range = ui.compose.onNodeWithTag("tonight-content").fetchSemanticsNode()

@@ -67,4 +67,19 @@
     <string name="profile_copy_day">Save a copy for %1$s only</string>
     <string name="profile_remove_nap">The nap booked for %1$s uses this opening and will be cancelled.</string>
     <string name="confirmed_schedule">%1$s · Wake %2$s · Off %3$s</string>
+    <string name="review_wake_end">Wake and Off</string>
+    <string name="review_paired_end">Ends %1$s</string>
+    <string name="review_new_wake_end">New wake &amp; Off</string>
+    <string name="review_new_wake">New wake</string>
+    <string name="review_new_night">New night</string>
+    <string name="review_new_wake_day">%1$s · New wake</string>
+    <string name="review_original_wake">Original wake</string>
+    <string name="review_edit_stage">Editing %1$s</string>
+    <string name="review_alarm_from_phone">Phone · %1$s</string>
+    <string name="review_alarm_usual">Usual · %1$s</string>
+    <string name="review_alarm_from_profile">Profile · %1$s</string>
+    <string name="review_alarm_override">Tonight · %1$s</string>
+    <string name="review_air_off">Fan off</string>
+    <string name="review_next_air">Next airflow %1$s · %2$s</string>
+    <string name="review_morning">Morning recap</string>
 </resources>

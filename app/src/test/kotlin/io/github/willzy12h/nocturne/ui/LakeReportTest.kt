@@ -4,6 +4,12 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
+import io.github.willzy12h.nocturne.diagnostics.ActivityField
+import io.github.willzy12h.nocturne.diagnostics.ActivityFilter
+import io.github.willzy12h.nocturne.night.WidgetRead
+import io.github.willzy12h.nocturne.widget.WidgetDraft
+import io.github.willzy12h.nocturne.widget.WidgetMetrics
+import io.github.willzy12h.nocturne.widget.WidgetRefresh
 import io.github.willzy12h.nocturne.widget.QuickControlsReceiver
 import io.github.willzy12h.nocturne.widget.SingleActionReceiver
 import io.github.willzy12h.nocturne.widget.WidgetLinkState
@@ -50,15 +56,17 @@ class LakeReportTest {
     private val target = DeviceId.ble("00:11:22:33:44:55")
     private val other = DeviceId.ble("00:11:22:33:44:66")
     private val writes = AtomicInteger()
+    private val connects = AtomicInteger()
+    private val queries = AtomicInteger()
     private val link = object : BedJetLink {
         override val state = MutableStateFlow(LinkState.READY)
         override val status = MutableStateFlow<DeviceStatus?>(null)
         override val sourcedStatus = MutableStateFlow<SourcedStatus?>(null)
         override fun latestSourcedStatus() = sourcedStatus.value
-        override suspend fun connect() = Unit
+        override suspend fun connect() { connects.incrementAndGet() }
         override suspend fun disconnect() = Unit
         override suspend fun send(command: ByteArray) { writes.incrementAndGet() }
-        override suspend fun query(request: Int) = byteArrayOf()
+        override suspend fun query(request: Int) = byteArrayOf().also { queries.incrementAndGet() }
     }
     private lateinit var plan: Plan
     private lateinit var active: ActiveNight
@@ -148,7 +156,8 @@ class LakeReportTest {
         c.activityRule.scenario.recreate()
         ui.renderPendingFrames()
         assertEquals("interrupted", morningRecord(repo.history.value, graph.now(), target)?.id)
-        val morning = c.onNodeWithText(ui.s(R.string.midnight_show_recap))
+        val morning = c.onNode(hasText(ui.s(R.string.review_morning)) and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ui.s(R.string.weekly_collapsed)))
         ui.capture("bedjet-only")
         morning.assertExists()
         fun tap(id: String) {
@@ -186,6 +195,193 @@ class LakeReportTest {
         assertFalse(repo.settings.value.platform.healthSleepOverlay)
         assertEquals(0, writes.get())
         assertNull(repo.activeNight.value)
+    }
+
+    @Test fun dailyActivityIsAnOnDemandSnapshotAndNeverChangesTheDeviceOrLifetimeCounts() {
+        val app = c.activity
+        val meter = ui.graph.activityMeter
+        meter.reset(dayOnly = true)
+        WidgetMetrics.reset(app)
+        WidgetMetrics.pushed(app, 4, automatic = true, reason = ActivityField.READOUT)
+        WidgetMetrics.requestedByAndroid(app, 2)
+        WidgetMetrics.checked(app, WidgetRead.READ, nearby = true)
+        WidgetMetrics.checked(app, WidgetRead.NOT_REACHED, nearby = false)
+        WidgetMetrics.checked(app, WidgetRead.STEPPED_ASIDE, nearby = false)
+        meter.record(ActivityField.CONNECTED)
+        meter.record(ActivityField.CONNECTED, 1, ActivityField.RECONNECTED)
+        meter.record(ActivityField.FAILED)
+        meter.record(ActivityField.FILTERED, 7)
+        meter.record(ActivityField.SPARED, 3)
+        ui.tab("Settings")
+        c.openSettingsPage("about")
+        val priorConnections = connects.get()
+        val priorQueries = queries.get()
+        tag("daily-activity").performScrollTo()
+        c.onNodeWithText(ui.s(R.string.daily_private)).assertExists()
+        ui.capture("daily-entry")
+        tag("daily-activity").performClick()
+        fun count(id: String, label: Int, number: Int) {
+            val key = "widget-count-daily-$id"
+            c.waitUntil(10_000) {
+                c.onAllNodes(hasTestTag(key) and hasText(number.toString())).fetchSemanticsNodes().size == 1
+            }
+            tag(key).performScrollTo().assertTextEquals(ui.s(label), number.toString())
+        }
+        count("pushes", R.string.widget_counts_pushes, 4)
+        ui.capture("daily-activity")
+        count("host", R.string.widget_counts_system, 2)
+        tag("daily-reasons").performScrollTo().performClick()
+        count("readout", R.string.daily_readout, 4)
+        count("filtered", R.string.daily_filtered, 7)
+        count("spared", R.string.daily_spared, 3)
+        ui.capture("daily-reasons")
+        tag("daily-reasons").performScrollTo().performClick()
+        count("scheduled", R.string.widget_counts_scheduled, 1)
+        count("nearby", R.string.widget_counts_nearby, 1)
+        count("replies", R.string.widget_counts_replies, 1)
+        count("failed", R.string.daily_failed, 1)
+        count("connected", R.string.daily_ready, 2)
+        count("reconnected", R.string.daily_reconnected, 1)
+        tag("daily-clear").performScrollTo()
+        ui.capture("daily-bluetooth")
+        WidgetMetrics.requestedByAndroid(app, 3)
+        count("host", R.string.widget_counts_system, 2)
+        tag("daily-refresh").performClick()
+        count("host", R.string.widget_counts_system, 5)
+        tag("daily-clear").performScrollTo().performClick()
+        tag("daily-close").performClick()
+        assertEquals(5L, meter.day()[ActivityField.HOST])
+        tag("daily-activity").performScrollTo().performClick()
+        count("pushes", R.string.widget_counts_pushes, 4)
+        repeat(2) { tag("daily-clear").performScrollTo().performClick() }
+        count("pushes", R.string.widget_counts_pushes, 0)
+        tag("daily-close").performClick()
+        assertEquals(5L, WidgetMetrics.snapshot(app).android)
+        assertEquals(4L, WidgetMetrics.snapshot(app).pushes)
+        assertEquals(priorConnections, connects.get())
+        assertEquals(priorQueries, queries.get())
+        assertFalse(WidgetRefresh.checksEnabled(app))
+        assertEquals(0, writes.get())
+    }
+
+    @Test fun dailyActivityFiltersUseScreenVisibilityRatherThanScreenPowerOrConnectionDemand() {
+        val app = c.activity
+        val meter = ui.graph.activityMeter
+        meter.reset(dayOnly = true)
+        val scenario = c.activityRule.scenario
+        assertEquals(ActivityFilter.FOREGROUND, meter.visibility())
+        WidgetMetrics.pushed(app, 3, automatic = true, reason = ActivityField.READOUT)
+        meter.record(ActivityField.CONNECTED)
+        scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals(ActivityFilter.BACKGROUND, meter.visibility())
+        val beforeOpen = meter.visibility()
+        WidgetMetrics.requestedByAndroid(app, 2)
+        WidgetMetrics.pushed(app, 1, automatic = true, reason = ActivityField.STATUS)
+        meter.record(ActivityField.FAILED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        c.waitForIdle()
+        assertEquals(ActivityFilter.FOREGROUND, meter.visibility())
+        WidgetMetrics.checked(app, WidgetRead.READ, nearby = true, at = beforeOpen)
+        meter.record(ActivityField.CONNECTED, 1, ActivityField.RETRY)
+        ui.tab("Settings")
+        c.openSettingsPage("about")
+        val priorConnections = connects.get()
+        val priorQueries = queries.get()
+        tag("daily-activity").performScrollTo().performClick()
+        ui.waitUntil { c.onAllNodesWithTag("daily-background").fetchSemanticsNodes().isNotEmpty() }
+        val buttons = listOf("all", "foreground", "background").map { tag("daily-$it") }
+        fun bounds() = buttons.map { it.fetchSemanticsNode().touchBoundsInRoot }
+        val row = bounds()
+        assertEquals("One row on a standard phone", 1, row.map { it.top }.distinct().size)
+        assertTrue(row.zipWithNext().all { (a, b) -> a.right < b.left })
+        val countsTop = tag("widget-count-daily-pushes").fetchSemanticsNode().positionInRoot.y
+        fun select(name: String) {
+            tag("daily-$name").performScrollTo().performTouchInput { click() }.assertIsSelected()
+            assertEquals(row, bounds())
+            assertEquals(countsTop, tag("widget-count-daily-pushes").fetchSemanticsNode().positionInRoot.y, 1f)
+        }
+        fun check(id: String, value: Int) {
+            tag("widget-count-daily-$id").assertTextContains(value.toString())
+        }
+        check("pushes", 4)
+        WidgetMetrics.requestedByAndroid(app, 7) // The open snapshot must remain unchanged.
+        select("background")
+        check("pushes", 1)
+        check("connected", 0)
+        check("failed", 1)
+        check("replies", 1)
+        check("host", 2)
+        ui.capture("daily-background")
+        tag("daily-reasons").performScrollTo().performClick()
+        check("readout", 0)
+        check("status", 1)
+        tag("daily-reasons").performScrollTo().performClick()
+        select("foreground")
+        check("pushes", 3)
+        check("connected", 2)
+        check("retry", 1)
+        check("failed", 0)
+        check("replies", 0)
+        check("host", 0)
+        ui.capture("daily-foreground")
+        select("all")
+        check("host", 2)
+        tag("daily-refresh").performClick()
+        ui.waitUntil {
+            c.onAllNodes(hasTestTag("widget-count-daily-host") and hasText("9")).fetchSemanticsNodes().size == 1
+        }
+        select("foreground")
+        check("host", 7)
+        tag("daily-clear").performScrollTo().performClick()
+        select("background")
+        tag("daily-clear").assertTextEquals(ui.s(R.string.daily_clear))
+        check("host", 2)
+        tag("daily-close").performClick()
+        assertEquals(priorConnections, connects.get())
+        assertEquals(priorQueries, queries.get())
+        assertEquals(0, writes.get())
+    }
+
+    @Test fun widgetUpdatesAreLocalImmediateAndSeparateFromTheDesignDraft() {
+        val app = c.activity
+        val original = WidgetDraft.defaults(app)
+        WidgetMetrics.reset(app)
+        WidgetMetrics.checked(app, WidgetRead.READ, nearby = true)
+        WidgetMetrics.requestedByAndroid(app, 2)
+        ui.tab("Settings")
+        c.openSettingsPage("widgets")
+        tag("widget-rows-5").performScrollTo().performClick()
+        tag("widget-activity").performScrollTo().performClick()
+        fun awaitCount(id: String, expected: String) {
+            ui.waitUntil {
+                c.onAllNodes(hasTestTag("widget-count-$id") and hasText(expected)).fetchSemanticsNodes().size == 1
+            }
+        }
+        awaitCount("system", "2")
+        ui.capture("widget-updates-default")
+        tag("widget-count-system").performScrollTo().assertTextEquals(ui.s(R.string.widget_counts_system), "2")
+        tag("widget-count-nearby").performScrollTo().assertTextEquals(ui.s(R.string.widget_counts_nearby), "1")
+        tag("widget-checks").performScrollTo().assertIsOff().performClick().assertIsOn()
+        assertTrue(WidgetRefresh.checksEnabled(app))
+        tag("widget-activity-done").performClick()
+        tag("widget-rows-5").performScrollTo().assertIsSelected()
+        tag("widget-activity").performScrollTo().performClick()
+        awaitCount("nearby", "1")
+        tag("widget-checks").performScrollTo().assertIsOn().performClick().assertIsOff()
+        assertFalse(WidgetRefresh.checksEnabled(app))
+        tag("widget-counts-reset").performClick()
+        ui.capture("widget-updates-reset")
+        assertEquals(1L, WidgetMetrics.snapshot(app).nearby)
+        tag("widget-counts-reset").performClick()
+        awaitCount("nearby", "0")
+        tag("widget-count-nearby").performScrollTo().assertTextEquals(ui.s(R.string.widget_counts_nearby), "0")
+        WidgetMetrics.requestedByAndroid(app, 4)
+        tag("widget-counts-reload").performScrollTo().performClick()
+        awaitCount("system", "4")
+        tag("widget-count-system").performScrollTo().assertTextEquals(ui.s(R.string.widget_counts_system), "4")
+        tag("widget-activity-done").performClick()
+        assertEquals(original, WidgetDraft.defaults(app))
+        assertEquals(0, writes.get())
     }
 
     @Test fun widgetSettingsReflectNewLauncherPlacementsOnReturnWithoutLosingPreviewChoices() {
@@ -287,6 +483,70 @@ class LakeReportTest {
         assertNull(snapshot().last)
         assertNull(snapshot().step)
         assertEquals(0, writes.get())
+    }
+
+    @Test fun selectionFramesKeepCurrentOutputAndStopInPlace() {
+        signal(1)
+        headline(R.string.lake_running)
+        val anchors = listOf("night-bar","stage-select-2","stage-select-3","tonight-end-night")
+        fun positions() = anchors.map { tag(it).getUnclippedBoundsInRoot() }
+        val start = positions()
+        val wake = ui.graph.repository.activeNight.value?.wakeAt
+        c.mainClock.autoAdvance = false
+        try {
+            tag("stage-select-3").performTouchInput { click() }
+            val zero = c.mainClock.currentTime
+            // The tap schedules recomposition. Observe the first drawn frame, then frames 5 and 13.
+            for ((name, frames) in listOf("first" to 1, "middle" to 4, "last" to 8)) {
+                repeat(frames) { c.mainClock.advanceTimeByFrame() }
+                ui.capture("select-" + name, advancePausedClock = false)
+                println("Stage " + name + " at " + (c.mainClock.currentTime - zero) + " ms. " + positions())
+                assertEquals(start, positions())
+                tag("stage-select-3").assertIsSelected()
+                tag("stage-select-2").assertIsNotSelected()
+                headline(R.string.lake_running)
+                assertEquals(wake,ui.graph.repository.activeNight.value?.wakeAt)
+                assertEquals(0,writes.get())
+            }
+        } finally {
+            c.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun polishReadout() {
+        signal(1)
+        headline(R.string.lake_running)
+        ui.capture("proof-heat")
+        val bar=tag("night-bar").getUnclippedBoundsInRoot()
+        val key=tag("tonight-end-night").getUnclippedBoundsInRoot()
+        val p=ui.graph.repository.profiles.value
+        val w=ui.graph.repository.activeNight.value?.wakeAt
+        tag("stage-select-3").assertIsDisplayed().performTouchInput { click() }
+        ui.renderPendingFrames()
+        c.waitForIdle()
+        tag("stage-select-3").assertIsSelected()
+        headline(R.string.lake_running)
+        ui.capture("proof-heat-cool")
+        assertEquals(bar,tag("night-bar").getUnclippedBoundsInRoot())
+        assertEquals(key,tag("tonight-end-night").getUnclippedBoundsInRoot())
+        tag("stage-select-4").performTouchInput { click() }
+        ui.renderPendingFrames()
+        c.waitForIdle()
+        tag("stage-select-4").assertIsSelected()
+        ui.capture("proof-heat-pause")
+        tag("stage-select-4").performTouchInput { click() }
+        ui.renderPendingFrames()
+        c.waitForIdle()
+        tag("tonight-end-night").performTouchInput { click() }
+        ui.renderPendingFrames()
+        ui.capture("proof-guard")
+        c.onNode(isDialog()).assertExists()
+        c.onNodeWithText(ui.s(R.string.guard_keep)).performClick()
+        ui.renderPendingFrames()
+        c.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(w,ui.graph.repository.activeNight.value?.wakeAt)
+        assertEquals(p,ui.graph.repository.profiles.value)
+        assertEquals(0,writes.get())
     }
 
     @Test fun currentPauseExpiredAndWrongRepliesAreDistinctOnTheSamePlan() {

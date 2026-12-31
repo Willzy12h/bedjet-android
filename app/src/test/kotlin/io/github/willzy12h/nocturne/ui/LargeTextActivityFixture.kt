@@ -300,9 +300,10 @@ internal class LargeTextActivityFixture(
     }
 
     /** Opt-in evidence is separate from assertions: these tests still run without SCREENSHOT_TAG. */
-    fun capture(name: String) {
+    fun capture(name: String, advancePausedClock: Boolean = true) {
         val tag = System.getenv("SCREENSHOT_TAG")?.takeIf { it.isNotBlank() } ?: return
-        layout() // A click can schedule recomposition; draw the destination rather than the preceding screen.
+        // Tests which step the clock themselves must observe the same frame with or without a capture.
+        if (advancePausedClock) layout() else compose.waitForIdle()
         assertConfiguration()
         require(tag.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]*")))
         val safeName = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(90)

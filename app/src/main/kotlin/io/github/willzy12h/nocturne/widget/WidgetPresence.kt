@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Android 16 and later: Android itself watches for the chosen BedJet and tells Nocturne when it comes into range, so an
- * asleep widget wakes without any background reads. The person allows it once ([associate]); the system then binds
+ * asleep widget can wake with one read instead of polling. The person allows it once ([associate]); the system then binds
  * [WidgetPresenceService] when the BedJet appears. Earlier Android versions keep the other wake-ups (opening the app,
  * a grey widget tap).
  */
@@ -111,13 +111,16 @@ object WidgetPresence {
         }.isSuccess
     }
 
+    internal fun canWake(context: Context) = WidgetRefresh.interactive(context) && WidgetRefresh.readable(context) &&
+        !context.graph.sessions.hasStatusDemand && !context.graph.sessions.released.value
+
     /**
-     * The chosen BedJet came into range. While the widget is grey this wakes it with one read (the screen may be off:
-     * the person is home); an awake widget ignores it, since our own reads can make the BedJet advertise again.
+     * An optional, system-initiated wake. Don't start a connection for an invisible or removed
+     * widget. The existing association, grey-tap route and rate limit remain intact.
      */
     @RequiresApi(36)
     internal fun appeared(context: Context, associationId: Int) {
-        if (association(context)?.id != associationId) return
+        if (!canWake(context) || association(context)?.id != associationId) return
         val settings = context.graph.repository.settings.value
         val now = System.currentTimeMillis()
         if (!WidgetLinkRules.presenceReads(WidgetLink.facts(context), now, settings.deviceId() != null, settings.demoMode)) return
@@ -125,13 +128,16 @@ object WidgetPresence {
         context.graph.scope.launch {
             try {
                 // Only a good read wakes it; a miss leaves the widget as it was rather than restarting the tries.
-                if (context.graph.actions.readForWidget() == io.github.willzy12h.nocturne.night.WidgetRead.READ)
+                val at = context.graph.activityMeter.visibility()
+                val read = context.graph.actions.readForWidget()
+                WidgetMetrics.checked(context, read, nearby = true, at = at)
+                if (read == io.github.willzy12h.nocturne.night.WidgetRead.READ)
                     WidgetLink.markRead(context, System.currentTimeMillis())
             } catch (e: CancellationException) { throw e
             } catch (_: Exception) { android.util.Log.w("Widget", "Presence read ended")
             } finally {
                 WidgetRefresh.sync(context)
-                WidgetReconnect.redraw(context)
+                context.graph.widgetPush.send()
             }
         }
     }

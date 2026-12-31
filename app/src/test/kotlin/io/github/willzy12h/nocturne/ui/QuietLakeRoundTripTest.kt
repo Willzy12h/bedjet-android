@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.night.CommandOutcome
@@ -265,7 +266,9 @@ class QuietLakeRoundTripTest {
         assertEquals(Mode.STANDBY, graph.link.status.value?.mode)
         ui.compose.runOnIdle { runBlocking { repo.updateSettings { it.clearWakeOverride() } } }
         ui.renderPendingFrames()
-        ui.compose.onNodeWithTag("tonight-resume").assertTextContains(Format.clock(expectedWake.atZone(graph.now().zone)))
+        ui.compose.onNodeWithTag("tonight-resume-time").assertTextEquals(Format.clock(expectedWake.atZone(graph.now().zone))).assertHasNoClickAction()
+        ui.compose.onNodeWithTag("tonight-resume").assertHasClickAction().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, ui.s(R.string.review_original_wake) + " " + Format.clock(expectedWake.atZone(graph.now().zone))))
         ui.compose.onNodeWithTag("tonight-start").assertTextEquals(ui.s(R.string.quiet_confirm_wake))
         ui.compose.mainClock.advanceTimeBy(500)
         ui.compose.onNode(started).assertDoesNotExist()
@@ -388,7 +391,9 @@ class QuietLakeRoundTripTest {
         val next = first.withHour(8).withMinute(45)
         ui.waitUntil { repo.settings.value.resolveWakeOverride(graph.now()) != null }
         c.onNodeWithTag("tonight-hero-wake").assertTextEquals(Format.clock(next))
-        c.onNodeWithTag("tonight-resume").assertTextContains(Format.clock(first))
+        c.onNodeWithTag("tonight-resume-time").assertTextEquals(Format.clock(first)).assertHasNoClickAction()
+        c.onNodeWithTag("tonight-resume").assertHasClickAction().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, ui.s(R.string.review_original_wake) + " " + Format.clock(first)))
         // The guard uses Android uptime, independent of the Compose animation clock.
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(650))
         tap("tonight-start")

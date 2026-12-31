@@ -85,7 +85,10 @@ abstract class StudioHome(private val width: Int) {
         c.onNodeWithTag("draft-cool-temperature").assertDoesNotExist()
         // The timer and comparison now precede the preset rail. Check the full controls,
         // including the third preset, inside the actual scroll viewport.
-        ui.checkControl(c.onNodeWithTag("remote-change-timer"), "Run time remaining")
+        ui.checkControl(c.onNodeWithTag("remote-timer"), "Run time remaining")
+        c.onNodeWithTag("remote-timer").assertTextContains(ui.s(R.string.remote_run_duration)).assertHasClickAction()
+        c.onNodeWithTag("remote-change-timer").assertDoesNotExist()
+        c.onNodeWithTag("draft-cool-duration").assertDoesNotExist()
         ui.checkControl(c.onNodeWithTag("remote-compare-cool"), "Compare with draft")
         ui.checkControl(c.onNodeWithTag("remote-bedside"), "Bedside view")
         c.onNodeWithTag("remote-preset-rail").performScrollTo()
@@ -196,7 +199,10 @@ abstract class StudioHome(private val width: Int) {
         val before = graph.link.status.value
         ui.checkControl(c.onNodeWithTag("remote-start-cool"), "Start Cool", scroll = false)
         ui.checkControl(c.onNodeWithTag("draft-cool-fan"), "Draft fan", scroll = false)
-        ui.checkControl(c.onNodeWithTag("draft-cool-duration"), "Draft duration", scroll = false)
+        ui.checkControl(c.onNodeWithTag("remote-timer"), "Draft duration", scroll = false)
+        c.onNodeWithTag("remote-timer").assertTextContains(ui.s(R.string.studio_cool_timer)).assertHasClickAction()
+        c.onNodeWithTag("draft-cool-duration").assertDoesNotExist()
+        c.onNodeWithTag("remote-change-timer").assertDoesNotExist()
         ui.checkControl(c.onNodeWithTag("remote-bedside"), "Bedside view")
         c.onNodeWithTag("remote-preset-rail").performScrollTo()
         ui.checkControl(c.onNodeWithTag("rail-preset-sample-2"), "Last idle preset")

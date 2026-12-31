@@ -119,9 +119,12 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
         val next = plan.steps.drop(index + 1).firstOrNull { it.step.mode.usesFan }
         HorizontalDivider(color = paletteTokens.hairline)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.motion_stage_timing, name, Format.clock(entry.startsAt), Format.clock(entry.endsAt)),
+            val editing = night != null && adjustable && current != null
+            val selection = if (editing) stringResource(R.string.review_edit_stage, name) else name
+            Text(stringResource(R.string.motion_stage_timing, selection, Format.clock(entry.startsAt), Format.clock(entry.endsAt)),
                 Modifier.weight(1f).wrapContentWidth(Alignment.Start).timeHighlight(plan.wake, "${Format.clock(entry.startsAt)}–${Format.clock(entry.endsAt)}", index),
-                color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge)
+                color = if (editing) paletteTokens.readableText(paletteTokens.accent, paletteTokens.surface)
+                    else paletteTokens.ink, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
             if (previous != null && enabled) NocturneTextButton({ commit(previous.first, previous.second, undo = true) },
                 modifier = Modifier.testTag("stage-undo"), contentPadding = PaddingValues(horizontal = 5.dp)) {
                 Text(stringResource(R.string.step_undo))
@@ -204,10 +207,11 @@ internal fun StageBreakdown(model: AppViewModel, plan: Plan, profile: Profile?, 
 internal fun MotionMeter(label: String, value: String, valueTag: String? = null,
     timeAnchor: ZonedDateTime? = null, control: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge.copy(lineHeight = 20.sp))
+        Text(label, Modifier.weight(1f), color = paletteTokens.ink2,
+            style = MaterialTheme.typography.labelMedium.copy(lineHeight = 20.sp))
         val valueModifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier
         Text(value, if (timeAnchor != null) valueModifier.timeHighlight(timeAnchor, value) else valueModifier,
-            color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum", lineHeight = 20.sp))
+            color = paletteTokens.ink, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold, lineHeight = 20.sp))
     }
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         if (control == null) Box(Modifier.fillMaxWidth().height(6.dp).background(paletteTokens.hairline, CircleShape))

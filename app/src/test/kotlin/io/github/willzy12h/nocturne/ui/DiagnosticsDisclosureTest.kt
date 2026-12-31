@@ -83,6 +83,46 @@ class DiagnosticsDisclosureTest {
     }
 
 
+    @Test fun activitySummaryControlsAreReachableAt320DpAnd200PercentAndNotInExports() {
+        val graph = ui.graph
+        graph.activityMeter.record(io.github.willzy12h.nocturne.diagnostics.ActivityField.HOST, 876543)
+        ui.tab(ui.s(R.string.tab_settings))
+        ui.compose.openSettingsPage("about")
+        // Exercise first entry, re-opening the same counts and cancelling without clearing anything.
+        // A window with only its title and footer is not a successful open.
+        repeat(3) { pass ->
+            if (pass == 0) ui.control(ui.s(R.string.daily_activity)).performClick()
+            else ui.compose.onNodeWithTag("daily-activity").performScrollTo().performClick()
+            try {
+                ui.waitUntil { ui.compose.onAllNodesWithTag("daily-reasons").fetchSemanticsNodes().isNotEmpty() }
+            } catch (failure: AssertionError) {
+                val dialog = ui.compose.onAllNodesWithTag("daily-close").fetchSemanticsNodes().isNotEmpty()
+                val problem = ui.compose.onAllNodesWithText(ui.s(R.string.daily_unavailable)).fetchSemanticsNodes().isNotEmpty()
+                ui.capture("unexpected daily panel $pass")
+                throw AssertionError("Activity entry $pass failed, dialog=$dialog, error=$problem", failure)
+            }
+            ui.compose.onNodeWithTag("widget-count-daily-host")
+                .assertTextEquals(ui.s(R.string.widget_counts_system), "876543")
+            if (pass < 2) ui.compose.onNodeWithTag("daily-close").performClick()
+        }
+        ui.checkLayout(ui.compose.onNodeWithTag("widget-count-daily-host"), "daily Android requests")
+        ui.control(ui.s(R.string.daily_background)).performClick()
+        ui.compose.onNodeWithTag("daily-background").assertIsSelected()
+        ui.compose.onNodeWithTag("widget-count-daily-host").assertTextEquals(ui.s(R.string.widget_counts_system), "0")
+        ui.control(ui.s(R.string.daily_foreground)).performClick()
+        ui.compose.onNodeWithTag("daily-foreground").assertIsSelected()
+        ui.compose.onNodeWithTag("widget-count-daily-host").assertTextEquals(ui.s(R.string.widget_counts_system), "876543")
+        ui.control(ui.s(R.string.daily_all)).performClick()
+        ui.control(ui.s(R.string.daily_show)).performClick()
+        ui.checkLayout(ui.compose.onNodeWithTag("widget-count-daily-spared"), "daily skipped tiles")
+        ui.control(ui.s(R.string.daily_clear))
+        ui.control(ui.s(R.string.daily_refresh), scroll = false)
+        ui.control(ui.s(R.string.lake_close), scroll = false).performClick()
+        assertNull(shadowOf(ui.compose.activity).nextStartedActivityForResult)
+        val text = graph.actions.diagnostics()
+        assertTrue("Local activity is separate from the shared diagnostic snapshot", "876543" !in text && "daily_v1" !in text)
+    }
+
     @Test fun cancellingThePreviewLeavesTheDocumentPickerClosed() {
         ui.tab(ui.s(R.string.tab_settings))
         ui.compose.openSettingsPage("about")

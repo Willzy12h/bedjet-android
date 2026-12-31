@@ -23,6 +23,8 @@ import io.github.willzy12h.nocturne.core.link.BedJetLink
 import io.github.willzy12h.nocturne.core.link.LinkState
 import io.github.willzy12h.nocturne.core.link.SourcedStatus
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
+import io.github.willzy12h.nocturne.diagnostics.ActivityField
+import io.github.willzy12h.nocturne.graph
 import kotlinx.coroutines.flow.StateFlow
 import java.util.UUID
 
@@ -36,8 +38,21 @@ class AndroidBedJetLink(private val context: Context, radio: GattRadio? = null, 
     private val names = DeviceNames(context, target)
     val verifiedNames: StateFlow<Pair<String, String?>?> get() = names.verified
     val displayNames: StateFlow<Pair<String, String?>?> get() = names.displayed
+    @Volatile private var connectedSinceRelease = false
     private val engine = GattLink(radio ?: AndroidRadio(context, ::hasPermissions), target,
         clock = android.os.SystemClock::elapsedRealtime, onName = names::display, onVerifiedName = names::verify,
+        onAttempt = { retry ->
+            val meter = context.graph.activityMeter
+            val at = meter.visibility()
+            // An app open or close during an in-flight attempt must not reassign that attempt.
+            val finish: (Boolean) -> Unit = { connected ->
+                val reconnected = connected && connectedSinceRelease
+                if (connected) connectedSinceRelease = true
+                meter.record(if (connected) ActivityField.CONNECTED else ActivityField.FAILED, 1,
+                    ActivityField.RETRY.takeIf { retry }, ActivityField.RECONNECTED.takeIf { reconnected }, at = at)
+            }
+            finish
+        },
         noTargetMessage = { context.getString(io.github.willzy12h.nocturne.R.string.ble_no_target) })
 
     override val state: StateFlow<LinkState> get() = engine.state
@@ -55,7 +70,10 @@ class AndroidBedJetLink(private val context: Context, radio: GattRadio? = null, 
     override suspend fun connect() = engine.connect()
     override suspend fun prepareForStart() = engine.prepareForStart()
     override fun cancelPreparedStart() = engine.cancelPreparedStart()
-    override suspend fun disconnect() = engine.disconnect()
+    override suspend fun disconnect() {
+        connectedSinceRelease = false
+        engine.disconnect()
+    }
     override suspend fun send(command: ByteArray) = engine.send(command)
     override suspend fun sendGuarded(command: ByteArray, beforeWrite: () -> Unit) = engine.sendGuarded(command, beforeWrite)
     override suspend fun query(request: Int): ByteArray = engine.query(request)

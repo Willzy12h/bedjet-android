@@ -82,7 +82,7 @@ internal fun TonightHeading(status: String?, positive: Boolean, manual: Mode?,
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TonightClock(wake: ZonedDateTime?, source: String, compact: Boolean, running: Boolean,
-    onDetails: (() -> Unit)?) {
+    newNight: Boolean, onDetails: (() -> Unit)?) {
     if (wake == null) {
         if (onDetails != null) NocturneTextButton(onDetails) { Text(stringResource(R.string.wake_details)) }
         return
@@ -106,7 +106,9 @@ internal fun TonightClock(wake: ZonedDateTime?, source: String, compact: Boolean
                 .clickable(role = Role.Button, onClickLabel = stringResource(if (running) R.string.parity_change_wake
                     else R.string.wake_details), onClick = onDetails)),
             verticalArrangement = Arrangement.Center) {
-            Text(stringResource(R.string.studio_wake_day, Format.shortDay(wake)),
+            // Keep the source on its own line when a different Resume wake becomes available.
+            val heading = if (newNight) R.string.review_new_wake_day else R.string.studio_wake_day
+            Text(stringResource(heading, Format.shortDay(wake)),
                 style = MaterialTheme.typography.titleSmall, color = tokens.ink)
             Text(source, maxLines = if (compact) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium, color = tokens.ink2)

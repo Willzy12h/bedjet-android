@@ -91,7 +91,7 @@ internal data class ClockLabel(val alarm: Instant, val text: String, val owner: 
 @Composable
 internal fun Modifier.timeHighlight(wake: ZonedDateTime, text: String, owner: Any? = null): Modifier {
     if (LocalMotion.current != true) return this
-    return motionHighlight(ClockLabel(wake.toInstant(), text, owner), paletteTokens.accent, RoundedCornerShape(6.dp))
+    return motionHighlight(ClockLabel(wake.toInstant(), text, owner), paletteTokens.accent, RoundedCornerShape(8.dp))
 }
 
 /** Repaint only the label for a new event. Bounds, touch handling and semantics are unchanged. */

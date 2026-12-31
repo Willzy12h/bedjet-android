@@ -72,12 +72,12 @@ class RedesignPaletteConsentTest {
     }
 
     @Test fun selectingOvercastNightRequiresConfirmationBeforePublishing() {
-        // Begin with Forest in the active night slot so choosing Overcast visibly brightens the app.
+        // Begin with Forest in the active night slot so choosing Lake Mist visibly brightens the app.
         runBlocking { ui.graph.repository.updateSettings { it.copy(themeMode = ThemeMode.DARK, nightPalette = Palette.FOREST) } }
         settle()
         ui.compose.onNode(hasText(ui.s(R.string.tab_settings)) and hasClickAction()).performClick()
         ui.compose.openSettingsPage("appearance")
-        ui.compose.onNodeWithTag("night-palette-OVERCAST").performScrollTo().performClick()
+        ui.compose.onNodeWithTag("night-palette-OVERCAST").performScrollTo().assertContentDescriptionEquals("Lake Mist").performClick()
         ui.compose.onNodeWithText(ui.s(R.string.ux_light_theme_warning)).assertIsDisplayed()
         assertEquals(Palette.FOREST, ui.graph.repository.settings.value.nightPalette)
         ui.compose.onNodeWithText(ui.s(R.string.ux_switch)).performClick()
