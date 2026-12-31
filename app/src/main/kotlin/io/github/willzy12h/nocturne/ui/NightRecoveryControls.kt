@@ -1,5 +1,11 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -114,13 +120,24 @@ internal fun TonightResumeAction(model: AppViewModel, guard: NightGuard, offer: 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ResumeNightButton(wake: String? = null, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.testTag("tonight-resume"),
-        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp)) {
-        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.tonight_resume_night))
-            if (wake != null) Text(wake, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = if (wake != null) Arrangement.SpaceBetween else Arrangement.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (wake != null) androidx.compose.foundation.layout.Row(
+            Modifier.heightIn(min = LakeControls.target).padding(horizontal = 5.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(stringResource(R.string.review_original_wake), color = paletteTokens.ink2, style = MaterialTheme.typography.labelMedium)
+            Text(wake, modifier = Modifier.testTag("tonight-resume-time"), color = paletteTokens.ink,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+        }
+        val resumeWake = wake?.let { stringResource(R.string.review_original_wake) + " " + it }
+        TextButton(onClick = onClick, modifier = Modifier.testTag("tonight-resume")
+            .semantics { if (resumeWake != null) stateDescription = resumeWake },
+            contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp)) {
+            Text(stringResource(R.string.tonight_resume_night), color = paletteTokens.readableText(paletteTokens.accent, paletteTokens.ground),
+                fontWeight = FontWeight.Bold)
         }
     }
 }

@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -73,9 +74,11 @@ class AppearanceTest {
     fun simpleViewListsTheNightAndEndsAtTheWakeTime() {
         compose.runOnUiThread { runBlocking { graph.repository.updateSettings { it.copy(simpleView = true) } } }
         waitFor(hasTestTag("tonight-fixed-wake"))
-        compose.onNodeWithTag("tonight-fixed-wake").assertTextContains("Alarm", substring = true)
-        compose.onNodeWithTag("tonight-hero-wake").assertIsDisplayed()
-        compose.onNodeWithTag("tonight-hero-off").assertIsDisplayed()
+        // This fixture has no phone alarm. Summer Cool uses the profile wake, then cools for 20 minutes.
+        compose.onNodeWithTag("tonight-fixed-wake").assertIsDisplayed()
+            .assertTextEquals(compose.activity.getString(R.string.review_alarm_from_profile, "07:00"))
+        compose.onNodeWithTag("tonight-hero-wake").assertIsDisplayed().assertTextEquals("07:00")
+        compose.onNodeWithTag("tonight-hero-off").assertIsDisplayed().assertTextEquals("07:20")
         compose.onNodeWithText("Start night").performScrollTo().assertIsDisplayed()
         compose.openSavedPresets()
         compose.onNodeWithTag("quick-mode-TURBO")

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_activity">Widget updates</string>
+    <string name="widget_updates_explain">Nocturne sends changes to your widgets. Changes from another remote may only appear when Nocturne reconnects.</string>
+    <string name="widget_checks">Check between updates</string>
+    <string name="widget_checks_help">One shared Bluetooth check about every 30 minutes with the screen on. Applies to all widgets immediately.</string>
+    <string name="widget_counts_since">Activity since %1$s</string>
+    <string name="widget_counts_pushes">Nocturne updates</string>
+    <string name="widget_counts_idle">While idle</string>
+    <string name="widget_counts_dark">Idle with screen off</string>
+    <string name="widget_counts_system">Android requests</string>
+    <string name="widget_counts_scheduled">Scheduled checks</string>
+    <string name="widget_counts_nearby">Nearby checks</string>
+    <string name="widget_counts_replies">Checks with a reply</string>
+    <string name="widget_counts_explain">Idle means no tracked night and no active status request. Updates count per widget. Bluetooth checks are shared. Counts stay on this phone and cannot measure launcher draws.</string>
+    <string name="widget_counts_reload">Refresh counts</string>
+    <string name="widget_counts_reset">Reset counts</string>
+    <string name="widget_counts_confirm">Confirm reset</string>
+</resources>

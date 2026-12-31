@@ -5,7 +5,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -92,28 +91,4 @@ internal fun CompareCool(model: AppViewModel, device: String, status: DeviceStat
         }, dismissButton = {
             NocturneTextButton(onClick = { reviewing = null }) { Text(stringResource(android.R.string.cancel)) }
         })
-}
-
-@Composable
-internal fun RemoteTiming(status: DeviceStatus, now: java.time.ZonedDateTime, enabled: Boolean, onTimer: () -> Unit) {
-    val left = (status.remainingSeconds + 59) / 60
-    if (left <= 0) return
-    RemoteDurationRow(left, enabled, if (status.mode == Mode.TURBO) null else onTimer)
-    Text(stringResource(R.string.motion_off_at, Format.dayClock(now.plusSeconds(status.remainingSeconds.toLong()))),
-        style = MaterialTheme.typography.bodySmall, color = paletteTokens.ink2)
-}
-
-@Composable
-internal fun RemoteDurationRow(minutes: Int, enabled: Boolean, onTimer: (() -> Unit)?, draft: Boolean = false) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(if (draft) R.string.nap_end_duration else R.string.motion_run_left),
-            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-        if (onTimer == null) Text(durationText(minutes))
-        else NocturneOutlinedButton(onClick = onTimer, enabled = enabled,
-            modifier = Modifier.testTag(if (draft) "draft-cool-duration" else "remote-change-timer"),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-            Text(durationText(minutes))
-            Icon(painterResource(R.drawable.ic_nc_chevron_down), null, Modifier.size(17.dp))
-        }
-    }
 }

@@ -21,12 +21,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 /** The radio is the external boundary; the picker, scan adapter, selection owner and repository remain real. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeBedJetPickerTest {
     private val radio = FakeRadio().apply {
         advertisements = mapOf(ScanSpec.Service to listOf(ScanHit("AA:BB:CC:DD:EE:02", "BEDJET Bedroom", -40, true)))

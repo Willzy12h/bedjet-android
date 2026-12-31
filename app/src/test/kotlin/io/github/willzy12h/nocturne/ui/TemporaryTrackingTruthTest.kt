@@ -3,6 +3,7 @@ package io.github.willzy12h.nocturne.ui
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties
 import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.link.DemoBedJet
 import io.github.willzy12h.nocturne.core.night.ChangeKind
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.night.PendingChange
@@ -22,7 +23,11 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TemporaryTrackingTruthTest {
-    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f) { fixture, description -> runBlocking {
+    // The ordinary Demo ticker drifts by 0.5 °C per tick, even at a fixed wall clock.
+    // Drive the same simulator by hand so cancelling can assert equality of the entire report.
+    private fun fixtureTime(): java.time.ZonedDateTime = ui.graph.now()
+    private val ui = LargeTextActivityFixture(FixtureLook.MIDNIGHT, widthDp = 411, fontScale = 1f,
+        linkOverride = DemoBedJet(now = ::fixtureTime)) { fixture, description -> runBlocking {
         fixture.graph.actions.confirmMs = 20
         fixture.graph.actions.freshStatusMs = 20
         assertEquals(OutcomeKind.CONFIRMED, fixture.graph.actions.execute(
@@ -49,6 +54,7 @@ class TemporaryTrackingTruthTest {
     private fun checkChoice(becomeUnknownWhileOpen: Boolean = false) {
         val identity = ui.graph.repository.activeNight.value!!.identity
         val physical = ui.graph.link.status.value
+        val receipt = requireNotNull(ui.graph.link.latestSourcedStatus())
         ui.quick(ui.graph.repository.settings.value.extendWarm).performClick()
         val inDialog = hasAnyAncestor(isDialog())
         val selectedChoice = SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
@@ -71,6 +77,7 @@ class TemporaryTrackingTruthTest {
         assertEquals(identity, ui.graph.repository.activeNight.value?.identity)
         assertEquals(beforeCancel, ui.graph.repository.activeNight.value)
         assertEquals(physical, ui.graph.link.status.value)
+        assertSame(receipt, ui.graph.link.latestSourcedStatus())
     }
 
     @Test fun unknownTemporaryChoiceDoesNotClaimARunningWake() {
@@ -90,6 +97,7 @@ class TemporaryTrackingTruthTest {
     @Test fun theTemporaryAlternativeNamesStopNightAndStillRequiresItsGuardedConfirmation() {
         val before = ui.graph.repository.activeNight.value
         val physical = ui.graph.link.status.value
+        val receipt = requireNotNull(ui.graph.link.latestSourcedStatus())
         ui.quick(ui.graph.repository.settings.value.extendWarm).performClick()
         val inDialog = hasAnyAncestor(isDialog())
         val selectedChoice = SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
@@ -109,5 +117,6 @@ class TemporaryTrackingTruthTest {
             .performClick()
         assertEquals(before, ui.graph.repository.activeNight.value)
         assertEquals(physical, ui.graph.link.status.value)
+        assertSame(receipt, ui.graph.link.latestSourcedStatus())
     }
 }

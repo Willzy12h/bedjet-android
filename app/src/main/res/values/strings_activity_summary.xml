@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daily_activity">Activity in the last 24 hours</string>
+    <string name="daily_private">Local counts only. They stay out of diagnostics exports.</string>
+    <string name="daily_all">All</string>
+    <string name="daily_foreground">Foreground</string>
+    <string name="daily_background">Background</string>
+    <string name="daily_visibility">Background means no Nocturne screen was visible, even during a night.</string>
+    <string name="daily_earlier">Older counts without a visibility record appear only in All.</string>
+    <string name="daily_title">Last 24 hours</string>
+    <string name="daily_widgets">Widget updates</string>
+    <string name="daily_idle_help">Each widget counts separately. Idle means no tracked night and no live status request.</string>
+    <string name="daily_show">Show update reasons</string>
+    <string name="daily_hide">Hide update reasons</string>
+    <string name="daily_initial">First update</string>
+    <string name="daily_action">Action feedback</string>
+    <string name="daily_clock">System change</string>
+    <string name="daily_plan">Night or schedule</string>
+    <string name="daily_status">Status or controls</string>
+    <string name="daily_readout">Time or room temperature</string>
+    <string name="daily_link">Connection state</string>
+    <string name="daily_design">Settings or layout</string>
+    <string name="daily_reasons_note">One reason per update. Skips and errors below are counted separately.</string>
+    <string name="daily_filtered">Duplicate requests skipped</string>
+    <string name="daily_spared">Unchanged tiles skipped</string>
+    <string name="daily_missed">Update errors</string>
+    <string name="daily_checks">Shared widget checks</string>
+    <string name="daily_bluetooth">Bluetooth across the app</string>
+    <string name="daily_ready">Connections made</string>
+    <string name="daily_reconnected">Restored after a drop</string>
+    <string name="daily_failed">Failed attempts</string>
+    <string name="daily_retries">Retries included above</string>
+    <string name="daily_radio_help">Attempts are grouped by when they started. Reusing a link adds nothing. Retries can succeed or fail.</string>
+    <string name="daily_scope">No extra polling. A restart may lose recent counts. Battery use is not measured.</string>
+    <string name="daily_unavailable">Activity counts are unavailable. Try refreshing.</string>
+    <string name="daily_clear">Clear this summary</string>
+    <string name="daily_confirm_note">Clear all three views? Totals in Widget updates are kept.</string>
+    <string name="daily_confirm">Confirm clear</string>
+    <string name="daily_refresh">Refresh</string>
+</resources>

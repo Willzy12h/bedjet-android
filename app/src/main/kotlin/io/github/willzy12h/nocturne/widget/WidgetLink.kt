@@ -7,7 +7,6 @@ import androidx.core.content.edit
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.updateAll
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.night.CommandRequest
@@ -69,7 +68,7 @@ object WidgetLinkRules {
         return facts.copy(misses = misses, lastMissMs = nowMs, sleeping = facts.sleeping || misses >= SLEEP_AFTER_MISSES)
     }
 
-    /** Opening Nocturne wakes the widget: the app connects by itself, and background reads start again. */
+    /** Opening Nocturne wakes the widget. The app can supply its own connection. */
     fun opened(facts: WidgetLinkFacts) = facts.copy(sleeping = false, misses = 0, lastMissMs = 0)
 
     /** The background read runs only once Nocturne has connected and while the widget is not asleep. */
@@ -110,7 +109,7 @@ object WidgetLink {
     private const val READ_WRITE_MS = 60_000L
 
     private val _changes = MutableStateFlow(0)
-    /** Bumped on every change, so the widgets redraw. */
+    /** Signals a new link snapshot. The updater compares what the widgets actually show. */
     val changes: StateFlow<Int> = _changes
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -131,9 +130,8 @@ object WidgetLink {
                 .putLong(KEY_CONNECTING, after.connectingUntilMs).putLong(KEY_FAILED, after.failedAtMs)
                 .putLong(KEY_PRESENCE, after.presenceReadMs)
         }
-        // Every stored change redraws. The look also depends on the time ("Connecting…" runs out), so comparing
-        // looks would miss clearing an expired try and leave a stale "Looking…" drawn. Writes are rare: the read
-        // time is stored at most once a minute.
+        // Always tell the updater. Comparing looks here would miss the end of a timed-out connection.
+        // The updater compares against its last published frame, not two snapshots of the current time.
         _changes.value++
         return true
     }
@@ -153,7 +151,7 @@ object WidgetLink {
 
     internal fun recordMiss(context: Context, nowMs: Long) { update(context) { WidgetLinkRules.missed(it, nowMs) } }
 
-    /** Nocturne opened: background reads resume and the widget wakes. */
+    /** Opening the app clears the back-off but never opts someone into background checks. */
     fun opened(context: Context) {
         update(context) { WidgetLinkRules.opened(it) }
         WidgetRefresh.sync(context)
@@ -189,10 +187,6 @@ object WidgetLink {
     internal fun clearBackoff(context: Context) { update(context) { it.copy(misses = 0, lastMissMs = 0) } }
 }
 
-/**
- * A grey widget button: one short try to reach the BedJet, through the command owner. It sends nothing; once the
- * BedJet answers the buttons light up and the next tap sends as normal.
- */
 /**
  * A grey tap. A header or Reconnect tap carries no action and only reconnects. A grey preset or Start carries its
  * captured request: once the BedJet answers, that request goes to the command owner as an awake tap would, so a tap
@@ -261,6 +255,8 @@ object WidgetReconnect {
     /** Whether the chosen BedJet reported in this process within [FRESH_READ_MS]. */
     private fun freshlyRead(context: Context): Boolean {
         val graph = context.graph
+        val target = graph.repository.settings.value.deviceId() ?: return false
+        if (graph.link.latestSourcedStatus()?.isFrom(target) == false) return false
         val at = graph.statusReadAt.value ?: return false
         val age = java.time.Duration.between(at, graph.now()).toMillis()
         return age in 0..FRESH_READ_MS
@@ -279,7 +275,6 @@ object WidgetReconnect {
     }
 
     suspend fun redraw(context: Context) {
-        runCatching { QuickControlsWidget().updateAll(context) }
-        runCatching { SingleActionWidget().updateAll(context) }
+        context.graph.widgetPush.send(automatic = false)
     }
 }

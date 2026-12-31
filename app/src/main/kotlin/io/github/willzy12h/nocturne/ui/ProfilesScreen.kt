@@ -153,19 +153,22 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
             .semantics { heading() }, style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp), color = tokens.ink)
         val onImport = { importer.launch(arrayOf("application/json", "*/*")) }
         if (LocalConfiguration.current.screenWidthDp >= 345 && LocalDensity.current.fontScale <= 1.15f) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onOpenSchedule, Modifier.weight(1.45f).testTag("profiles-weekly-schedule"),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+            val textStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().padding(horizontal = LakeControls.inset, vertical = LakeControls.gutter),
+                horizontalArrangement = Arrangement.spacedBy(LakeControls.gutter), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onOpenSchedule, Modifier.weight(1.8f).testTag("profiles-weekly-schedule"),
+                    shape = LakeControls.outline, contentPadding = LakeControls.padding) {
                     Text(stringResource(R.string.weekly_schedule), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        style = MaterialTheme.typography.titleSmall)
+                        style = textStyle)
                 }
-                TextButton(onImport, Modifier.weight(1f).testTag("profiles-import"), enabled = !settings.demoMode && !importApplying) {
-                    Text(stringResource(R.string.parity_import), style = MaterialTheme.typography.titleSmall)
+                TextButton(onImport, Modifier.weight(1f).testTag("profiles-import"), enabled = !settings.demoMode && !importApplying,
+                    contentPadding = LakeControls.padding) {
+                    Text(stringResource(R.string.parity_import), style = textStyle)
                 }
-                TextButton({ adding = true }, Modifier.weight(1f).testTag("profiles-new")
-                    .semantics { contentDescription = context.getString(R.string.profiles_new) }) {
-                    Text(stringResource(R.string.parity_new), color = tokens.readableText(tokens.accent, tokens.ground))
+                OutlinedButton({ adding = true }, Modifier.weight(1f).testTag("profiles-new")
+                    .semantics { contentDescription = context.getString(R.string.profiles_new) },
+                    shape = LakeControls.outline, contentPadding = LakeControls.padding) {
+                    Text(stringResource(R.string.parity_new), color = tokens.readableText(tokens.accent, tokens.ground), style = textStyle)
                 }
             }
         } else {
@@ -319,7 +322,7 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(weeklyProfileUsage(schedule, profile.id), color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
                         Text(times, Modifier.semantics { contentDescription = "$times. $wakeText" },
-                            color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                            color = tokens.ink, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
                     }
                     model.previewPlan(profile).getOrNull()?.let {
                         Column(Modifier.testTag("profile-timeline-${profile.id}")
@@ -331,8 +334,9 @@ fun ProfilesScreen(model: AppViewModel, modifier: Modifier, onEdit: (Profile) ->
                         if (upcoming != profile.id) OutlinedButton({
                             if (reorder.dragging == null) model.updateSettings { it.chooseTonight(profile.id, nextWindow) }
                         }, Modifier.weight(1f).testTag("profile-use-${profile.id}"),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp)) {
-                            Text(stringResource(if (active == null) R.string.profiles_use_tonight else R.string.bedside_use_next_night))
+                            shape = LakeControls.outline, contentPadding = LakeControls.padding) {
+                            Text(stringResource(if (active == null) R.string.profiles_use_tonight else R.string.bedside_use_next_night),
+                                style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                         TextButton({ if (reorder.dragging == null) onEdit(profile) },
                             Modifier.weight(1f).testTag("profile-edit-${profile.id}")) {

@@ -81,4 +81,31 @@ class WidgetUpdateCadenceTest : io.github.willzy12h.nocturne.platform.PlatformGr
             assertEquals("Clearing the night cancels its future phase observations", afterClear, phases.size)
         } finally { observer.cancelAndJoin() }
     }
+
+    @Test fun sameMinuteObservationsDoNotRedrawUnchangedControlsEveryFewSeconds() = runTest {
+        val app = RuntimeEnvironment.getApplication() as App
+        val graph = fresh { Graph(app, DemoBedJet()) }
+        ReflectionHelpers.setField(app, "graph", graph)
+        graph.clock = object : Clock() {
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId): Clock = this
+            override fun instant(): Instant = Instant.parse("2026-10-26T12:00:00Z").plusMillis(testScheduler.currentTime)
+        }
+        val repo = graph.repository
+        repo.updateSettings { it.copy(demoMode = true) }
+        var redraws = 0
+        val observer = launch { WidgetUpdater.observeUpdates(app) { redraws++ } }
+        try {
+            advanceTimeBy(600); runCurrent()
+            val initial = redraws
+            repeat(60) {
+                graph.statusReadAt.value = graph.now()
+                repo.recordDeviceObservation(io.github.willzy12h.nocturne.platform.DeviceObservation(
+                    "demo", "BEDJET-DEMO", "STANDBY", false, graph.now().toString()))
+                advanceTimeBy(3_000); runCurrent()
+            }
+            println("Stationary readings, 60 in three minutes, redraws after initial frame = ${redraws-initial}")
+            assertEquals(3, redraws - initial)
+        } finally { observer.cancelAndJoin() }
+    }
 }

@@ -3,10 +3,7 @@ package io.github.willzy12h.nocturne.platform
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.glance.appwidget.updateAll
 import io.github.willzy12h.nocturne.graph
-import io.github.willzy12h.nocturne.widget.QuickControlsWidget
-import io.github.willzy12h.nocturne.widget.SingleActionWidget
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -27,8 +24,8 @@ class PlatformClockReceiver:BroadcastReceiver() {
                 BedtimeReminders.sync(context.graph)
                 // A burst of these broadcasts shares one widget redraw rather than redrawing once each.
                 context.graph.widgetRedraws.run {
-                    QuickControlsWidget().updateAll(context)
-                    SingleActionWidget().updateAll(context)
+                    // A repeated alarm broadcast need not update the launcher if the displayed plan is unchanged.
+                    context.graph.widgetPush.send(force = intent.action != android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
                 }
             }} finally {pending.finish()}
         }

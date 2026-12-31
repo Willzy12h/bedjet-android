@@ -23,6 +23,13 @@ class EditorDraftRulesTest {
     @get:Rule val rules = ui.rules
     private lateinit var draft: Profile
 
+    // Changing the host content or a slider value can leave a snapshot and a layout request on
+    // different queues in Robolectric. Render those frames before asking Compose to verify idleness.
+    private fun settleDraft() {
+        ui.renderPendingFrames()
+        ui.compose.waitForIdle()
+    }
+
     private fun show(profile: Profile) {
         draft = profile
         ui.compose.runOnUiThread { ui.compose.activity.setContent {
@@ -30,7 +37,7 @@ class EditorDraftRulesTest {
                 ProfileEditor(ui.model, profile, onDone = {}, onDraftChange = { draft = it })
             }
         } }
-        ui.compose.waitForIdle()
+        settleDraft()
     }
     private fun choose(label: String) {
         if (label in listOf("Steady", "Ease down", "Quiet middle") && ui.compose.onAllNodesWithTag("editor-middle-sheet").fetchSemanticsNodes().isEmpty())
@@ -41,7 +48,7 @@ class EditorDraftRulesTest {
     private fun progress(label: String, value: Float) {
         ui.compose.onNode(hasContentDescription(label)).performScrollTo()
             .performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
-        ui.compose.waitForIdle()
+        settleDraft()
     }
 
     @Test fun fanShapeChoicesUpdateDraftWithoutChangingTemperatureShape() {
@@ -112,8 +119,9 @@ class EditorDraftRulesTest {
             SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress), useUnmergedTree = true)
         thumbs.assertCountEquals(2)
         thumbs[1].performSemanticsAction(SemanticsActions.SetProgress) { it(80f) }
+        settleDraft()
         thumbs[0].performSemanticsAction(SemanticsActions.SetProgress) { it(60f) }
-        ui.compose.waitForIdle()
+        settleDraft()
         assertEquals(60, draft.limits.minFan)
         assertEquals(80, draft.limits.maxFan)
         val q = draft.middle.quietFan!!

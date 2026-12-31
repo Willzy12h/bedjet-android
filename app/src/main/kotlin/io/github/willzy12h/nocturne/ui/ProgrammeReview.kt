@@ -1,5 +1,8 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
@@ -14,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.willzy12h.nocturne.R
@@ -39,11 +43,15 @@ internal data class VisibleProgramme(val profile: String, val target: String?, v
     }
 }
 
+// Leave ink-to-edge space even when no change is being animated. This keeps inline
+// times, their neighbours and the source action fixed through the entire transition.
+private fun Modifier.wakeTimePadding(): Modifier = padding(horizontal = 6.dp, vertical = 1.dp)
+
 @Composable
 internal fun ReviewHeader(plan: Plan, profile: String, night: ActiveNight?, settings: Settings,
     evidence: TonightRunningEvidence, status: String?, source: String, startLabel: String, startEnabled: Boolean,
     start: () -> Unit, end: () -> Unit,
-    cancel: (() -> Unit)?, pendingOff: (() -> Unit)?, sourceDetails: (() -> Unit)? = null) {
+    cancel: (() -> Unit)?, pendingOff: (() -> Unit)?, newNight: Boolean, sourceDetails: (() -> Unit)? = null) {
     val tokens = paletteTokens
     val current = evidence.stepIndex.takeIf { evidence.confirmedPlan == plan }
     val idle = night == null
@@ -51,30 +59,66 @@ internal fun ReviewHeader(plan: Plan, profile: String, night: ActiveNight?, sett
     val entry = index?.let { plan.steps.getOrNull(it) }
     val wake = plan.airflowWake()
     val next = index?.let(plan::nextOutputIndex)?.let { plan.steps[it] }
-    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).testTag("tonight-summary"),
+    val quiet = !idle && current != null && entry != null && !entry.step.mode.usesFan && entry.restorePercent == null
+    val compactWidth = LocalConfiguration.current.screenWidthDp < 390
+    val slim = compactWidth || LocalDensity.current.fontScale > 1.05f
+    val sameFinish = wake.toInstant() == plan.end.toInstant()
+    Row(Modifier.fillMaxWidth().heightIn(min = if (slim) 70.dp else 64.dp).testTag("tonight-summary"),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         val detailLabel = stringResource(R.string.wake_details)
         Box(Modifier.weight(1f)) {
             Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
                 Text(profile, Modifier.semantics { heading() }.testTag("tonight-profile-name"),
-                    color = tokens.ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleLarge)
-                Row(Modifier.heightIn(min = 25.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.review_wake), color = tokens.ink2, style = MaterialTheme.typography.labelMedium)
-                    Text(Format.clock(wake), Modifier.testTag("tonight-hero-wake")
-                        .timeHighlight(plan.wake, Format.clock(wake), profile),
-                        style = MaterialTheme.typography.labelLarge, color = tokens.ink)
-                    Text(stringResource(R.string.review_off, Format.clock(plan.end)), Modifier.testTag("tonight-hero-off")
-                        .timeHighlight(plan.wake, Format.clock(plan.end), profile),
-                        style = MaterialTheme.typography.labelMedium, color = tokens.ink2)
+                    color = tokens.ink, fontWeight = FontWeight.Bold, maxLines = if (slim) 3 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = if (slim) 17.sp else 19.sp, lineHeight = if (slim) 20.sp else 22.sp))
+                val numerals = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+                val small = MaterialTheme.typography.labelMedium
+                val wakeLabel = stringResource(when {
+                    newNight && sameFinish -> R.string.review_new_wake_end
+                    newNight -> R.string.review_new_wake
+                    sameFinish -> R.string.review_wake_end
+                    else -> R.string.review_wake
+                }).trim()
+                // Give Off the same wrapping point before and after a Resume offer. Reserve the
+                // label difference after the wake time, keeping each label next to its own value.
+                val reserve = if (sameFinish || newNight) 0.dp else {
+                    val measurer = rememberTextMeasurer()
+                    val longer = stringResource(R.string.review_new_wake)
+                    with(LocalDensity.current) {
+                        (measurer.measure(longer, small).size.width -
+                            measurer.measure(wakeLabel, small).size.width).coerceAtLeast(0).toDp()
+                    }
+                }
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(Modifier.heightIn(min = 25.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.padding(end = reserve), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (sameFinish) 4.dp else 2.dp)) {
+                        Text(wakeLabel,
+                            modifier = if (newNight) Modifier.testTag("tonight-new-wake") else Modifier,
+                            color = tokens.ink2, style = small)
+                        Text(Format.clock(wake), Modifier.testTag("tonight-hero-wake")
+                            .timeHighlight(plan.wake, Format.clock(wake), profile).wakeTimePadding(),
+                            style = numerals, color = tokens.ink)
+                    }
+                    if (!sameFinish) Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.heightIn(min = 22.dp)) {
+                        Text(stringResource(R.string.stage_off), style = small, color = tokens.ink2)
+                        Text(Format.clock(plan.end), Modifier.testTag("tonight-hero-off")
+                            .timeHighlight(plan.wake, Format.clock(plan.end), profile).wakeTimePadding(),
+                            style = small.copy(fontFeatureSettings = "tnum"), color = tokens.ink2)
+                    }
                 }
             }
             if (sourceDetails != null) Box(Modifier.matchParentSize().testTag("tonight-wake-source")
                 .nocturneFocusRing().clickable(role = Role.Button, onClickLabel = detailLabel, onClick = sourceDetails)
                 .semantics { contentDescription = detailLabel; stateDescription = source })
         }
-        val primary = Modifier.width(125.dp).heightIn(min = 56.dp)
+        val primary = Modifier.padding(vertical = LakeControls.gutter)
+            .width(116.dp).heightIn(min = LakeControls.target)
             .motionHighlight(idle, tokens.ink, RoundedCornerShape(50), foreground = true)
         val padding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
         if (idle) NocturneButton(enabled = startEnabled, modifier = primary.testTag("tonight-start"), contentPadding = padding,
@@ -115,11 +159,13 @@ internal fun ReviewHeader(plan: Plan, profile: String, night: ActiveNight?, sett
                 if (index != null && entry != null) Text(stringResource(R.string.review_step, plan.firstStageNumber + index),
                     Modifier.testTag("tonight-hero-step"), style = MaterialTheme.typography.labelMedium, color = tokens.ink)
             }
-            if (entry != null) Text(outputSummary(entry, settings.fahrenheit), Modifier.testTag("home-run-status"),
+            if (entry != null) Text(if (quiet) stringResource(R.string.review_air_off) else outputSummary(entry, settings.fahrenheit),
+                Modifier.testTag("home-run-status"),
                 maxLines = 1, style = MaterialTheme.typography.labelMedium, color = tokens.ink)
         }
         val hint = when {
-            next != null -> stringResource(R.string.review_next, Format.clock(next.startsAt), outputSummary(next, settings.fahrenheit))
+            next != null -> stringResource(if (quiet && next.step.mode.usesFan && next.restorePercent == null)
+                R.string.review_next_air else R.string.review_next, Format.clock(next.startsAt), outputSummary(next, settings.fahrenheit))
             entry != null -> stringResource(R.string.studio_off_at, Format.clock(plan.end))
             else -> source
         }
@@ -139,15 +185,16 @@ private fun outputSummary(entry: PlannedStep, fahrenheit: Boolean): String =
 
 @Composable
 internal fun ProgrammeTools(model: AppViewModel, plan: Plan, night: ActiveNight?, enabled: Boolean,
-    setTonight: () -> Unit, pickWake: (() -> Unit)?, planned: Boolean) {
-    val padding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+    setTonight: () -> Unit, pickWake: (() -> Unit)?, planned: Boolean, @androidx.annotation.StringRes wakeLabel: Int) {
+    val padding = LakeControls.padding
+    val pairedStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(LakeControls.gutter),
         verticalAlignment = Alignment.CenterVertically) {
-        if (night == null) NocturneOutlinedButton(modifier = Modifier.weight(1.1f).testTag("tonight-change"),
+        if (night == null) NocturneOutlinedButton(modifier = Modifier.weight(1f).testTag("tonight-change"), shape = LakeControls.outline,
             onClick = setTonight, enabled = enabled, contentPadding = padding) {
-            Text(stringResource(R.string.review_set))
+            Text(stringResource(R.string.review_set), style = pairedStyle)
         } else TemporaryChangeAction(model, modifier = Modifier.weight(1.1f))
-        val wake = stringResource(R.string.motion_clock, Format.clock(plan.airflowWake()))
+        val wake = stringResource(wakeLabel, Format.clock(plan.airflowWake()))
         if (pickWake == null) Box(Modifier.weight(1f).heightIn(min = 48.dp).testTag("tonight-fixed-wake"),
             contentAlignment = Alignment.Center) {
             if (planned) Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -155,12 +202,13 @@ internal fun ProgrammeTools(model: AppViewModel, plan: Plan, night: ActiveNight?
                 Text(Format.clock(plan.airflowWake()), color = paletteTokens.ink)
             } else Text(wake, color = paletteTokens.ink2)
         } else NocturneOutlinedButton(modifier = Modifier.weight(1f).testTag("tonight-fixed-wake"),
-            onClick = pickWake, enabled = enabled, contentPadding = padding) {
+            onClick = pickWake, enabled = enabled, shape = LakeControls.outline, contentPadding = padding) {
             androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_nc_alarm), null,
                 Modifier.size(18.dp), tint = paletteTokens.readableText(paletteTokens.accent, paletteTokens.surface))
             Spacer(Modifier.width(5.dp))
             val label = if (planned) stringResource(R.string.parity_wake, Format.clock(plan.airflowWake())) else wake
-            Text(label, Modifier.timeHighlight(plan.wake, label))
+            Text(label, Modifier.timeHighlight(plan.wake, label).wakeTimePadding(), style = pairedStyle,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import android.content.Context
 import io.github.willzy12h.nocturne.ble.AndroidBedJetLink
 import io.github.willzy12h.nocturne.core.link.BedJetController
@@ -28,11 +30,31 @@ class App : Application() {
     lateinit var graph: Graph
         private set
 
+    // Count visible windows, including setup and widget confirmation. No polling, lifecycle timer
+    // or retained activities. Overlapping screens keep the app in the foreground until both leave.
+    @Volatile private var started = 0
+    internal val visible get() = started > 0
+
+    private val screens = object : ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) { started++ }
+        override fun onActivityStopped(activity: Activity) {
+            if (started == 0) return
+            started--
+            if (!visible && !activity.isChangingConfigurations) graph.activityMeter.checkpoint(leaving = true)
+        }
+        override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+    }
+
     override fun onCreate() {
         super.onCreate()
         io.github.willzy12h.nocturne.data.CrashLog.install(filesDir, BuildConfig.VERSION_NAME)
         io.github.willzy12h.nocturne.ui.Format.followPhoneClock(this)
         graph = Graph(this)
+        registerActivityLifecycleCallbacks(screens)
         Notifications.createChannels(this)
         graph.startRuntime()
     }
@@ -56,6 +78,8 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
 
     val bugTrace = io.github.willzy12h.nocturne.core.store.BugTrace(android.os.SystemClock::elapsedRealtime)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val activityMeter = io.github.willzy12h.nocturne.diagnostics.ActivityMeter(context, scope,
+        isVisible = { (context.applicationContext as? App)?.visible == true })
     private var traceExpiry: Job? = null
 
     fun startBugTrace() {
@@ -121,7 +145,8 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
     val repairs = io.github.willzy12h.nocturne.platform.Coalescer()
     val alarmChanges = io.github.willzy12h.nocturne.platform.Coalescer()
     val widgetRedraws = io.github.willzy12h.nocturne.platform.Coalescer()
-    /** When the chosen BedJet last reported in this process, for the widgets' "Read 2 min ago". */
+    internal val widgetPush = io.github.willzy12h.nocturne.widget.WidgetPush(context)
+    /** When the chosen BedJet last reported in this process, for the widget’s dated reading. */
     val statusReadAt = MutableStateFlow<ZonedDateTime?>(null)
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -131,6 +156,9 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
         // night that hasn't been read yet. The load is a few small files, so the wait is short.
         if (!runBlocking(Dispatchers.IO) { repository.migrateLegacyDemoSelection() }) return
         platform.start()
+        // A waiting widget tap belonged to the previous process. A cold start must neither replay it
+        // nor keep showing a connection attempt that cannot finish here.
+        runCatching { io.github.willzy12h.nocturne.widget.WidgetLink.stopConnecting(context) }
         // A force stop since the last start leaves the widget asleep until Nocturne is opened.
         runCatching { io.github.willzy12h.nocturne.widget.WidgetLink.checkForceStop(context) }
         WidgetUpdater.start(context)
@@ -150,6 +178,7 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
         }
         scope.launch {
             repository.settings.map { it.deviceId() }.distinctUntilChanged().flatMapLatest { target ->
+                statusReadAt.value = null // The previous BedJet’s timestamp cannot wake this one.
                 link.sourcedStatus.map { target to it }
             }.collect { (target, report) ->
                 // A report from a session still on the previous BedJet says nothing about the chosen one.

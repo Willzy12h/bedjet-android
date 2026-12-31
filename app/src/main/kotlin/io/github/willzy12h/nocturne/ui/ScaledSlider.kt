@@ -138,7 +138,7 @@ internal class SliderStop {
 private val SLIDER_THUMB = 26.dp
 private val SLIDER_TRACK = 10.dp
 
-/** The thumb's light ring: the palette's ink on dark grounds, white on Overcast. */
+/** The thumb's light ring: the palette's ink on dark grounds, white on Lake Mist. */
 @Composable
 private fun thumbRing() = if (paletteTokens.dark) paletteTokens.ink else Color.White
 
@@ -290,7 +290,7 @@ internal fun NocturneRangeSlider(
 internal fun sliderColors(role: Color): SliderColors {
     val tokens = paletteTokens
     val colour = tokens.visible(role)
-    // Overcast's light track needs a stronger tint to stay visible against its pale surfaces.
+    // Lake Mist's light track needs a stronger tint to stay visible against its pale surfaces.
     val tint = if (tokens.dark) .22f else .3f
     return SliderDefaults.colors(
         thumbColor = colour, activeTrackColor = colour, inactiveTrackColor = colour.copy(alpha = tint),

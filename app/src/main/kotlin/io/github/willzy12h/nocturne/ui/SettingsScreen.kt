@@ -234,25 +234,22 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
         return
     }
     var settingsViewportHeight by remember { mutableIntStateOf(0) }
-    Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(modifier.fillMaxSize().onSizeChanged { settingsViewportHeight = it.height }.verticalScroll(settingsScroll).padding(horizontal = LakeControls.inset, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (page == "home") 14.dp else 12.dp)) {
         if (page == "home") {
             Text(stringResource(R.string.settings_title), color = paletteTokens.ink, style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp),
                 modifier = Modifier.semantics { heading() })
             SettingsHome(model) { if (it == "setup") model.openSetupChecklist() else enter(it) }
         } else Column {
             AccentLink("‹ " + stringResource(returnLabel), ::back, Modifier.testTag("settings-back"), fontSize = 15.sp)
-            Text(stringResource(pageTitle(page)), color = paletteTokens.ink, style = MaterialTheme.typography.headlineLarge,
+            Text(stringResource(pageTitle(page)), color = paletteTokens.ink,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 28.sp),
                 modifier = Modifier.semantics { heading() })
         }
         if (page == "night") SettingsCard(spacing = 4) {
-            Text(stringResource(R.string.lake_wake_group), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.lake_wake_help), color = paletteTokens.ink2, style = MaterialTheme.typography.bodySmall)
-            TextButton({ follow("wake-protection") }, Modifier.heightIn(min = 48.dp).testTag("lake-guard-settings")) {
-                Text(stringResource(R.string.wake_protection))
-            }
-            TextButton({ follow("notifications") }, Modifier.heightIn(min = 48.dp).testTag("lake-alert-settings")) {
-                Text(stringResource(R.string.lake_alert_actions))
-            }
+            WakeSettingLink(stringResource(R.string.wake_protection), "lake-guard-settings") { follow("wake-protection") }
+            WakeSettingLink(stringResource(R.string.lake_alert_actions), "lake-alert-settings") { follow("notifications") }
         }
         if (page == "wake-protection") WakeProtectionSettings(model, settings)
         if (page == "permissions") OutlinedButton(onClick = model::openSetupChecklist, modifier = Modifier.testTag("open-setup-checklist")) {
@@ -554,6 +551,9 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
         }
 
         if (page == "about") Group(stringResource(R.string.settings_diagnostics_title)) {
+            ActivitySummaryButton()
+            Text(stringResource(R.string.daily_private), style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider(color = paletteTokens.hairline)
             DiagnosticsExport(model)
             BugTraceControls(model)
         }
@@ -718,17 +718,19 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
     )
     val configuration = LocalConfiguration.current
     val compactRows = configuration.screenWidthDp <= 360 && configuration.fontScale >= 1.5f
-    val shape = RoundedCornerShape(18.dp)
+    val shape = LakeControls.panel
     groups.forEach { (title, destinations) ->
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(stringResource(title), color = tokens.readableText(tokens.accent, tokens.ground),
                 style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             Column(Modifier.fillMaxWidth().clip(shape).lakeSurface().border(1.dp, tokens.outline, shape)) {
                 destinations.forEachIndexed { index, destination ->
-                    if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = tokens.hairline)
+                    if (index > 0) HorizontalDivider(Modifier.padding(
+                        start = if (compactRows) LakeControls.inset else LakeControls.inset + 34.dp,
+                        end = LakeControls.inset), color = tokens.hairline)
                     Row(Modifier.fillMaxWidth().testTag("settings-page-${destination.id}").nocturneFocusRing(inside = true)
                         .clickable(role = Role.Button) { open(destination.id) }
-                        .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 7.dp),
+                        .heightIn(min = 60.dp).padding(horizontal = LakeControls.inset, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (!compactRows) Box(Modifier.size(22.dp).testTag("settings-icon-${destination.id}"),
                             contentAlignment = Alignment.Center) {
@@ -736,8 +738,10 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
                                 tint = tokens.visible(destination.iconColor ?: tokens.accent, tokens.surface.compositeOver(tokens.ground)))
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(destination.label, color = tokens.ink, style = MaterialTheme.typography.labelLarge)
-                            Text(destination.subtitle, color = tokens.ink2, style = MaterialTheme.typography.bodyMedium)
+                            Text(destination.label, color = tokens.ink,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                            Text(destination.subtitle, color = tokens.ink2,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal))
                         }
                         Icon(painterResource(R.drawable.ic_nc_chevron_next), null, Modifier.size(16.dp)
                             .testTag("settings-chevron-${destination.id}"), tint = tokens.ink2)
@@ -759,7 +763,8 @@ private fun themeName(mode: ThemeMode) = when (mode) {
 @Composable
 private fun Group(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = paletteTokens.ink)
+        Text(title, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+            color = paletteTokens.readableText(paletteTokens.accent, paletteTokens.ground))
         SettingsCard(content = content)
     }
 }
@@ -768,10 +773,22 @@ private fun Group(title: String, modifier: Modifier = Modifier, content: @Compos
 @Composable
 private fun SettingsCard(spacing: Int = 12, content: @Composable () -> Unit) {
     val tokens = paletteTokens
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tokens.surface)
-        .then(tokens.edge?.let { Modifier.border(1.dp, it, RoundedCornerShape(18.dp)) } ?: Modifier)
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(spacing.dp)) {
+    Column(Modifier.fillMaxWidth().clip(LakeControls.panel).lakeSurface()
+        .border(1.dp, tokens.outline, LakeControls.panel)
+        .padding(horizontal = LakeControls.inset, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(spacing.dp)) {
         ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(color = tokens.ink2)) { content() }
+    }
+}
+
+@Composable
+private fun WakeSettingLink(title: String, tag: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag(tag).nocturneFocusRing(inside = true)
+        .clickable(role = Role.Button, onClick = open).heightIn(min = LakeControls.target)
+        .padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), color = paletteTokens.ink,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+        Icon(painterResource(R.drawable.ic_nc_chevron_next), null, Modifier.size(16.dp), tint = paletteTokens.ink2)
     }
 }
 

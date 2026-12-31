@@ -71,12 +71,32 @@ class MotionProgrammeTest {
         }
     }
 
+    @Test fun returningTheSliderToItsOriginalValueRemovesOnlyTheTemporaryMarker() {
+        val saved = repo.profiles.value
+        tap("stage-select-3")
+        val original = progress("stage-slider-3").toInt()
+        val slots = fixed()
+        set("stage-slider-3", if (original == 60) 55 else 60)
+        ui.waitUntil { repo.settings.value.tonightStageFans != null && !ui.model.busy.value }
+        tag("programme-changes").assertTextEquals(ui.s(R.string.lake_this_run))
+        set("stage-slider-3", original)
+        ui.waitUntil { repo.settings.value.tonightStageFans == null && !ui.model.busy.value }
+        tag("programme-changes").assertDoesNotExist()
+        tag("stage-select-3").assertIsSelected()
+        assertEquals(slots, fixed())
+        assertEquals(saved, repo.profiles.value)
+    }
+
     @Test fun undoRestoresTheLastEditedValueAndResetRequiresASeparateDecision() {
         val saved = repo.profiles.value
         tap("stage-select-3")
         val bounds = fixed()
+        tag("programme-changes").assertDoesNotExist()
         set("stage-temp-3", 49)
         ui.waitUntil { repo.settings.value.tonightStageFans?.temperatures?.get(2) == 49 }
+        tag("programme-changes").assertTextEquals(ui.s(R.string.lake_this_run)).assertHasClickAction()
+        assertEquals(bounds, fixed())
+        ui.capture("tonight-only")
         set("stage-slider-3", 60)
         ui.waitUntil { repo.settings.value.tonightStageFans?.values?.get(2) == 60 }
         set("stage-slider-3", 0)
@@ -105,6 +125,8 @@ class MotionProgrammeTest {
         tap("stage-reset")
         tap("stage-reset-confirm")
         ui.waitUntil { repo.settings.value.tonightStageFans == null }
+        tag("programme-changes").assertDoesNotExist()
+        assertEquals(bounds, fixed())
         assertEquals(saved, repo.profiles.value)
         assertNull(repo.activeNight.value)
         assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
@@ -119,7 +141,9 @@ class MotionProgrammeTest {
         val before = fixed()
         val wake = ui.graph.now().plusDays(1).withHour(7).withMinute(45)
         c.runOnUiThread { ui.model.setTonightWake(wake) }
-        ui.waitUntil { !ui.model.busy.value && c.onAllNodesWithTag("programme-changes").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil { !ui.model.busy.value && c.onAllNodes(hasTestTag("tonight-hero-wake") and
+            hasText("07:45", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        tag("programme-changes").assertTextEquals(ui.s(R.string.lake_this_run))
         ui.renderPendingFrames()
         assertEquals(before, fixed())
         tag("tonight-hero-wake").assertTextContains("07:45", substring = true)
@@ -176,11 +200,13 @@ class MotionProgrammeTest {
         set("stage-slider-3", 0)
         ui.waitUntil { ui.model.activePlan()?.steps?.getOrNull(2)?.fanPercent == 0 && !ui.model.busy.value }
         tag("stage-skip-3").assertIsEnabled().assertTextContains("40%", substring = true)
+        tag("programme-changes").assertTextEquals(ui.s(R.string.lake_this_run))
         ui.capture("running-skip")
         tap("tonight-detail-toggle")
         tap("stage-reset")
         tap("stage-reset-confirm")
         ui.waitUntil { ui.model.activePlan()?.steps?.getOrNull(2)?.fanPercent == 40 && !ui.model.busy.value }
+        tag("programme-changes").assertDoesNotExist()
         assertEquals(record, repo.activeNight.value?.recordId)
         assertEquals(Mode.TURBO, ui.graph.link.status.value?.mode)
         assertEquals(saved, repo.profiles.value)

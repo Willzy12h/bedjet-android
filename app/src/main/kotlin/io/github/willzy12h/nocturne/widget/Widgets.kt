@@ -891,20 +891,17 @@ class QuickControlsWidget : GlanceAppWidget() {
         provideContent {
             val baseSettings by repo.settings.collectAsState()
             val active by repo.activeNight.collectAsState()
-            val observed by repo.automation.collectAsState()
             val profiles by repo.profiles.collectAsState()
-            // Reports arrive every few seconds; the stored read time, and so [WidgetLink.changes], moves once a minute.
-            val linkChanges by WidgetLink.changes.collectAsState()
+            // Only a visible report change invalidates a live Glance session. The automation journal
+            // also records packet timestamps, which must never drive a composition.
+            val revision by context.graph.widgetPush.controlsVersion.collectAsState()
             val runtime by repo.runtime.collectAsState()
             val ownerStatus by context.graph.actions.status.collectAsState()
             val prefs = currentState<Preferences>()
             val settings = WidgetSkin.from(prefs[KEY_SKIN]).applyTo(baseSettings)
             val size = LocalSize.current
             val at = context.graph.now()
-            // Each value must be read here to redraw a running widget: an update() of a live Glance session only
-            // recomposes when observed state changes. Status triggers a fresh read of the owner's uncertainty; the
-            // link and read time come from WidgetLink, which is not Compose state itself.
-            key(ownerStatus, linkChanges, observed, profiles) {
+            key(ownerStatus, revision, profiles) {
                 val remoteSize = WidgetBoard.remoteAt(size.width.value, size.height.value)
                 val buttons = pinButtons(context, prefs, remoteSize)
                 val link = widgetLink(context)
@@ -995,10 +992,34 @@ class QuickControlsWidget : GlanceAppWidget() {
     }
 }
 
-class QuickControlsReceiver : GlanceAppWidgetReceiver() {
+abstract class NocturneWidgetReceiver : GlanceAppWidgetReceiver() {
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        context.graph.widgetPush.placementChanged()
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        context.graph.widgetPush.placementChanged()
+    }
+
+    override fun onUpdate(context: Context, appWidgetManager: android.appwidget.AppWidgetManager, appWidgetIds: IntArray) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        val push = context.graph.widgetPush
+        val pins = push.pins.value
+        if (if (this is QuickControlsReceiver) !pins.controls else !pins.singles) push.placementChanged()
+        WidgetMetrics.requestedByAndroid(context, appWidgetIds.size)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: android.appwidget.AppWidgetManager,
+        appWidgetId: Int, newOptions: android.os.Bundle) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        WidgetMetrics.requestedByAndroid(context, 1)
+    }
+}
+
+class QuickControlsReceiver : NocturneWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = QuickControlsWidget()
-    override fun onEnabled(context: Context) { super.onEnabled(context); WidgetRefresh.sync(context) }
-    override fun onDisabled(context: Context) { super.onDisabled(context); WidgetRefresh.sync(context) }
 }
 
 /** The preset tile chosen when it was placed, or the legacy single-action command for older placements. */
@@ -1020,25 +1041,41 @@ internal fun tileAction(context: Context, prefs: Preferences): WidgetAction {
 /** A one-cell preset tile: the whole tile is the button. */
 class SingleActionWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
+    override suspend fun onDelete(context: Context, glanceId: GlanceId) {
+        runCatching { androidx.glance.appwidget.GlanceAppWidgetManager(context).getAppWidgetId(glanceId) }
+            .getOrNull()?.let { context.graph.widgetPush.forgetTile(it) }
+        super.onDelete(context, glanceId)
+    }
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val publisher = context.graph.widgetPush
+        val tile = runCatching { androidx.glance.appwidget.GlanceAppWidgetManager(context).getAppWidgetId(id) }
+            .getOrNull()?.takeIf { it > 0 }?.let(publisher::tile)
         val repo = context.graph.repository
         provideContent {
             val baseSettings by repo.settings.collectAsState()
             val active by repo.activeNight.collectAsState()
-            val observed by repo.automation.collectAsState()
+            val revision by (tile?.version ?: publisher.actionVersion).collectAsState()
             val profiles by repo.profiles.collectAsState()
             val runtime by repo.runtime.collectAsState()
-            val linkChanges by WidgetLink.changes.collectAsState()
             val ownerStatus by context.graph.actions.status.collectAsState()
             val prefs = currentState<Preferences>()
             val settings = WidgetSkin.from(prefs[QuickControlsWidget.KEY_SKIN]).applyTo(baseSettings)
             val size = LocalSize.current
             val at = context.graph.now()
             // Read every value so a running widget redraws when it changes (see QuickControlsWidget).
-            key(ownerStatus, linkChanges, observed, profiles, runtime) {
+            key(ownerStatus, revision, profiles, runtime) {
                 val link = widgetLink(context)
                 val reading = widgetReading(context, active, link)
-                val control = control(context, tileAction(context, prefs), WidgetActionCallback.SINGLE, id, prefs, active, reading, link)
+                val action = tileAction(context, prefs)
+                val control = control(context, action, WidgetActionCallback.SINGLE, id, prefs, active, reading, link)
+                androidx.compose.runtime.SideEffect {
+                    tile?.indicator = when {
+                        control.sending -> null
+                        action.command == Command.OFF -> Mode.STANDBY
+                        else -> action.preset?.mode
+                    }
+                }
                 val large = context.resources.configuration.fontScale > 1.3f
                 val level = if (control.running || control.sending) TintLevel.ON else TintLevel.TILE
                 val tint = widgetColor(settings, at) { control.face(it, level) }
@@ -1091,8 +1128,6 @@ class SingleActionWidget : GlanceAppWidget() {
     }
 }
 
-class SingleActionReceiver : GlanceAppWidgetReceiver() {
+class SingleActionReceiver : NocturneWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = SingleActionWidget()
-    override fun onEnabled(context: Context) { super.onEnabled(context); WidgetRefresh.sync(context) }
-    override fun onDisabled(context: Context) { super.onDisabled(context); WidgetRefresh.sync(context) }
 }

@@ -314,4 +314,5 @@ private fun PinnedWidgets() {
         }
     }
     if (count == 0) Text(stringResource(R.string.lake_widget_help), style = MaterialTheme.typography.bodyMedium)
+    WidgetActivityButton()
 }

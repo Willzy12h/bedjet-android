@@ -10,7 +10,12 @@ import io.github.willzy12h.nocturne.core.protocol.Codec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.willzy12h.nocturne.diagnostics.ActivityField.*
+import io.github.willzy12h.nocturne.diagnostics.ActivityFilter
+import org.robolectric.Robolectric
+import io.github.willzy12h.nocturne.graph
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -22,6 +27,84 @@ import org.robolectric.annotation.Config
 class AndroidBedJetLinkTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val prefs = context.getSharedPreferences("ble", Context.MODE_PRIVATE)
+
+    @Test fun activityCountsRadioAttemptsOnceAndIgnoresReusedConnectionsAndPermissionRefusals() = runBlocking {
+        val meter = context.graph.activityMeter
+        meter.reset(dayOnly = true)
+        val fake = FakeRadio()
+        fake.upcoming.add(FakeRadio.Behaviour(connectStatus = 133))
+        val adapter = AndroidBedJetLink(context, radio = fake.radio) { DeviceId.ble("AA:BB:CC:DD:EE:01") }
+        try {
+            adapter.connect()
+            repeat(20) { adapter.connect() }
+            assertEquals(2, fake.connects.size)
+            assertEquals(1L, meter.day()[CONNECTED])
+            assertEquals(1L, meter.day()[RETRY])
+            assertEquals(1L, meter.day()[FAILED])
+            assertEquals(0L, meter.day()[RECONNECTED])
+            fake.ports.last().drop()
+            fake.drain()
+            adapter.connect()
+            assertEquals(1L, meter.day()[RECONNECTED])
+            adapter.disconnect()
+            adapter.connect()
+            adapter.disconnect()
+            fake.availability = Radio.UNAUTHORIZED
+            assertThrows<BedJetError.NotConnected> { adapter.connect() }
+            assertEquals(4, fake.connects.size)
+            val snapshot = meter.day()
+            assertEquals(3L, snapshot[CONNECTED])
+            assertEquals(1L, snapshot[RECONNECTED])
+            assertEquals(1L, snapshot[FAILED])
+            assertEquals(1L, snapshot[RETRY])
+            assertTrue(fake.scans.isEmpty())
+        } finally { adapter.disconnect() }
+    }
+
+    @Test fun openingTheAppDuringAttachDoesNotMoveTheAttemptIntoForeground() = runBlocking {
+        val meter = context.graph.activityMeter
+        meter.reset(dayOnly = true)
+        val window = Robolectric.buildActivity(android.app.Activity::class.java).create()
+        val fake = FakeRadio()
+        val switched = object : GattRadio by fake.radio {
+            override fun connect(address: String, sink: GattSink): GattPort {
+                if (fake.connects.isEmpty()) window.start().resume() else window.pause().stop()
+                return fake.radio.connect(address, sink)
+            }
+        }
+        val adapter = AndroidBedJetLink(context, switched) { DeviceId.ble("AA:BB:CC:DD:EE:01") }
+        try {
+            assertEquals(ActivityFilter.BACKGROUND, meter.visibility())
+            adapter.connect()
+            assertEquals(ActivityFilter.FOREGROUND, meter.visibility())
+            assertEquals(1L, meter.day()[CONNECTED, ActivityFilter.BACKGROUND])
+            assertEquals(0L, meter.day()[CONNECTED, ActivityFilter.FOREGROUND])
+            fake.ports.last().drop()
+            fake.drain()
+            adapter.connect()
+            assertEquals(ActivityFilter.BACKGROUND, meter.visibility())
+            val day = meter.day()
+            assertEquals(1L, day[CONNECTED, ActivityFilter.FOREGROUND])
+            assertEquals(1L, day[RECONNECTED, ActivityFilter.FOREGROUND])
+            assertEquals(0L, day[RECONNECTED, ActivityFilter.BACKGROUND])
+            assertEquals(2, fake.connects.size)
+            assertTrue(fake.scans.isEmpty())
+        } finally {
+            adapter.disconnect()
+            window.destroy()
+        }
+    }
+
+    @Test fun diagnosticsFailureCannotChangeRadioOperation() = runBlocking {
+        val fake = FakeRadio()
+        val adapter = GattLink(fake.radio, { DeviceId.ble("AA:BB:CC:DD:EE:01") },
+            onAttempt = { _ -> { _ -> error("Counters unavailable") } })
+        try {
+            adapter.connect()
+            assertEquals(LinkState.READY, adapter.state.value)
+            assertEquals(1, fake.connects.size)
+        } finally { adapter.disconnect() }
+    }
 
     @Test fun outerAdapterForwardsFreshStatusPreparationThroughItsGattEngine() = runBlocking {
         val fake = FakeRadio().apply { behaviour = FakeRadio.Behaviour(firstStatus = Status.full(programStep = 1)) }

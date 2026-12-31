@@ -68,8 +68,10 @@ internal fun widgetNeedsConfirmation(request: CommandRequest, active: ActiveNigh
 
 internal suspend fun refreshWidget(context: Context, id: GlanceId, kind: String) {
     try {
+        val at = context.graph.activityMeter.visibility()
         if (kind == WidgetActionCallback.SINGLE) SingleActionWidget().update(context, id)
         else QuickControlsWidget().update(context, id)
+        WidgetMetrics.pushed(context, 1, automatic = false, at = at)
     } catch (cancelled: CancellationException) { throw cancelled
     } catch (failure: Exception) {
         // The stored state is still truthful; a later host/data event can render it if this refresh failed.

@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.core.content.edit
 import io.github.willzy12h.nocturne.R
@@ -48,7 +49,8 @@ class TonightMorningRecapLayoutTest {
         val policy = WakeProtection.fromUsualWake(16 * 60)
         ui.compose.runOnIdle { runBlocking { ui.graph.repository.updateSettings { it.clearWakeOverride().copy(wakeProtection = policy) } } }
         ui.compose.onNodeWithTag("tonight-pinned").assertDoesNotExist()
-        ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap)).performScrollTo().performClick()
+        ui.compose.onNode(hasText(ui.s(R.string.review_morning)) and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ui.s(R.string.weekly_collapsed))).performScrollTo().performClick()
         val hero = ui.compose.onNodeWithTag("morning-hero").getUnclippedBoundsInRoot()
         val details = ui.compose.onNodeWithTag("last-night").getUnclippedBoundsInRoot()
         assertTrue("Expanded recap and sleep details overlap: $hero and $details", hero.bottom <= details.top)
@@ -63,8 +65,10 @@ class TonightMorningRecapLayoutTest {
         val plan = ui.compose.onNodeWithTag("tonight-card")
         val start = ui.compose.onNodeWithTag("tonight-start")
         start.assert(hasText(ui.s(R.string.tonight_start_now)) and hasClickAction())
-        val show = ui.compose.onNodeWithText(ui.s(R.string.midnight_show_recap))
-        val hide = ui.compose.onNodeWithText(ui.s(R.string.midnight_hide_recap))
+        val show = ui.compose.onNode(hasText(ui.s(R.string.review_morning)) and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ui.s(R.string.weekly_collapsed)))
+        val hide = ui.compose.onNode(hasText(ui.s(R.string.review_morning)) and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, ui.s(R.string.weekly_expanded)))
         val recap = ui.compose.onNodeWithTag("morning-hero")
         start.assertIsEnabled().assertIsDisplayed()
         val nap = ui.compose.onNodeWithTag("quick-nap-options")

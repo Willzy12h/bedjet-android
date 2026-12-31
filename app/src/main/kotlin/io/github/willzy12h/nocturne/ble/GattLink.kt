@@ -16,7 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +46,8 @@ class GattLink(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val onName: (String, String) -> Unit = { _, _ -> },
     private val onVerifiedName: (String, String?) -> Unit = { _, _ -> },
+    /** Optional bookkeeping. Capture context at attach, report the result without any address or payload. */
+    private val onAttempt: ((retry: Boolean) -> (connected: Boolean) -> Unit)? = null,
     /** What to say when no BedJet is chosen; the app passes its resource, Context-free callers keep [NO_TARGET]. */
     private val noTargetMessage: () -> String = { NO_TARGET },
 ) : BedJetLink {
@@ -105,7 +109,17 @@ class GattLink(
                 if (!wanted) break
                 // A selection change invalidates this entire attempt, including its retry address.
                 if (!selected(address)) throw BedJetError.NotConnected()
-                if (attach(address, readVerifiedName = attempt == 0)) return
+                val observer = onAttempt?.let { start -> runCatching { start(attempt > 0) }.getOrNull() }
+                var attached = false
+                try {
+                    attached = attach(address, readVerifiedName = attempt == 0)
+                    if (attached) return
+                } finally {
+                    // Reuse of a live session, refusal before attach and cancellation are not failures.
+                    if (observer != null && wanted && currentCoroutineContext().isActive) runCatching {
+                        if (selected(address)) observer(attached)
+                    }
+                }
             }
             _state.value = LinkState.SEARCHING
             throw BedJetError.NotConnected()

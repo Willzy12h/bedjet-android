@@ -1,5 +1,6 @@
 package io.github.willzy12h.nocturne.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Intent
@@ -92,7 +93,9 @@ class LakeWakeReviewTest {
         assertEquals(Mode.STANDBY, ui.graph.link.status.value?.mode)
         val saved = requireNotNull(repo.runtime.value.resumeOffer)
         assertEquals(monday.toInstant(), ZonedDateTime.parse(saved.night.wakeAt).toInstant())
-        tag("tonight-resume").assertTextContains(Format.clock(monday))
+        tag("tonight-resume-time").assertTextEquals(Format.clock(monday)).assertHasNoClickAction()
+        tag("tonight-resume").assertHasClickAction().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, ui.s(R.string.review_original_wake) + " " + Format.clock(monday)))
     }
 
     @Test fun aSubMinuteAlarmUsesThePhoneClockAndRoundingOnlyChangesThisNight() {
@@ -193,9 +196,11 @@ class LakeWakeReviewTest {
         assertEquals(DayOfWeek.MONDAY, repo.settings.value.wakingDate(sunday).dayOfWeek)
         nextAlarm(later)
         tag("tonight-hero-wake").assertTextEquals(Format.clock(later))
+        tag("tonight-fixed-wake").assertTextEquals(ui.s(R.string.review_alarm_from_phone, Format.clock(later)))
         nextAlarm(sunday.withHour(23).withMinute(0).withSecond(3))
         tag("tonight-start").assertTextEquals(ui.s(R.string.quiet_confirm_wake))
         tag("tonight-hero-wake").assertTextEquals(Format.clock(monday))
+        tag("tonight-fixed-wake").assertTextEquals(ui.s(R.string.review_alarm_usual, Format.clock(monday)))
         ui.capture("guard-sunday")
         tap("tonight-start")
         assertNull(repo.activeNight.value)
@@ -211,13 +216,31 @@ class LakeWakeReviewTest {
         confirmed()
         assertEquals(original.revision, repo.activeNight.value?.revision)
         stop()
+        tag("tonight-new-wake").assertDoesNotExist()
+        nextAlarm(monday)
+        tag("tonight-start").assertTextEquals(ui.s(R.string.tonight_start_now))
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(monday))
+        tag("tonight-resume-time").assertTextEquals(Format.clock(monday))
+        tag("tonight-new-wake").assertDoesNotExist()
+        ui.capture("guard-same")
         nextAlarm(later)
-        tag("tonight-resume").assertTextContains(Format.clock(monday))
+        tag("tonight-resume-time").assertTextEquals(Format.clock(monday)).assertHasNoClickAction()
+        tag("tonight-resume").assertHasClickAction().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, ui.s(R.string.review_original_wake) + " " + Format.clock(monday)))
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(later))
+        tag("tonight-start").assertTextEquals(ui.s(R.string.tonight_start_now)).assertHasClickAction()
+        tag("tonight-new-wake").assertTextEquals("New wake & Off")
+        tag("programme-changes").assertTextEquals("Wake moved")
+        assertNull(repo.settings.value.tonightStageFans)
         ui.capture("guard-offer")
         nextAlarm(null)
+        tag("tonight-new-wake").assertDoesNotExist()
+        tag("tonight-start").assertTextEquals(ui.s(R.string.quiet_confirm_wake))
         tap("tonight-resume")
         confirmed()
         assertNull(repo.runtime.value.resumeOffer)
+        tag("tonight-new-wake").assertDoesNotExist()
+        tag("tonight-resume").assertDoesNotExist()
         ui.capture("guard-resumed")
         stop()
         nextAlarm(later)

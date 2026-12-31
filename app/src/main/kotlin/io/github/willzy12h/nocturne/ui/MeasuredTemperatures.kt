@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,30 +62,8 @@ internal fun MeasuredTemperatures(reading: DeviceStatus, settings: Settings, rec
         recent -> R.string.reading_recent
         else -> R.string.remote_last_reported
     })
-    if (compact) {
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(roomLabel, Modifier.testTag("$tag-reading-context"), style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
-                Text(air, Modifier.testTag("$tag-temperature").semantics {
-                    contentDescription = spokenReadings
-                    stateDescription = freshness
-                }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = tokens.ink)
-            }
-            Text(stringResource(R.string.reading_room, room), Modifier.testTag("$tag-room"),
-                style = MaterialTheme.typography.bodyMedium, color = tokens.ink)
-            if (!recent && !settings.demoMode) Text(freshness, style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
-        }
-        return
-    }
     val density = LocalDensity.current
-    val largeText = density.fontScale >= 1.5f
     val measurer = rememberTextMeasurer()
-    val airStyle = MaterialTheme.typography.displayLarge.copy(fontSize = if (largeText) 40.sp else 64.sp,
-        lineHeight = if (largeText) 48.sp else 68.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
-    val roomStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium,
-        fontFeatureSettings = "tnum")
-    val roomLabelStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
     // Both measurements are unsigned half-Celsius bytes on the wire. Measure the widest display case in either unit.
     val widestCelsius = tempText(255, false)
     val widestFahrenheit = tempText(255, true)
@@ -91,6 +71,33 @@ internal fun MeasuredTemperatures(reading: DeviceStatus, settings: Settings, rec
     val roomFahrenheit = stringResource(R.string.reading_room, widestFahrenheit)
     fun widthOf(text: String, style: TextStyle) =
         with(density) { measurer.measure(text, style = style, maxLines = 1, softWrap = false).size.width.toDp() }
+    if (compact) {
+        // In the status dialog a new half-degree must not push Export out of the scrolled viewport.
+        // Move the whole value below its label if needed. Let the user keep their chosen text size.
+        val small = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+        val strong = small.copy(fontWeight = FontWeight.Bold)
+        val valueWidth = maxOf(widthOf(widestCelsius, strong), widthOf(widestFahrenheit, strong))
+        val ambientWidth = maxOf(widthOf(roomCelsius, small), widthOf(roomFahrenheit, small))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(roomLabel, Modifier.testTag("$tag-reading-context"), style = small, color = tokens.ink2)
+                Text(air, Modifier.widthIn(min = valueWidth).testTag("$tag-temperature").semantics {
+                    contentDescription = spokenReadings
+                    stateDescription = freshness
+                }, style = strong, color = tokens.ink)
+            }
+            Text(stringResource(R.string.reading_room, room), Modifier.widthIn(min = ambientWidth).testTag("$tag-room"),
+                style = small, color = tokens.ink)
+            if (!recent && !settings.demoMode) Text(freshness, style = small, color = tokens.ink2)
+        }
+        return
+    }
+    val largeText = density.fontScale >= 1.5f
+    val airStyle = MaterialTheme.typography.displayLarge.copy(fontSize = if (largeText) 40.sp else 64.sp,
+        lineHeight = if (largeText) 48.sp else 68.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
+    val roomStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum")
+    val roomLabelStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
     val airWidth = maxOf(widthOf(widestCelsius, airStyle), widthOf(widestFahrenheit, airStyle))
     val actualAirWidth = widthOf(air, airStyle)
     val roomWidth = maxOf(widthOf(roomLabel, roomLabelStyle), widthOf(roomCelsius, roomStyle), widthOf(roomFahrenheit, roomStyle))
