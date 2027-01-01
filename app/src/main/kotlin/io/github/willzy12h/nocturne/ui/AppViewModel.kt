@@ -23,6 +23,7 @@ import io.github.willzy12h.nocturne.core.plan.PlanCompiler
 import io.github.willzy12h.nocturne.core.plan.PlanException
 import io.github.willzy12h.nocturne.core.plan.NightDurationException
 import io.github.willzy12h.nocturne.core.plan.NightPreview
+import io.github.willzy12h.nocturne.core.plan.TonightOverride
 import io.github.willzy12h.nocturne.core.plan.Preview
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.WakeChoice
@@ -292,6 +293,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Declared before init: the alarm-settings collector below writes it straight away.
+    private val _alarmCheck = MutableStateFlow<String?>(null)
+    val alarmCheck: StateFlow<String?> = _alarmCheck.asStateFlow()
     private val _nextAlarm = MutableStateFlow<AlarmSource.NextAlarm?>(null)
     val nextAlarm: StateFlow<AlarmSource.NextAlarm?> = _nextAlarm.asStateFlow()
 
@@ -313,9 +316,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (screenVisible) refreshBluetooth()
             }
         }
-        // Whether the next alarm counts depends on the alarm settings, so a change there is shown at once.
+        // A previous result may refer to a different profile or to an old fixed wake, even
+        // when Android still reports the very same clock event.
         viewModelScope.launch {
-            repo.settings.map { listOf(it.acceptUnknownAlarmSource, it.alarmPackages, it.alarmApps, it.unnamedAlarms) }.distinctUntilChanged().collect { refreshAlarm() }
+            combine(repo.settings, repo.profiles) { saved, profiles ->
+                val profile = saved.resolveProfile(profiles, graph.now())
+                listOf(saved.acceptUnknownAlarmSource, saved.alarmPackages, saved.alarmApps, saved.unnamedAlarms,
+                    saved.wakePreference, saved.wakeProtection, saved.tonightWakeWindow, saved.tonightOverride,
+                    profile?.id, profile?.wakeSource)
+            }.distinctUntilChanged().collect {
+                _alarmCheck.value = null
+                refreshAlarm()
+            }
         }
     }
 
@@ -334,8 +346,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
     /** Set when a widget's setup asks to edit the quick presets; Tonight opens its editor and clears it. */
     internal val presetSheetRequest = MutableStateFlow<PresetSheetRequest?>(null)
-    private val _alarmCheck = MutableStateFlow<String?>(null)
-    val alarmCheck: StateFlow<String?> = _alarmCheck.asStateFlow()
 
     val version: String = BuildConfig.VERSION_NAME
     /**
@@ -446,19 +456,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val previous = _nextAlarm.value
         val alarm = AlarmSource.describe(getApplication(), repo.settings.value)
         _nextAlarm.value = alarm
-        if (previous != alarm) AlarmSource.traceCandidate(bugTrace, alarm, graph.now())
+        if (previous != alarm) {
+            _alarmCheck.value = null
+            AlarmSource.traceCandidate(bugTrace, alarm, graph.now())
+        }
     }
 
     /** Every explicit tap reads Android again, including a repeated or absent alarm. */
-    fun recheckAlarm() {
+    fun recheckAlarm(showIdleNotice: Boolean = true) {
+        val previous = nextAlarm.value
         refreshAlarm()
-        fun currentExplanation() = AlarmExplanation.resolve(repo.settings.value, repo.tonightsProfile(), graph.now(),
-            nextAlarm.value, activeNight.value, runtime.value, nightStatus.value).recheckDescription(getApplication())
+        fun currentExplanation(): String {
+            val current = nextAlarm.value
+            val decision = AlarmExplanation.resolve(repo.settings.value, repo.tonightsProfile(), graph.now(),
+                current, activeNight.value, runtime.value, nightStatus.value).recheckDescription(getApplication())
+            return if (previous != null && AlarmSource.sameCandidate(previous, current))
+                text(R.string.wake_recheck_same, decision) else decision
+        }
         val message = currentExplanation()
         // Reading Android is complete even when the subsequent BedJet operation waits or times out.
         _alarmCheck.value = text(R.string.alarm_recheck_last, Format.clock(now()), message)
         if (activeNight.value == null) {
-            postMessage(message)
+            // Settings already shows a live result. Queuing a second copy can display an older
+            // phone time after another tap. Other entry points still need their own notice.
+            if (showIdleNotice) postMessage(message)
         } else {
             val request = graph.actions.capture(NightActions.Command.RETIME).copy(origin = CommandOrigin.APP)
             act(deferBluetoothCheck = true) {
@@ -529,10 +550,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** One preview supplies the wake headline, curve and actual Start policy. */
-    fun startPreview(profile: Profile, now: ZonedDateTime = graph.now()): Preview {
-        val saved = repo.settings.value
-        val alarm = nextAlarm.value
-        val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator, tonightFans = true)
+    fun startPreview(profile: Profile, now: ZonedDateTime = graph.now()): Preview =
+        startPreview(profile, now, repo.settings.value, nextAlarm.value, null)
+
+    /** The connecting card and its admission guard must use the exact same one-shot choice. */
+    private fun startPreview(profile: Profile, now: ZonedDateTime, saved: Settings,
+        alarm: AlarmSource.NextAlarm?, request: CommandRequest?): Preview {
+        val exact = request?.confirmedShortcutWake?.let { TonightOverride(it.toString(), now.toString()) }
+            ?: saved.resolveWakeOverride(now)
+        val preview = NightPreview.forStartNow(profile, now, alarm?.time, exact, saved, alarm?.creator,
+            tonightFans = true, confirmedPhoneWake = request?.confirmedPhoneAlarm?.time)
         return preview.copy(refusalReason = preview.refusalText(getApplication()))
     }
 
@@ -554,7 +581,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val starting = nap == null && request.command == NightActions.Command.START_NIGHT
         fun selectedProfile() = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
         val profile = if (starting) selectedProfile() else null
-        val reviewed = profile?.let { it to startPreview(it) }
+        val reviewed = profile?.let { it to startPreview(it, graph.now(), repo.settings.value, nextAlarm.value, request) }
         val wake = reviewed?.second?.wake
         val resume = repo.runtime.value.resumeOffer?.takeIf {
             request.command == NightActions.Command.RESUME && request.deviceId == it.night.deviceId &&
@@ -576,8 +603,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val saved = repo.settings.value
                     val now = graph.now()
                     val alarm = AlarmSource.describe(getApplication(), saved)
-                    val preview = NightPreview.forStartNow(profile, now, alarm?.time, saved.resolveWakeOverride(now), saved, alarm?.creator)
-                    selectedProfile() == profile && saved.workingSlot == slot && preview.plan != null && preview.wake == wake
+                    val preview = startPreview(profile, now, saved, alarm, request)
+                    selectedProfile() == profile && saved.workingSlot == slot && preview.plan != null && preview.wake == wake &&
+                        (request.confirmedPhoneAlarm == null ||
+                            AlarmSource.canConfirm(request.confirmedPhoneAlarm, alarm, profile, saved, now))
                 }
             }
             (off && !request.replacementConfirmed) || (sameNight && samePlan)

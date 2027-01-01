@@ -12,6 +12,7 @@ import io.github.willzy12h.nocturne.core.plan.WakeResolver
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
 import io.github.willzy12h.nocturne.core.store.ScheduledWake
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import io.github.willzy12h.nocturne.core.store.BackupCodec
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.AlarmSource
@@ -119,20 +120,28 @@ object AutoStartSchedule {
         val inherit = config.wakeMode == ScheduledWake.INHERIT
         val followAlarm = config.wakeMode == ScheduledWake.ALARM
         val requireAlarm = followAlarm && config.skipIfMissing
+        // A fixed profile opts out of the shared rule. Preserve the existing independent
+        // Before-wake alarm choice for legacy installations without a shared rule.
+        val fixedProfile = inherit && !profile.wakeSource.useAlarm && (alarmPolicy.hasGlobalProtection || !alarmPolicy.followsPhone)
+        val canReadAlarm = alarmPolicy.followsPhone && !fixedProfile
+        val needsChoice = (inherit && alarmPolicy.asksAboutPhone(profile)) ||
+            (followAlarm && saved.wakePreference == WakePreference.CONFIRM_PHONE)
         val specific = config.specificWakeMinute.takeIf { config.wakeMode == ScheduledWake.TIME }
         val override = saved.resolveWakeOverride(after)?.wakeAt?.let { runCatching { ZonedDateTime.parse(it) }.getOrNull() }
         if (config.mode == AutoStartMode.FIXED) {
             val at = config.nextFixedStart(after)
-            if (inherit) {
-                // The old fixed schedule defers the ordinary profile decision to the moment of start.
-                val wake = if (guarded) WakeResolver.resolve(profile, at, null, alarmPolicy).time else null
-                return AutoStartPlan(config, profile, at, wake, wake?.let { AutoStartWakeSource.PROFILE }, saved.workingSlot)
-            }
             if (override != null && override.isAfter(at)) {
                 if (!alarmPolicy.inWindow(override, at)) return null
                 return AutoStartPlan(config, profile, at, override, AutoStartWakeSource.OVERRIDE, saved.workingSlot)
             }
-            if (followAlarm) {
+            if (needsChoice || (requireAlarm && !canReadAlarm)) return null
+            if (inherit) {
+                // The old fixed schedule defers the ordinary profile decision to the moment of start.
+                val wake = if (guarded || fixedProfile || !alarmPolicy.followsPhone)
+                    WakeResolver.resolve(profile, at, null, alarmPolicy).time else null
+                return AutoStartPlan(config, profile, at, wake, wake?.let { AutoStartWakeSource.PROFILE }, saved.workingSlot)
+            }
+            if (followAlarm && canReadAlarm) {
                 val alarm = AlarmSource.describe(graph.context, saved)
                 if (alarm != null && alarmPolicy.accept(alarm.time, alarm.creator, at) &&
                     alarmPolicy.acceptsGuardedWake(alarm.time, profile, at))
@@ -145,7 +154,7 @@ object AutoStartSchedule {
             if (!alarmPolicy.inWindow(wake, at) || !alarmPolicy.acceptsGuardedWake(wake, profile, at)) return null
             return AutoStartPlan(config, profile, at, wake, AutoStartWakeSource.PROFILE, saved.workingSlot)
         }
-        val alarm = if (inherit || followAlarm) AlarmSource.describe(graph.context, saved) else null
+        val alarm = if (canReadAlarm && (inherit || followAlarm)) AlarmSource.describe(graph.context, saved) else null
         val offset = config.minutesBeforeWake.toLong()
         val accepted = alarm?.takeIf {
             val plannedStart = it.time.minusMinutes(offset)
@@ -163,19 +172,19 @@ object AutoStartSchedule {
                 if (suitableOverride != null) AutoStartWakeSource.OVERRIDE else AutoStartWakeSource.ALARM, saved.workingSlot,
                 alarm?.creator.takeIf { suitableOverride == null && (guarded || followAlarm) },
                 alarm?.creatorUid.takeIf { suitableOverride == null && (guarded || followAlarm) })
-        if ((inherit && guarded) || requireAlarm) return null
+        if (needsChoice || (inherit && guarded) || requireAlarm) return null
         // A missed alarm-relative start cannot turn into a second, later fallback for that same wake date.
         val fallbackFrom = if (preferred != null && preferred.isAfter(after) && start!!.isBefore(after))
             maxOf(after.plusMinutes(offset), preferred.withZoneSameInstant(after.zone).toLocalDate().plusDays(1).atStartOfDay(after.zone))
             else after.plusMinutes(offset)
-        val wake = if (specific == null && alarmPolicy.hasGlobalProtection) {
+        val wake = if (specific == null && alarmPolicy.hasGlobalProtection && !fixedProfile) {
             // Use the rule for the date of waking, including the morning after a late start.
             val base = fallbackFrom.minusMinutes(offset)
             (0L..2L).firstNotNullOfOrNull { day ->
                 alarmPolicy.usualWake(base.plusDays(day))?.takeUnless { it.isBefore(fallbackFrom) }
             } ?: return null
         } else WakeResolver.nextOccurrence(specific ?: profile.wakeSource.defaultWakeMinute, fallbackFrom)
-        if (!alarmPolicy.acceptsGuardedWake(wake, profile, wake.minusMinutes(offset))) return null
+        if (!fixedProfile && !alarmPolicy.acceptsGuardedWake(wake, profile, wake.minusMinutes(offset))) return null
         return AutoStartPlan(config, profile, wake.minusMinutes(offset), wake,
             AutoStartWakeSource.PROFILE, saved.workingSlot)
     }

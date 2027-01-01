@@ -1,6 +1,10 @@
 package io.github.willzy12h.nocturne.widget
 
 import android.content.Context
+import android.os.Build
+import io.github.willzy12h.nocturne.core.store.deviceId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.os.SystemClock
 import io.github.willzy12h.nocturne.core.night.ActiveNight
 import io.github.willzy12h.nocturne.core.plan.Profile
@@ -84,6 +88,13 @@ object WidgetUpdater {
         val graph = app.graph
         graph.scope.launch {
             graph.widgetPush.placementChanged()
+            if (Build.VERSION.SDK_INT >= 36) launch {
+                combine(graph.widgetPush.pins, graph.repository.settings) { pins, settings ->
+                    pins.placed to settings.deviceId().takeUnless { settings.demoMode }
+                }.distinctUntilChanged().collect {
+                    withContext(Dispatchers.IO) { WidgetPresence.sync(app) }
+                }
+            }
             graph.widgetPush.pins.collectLatest { pins ->
                 if (pins.placed) observeUpdates(app, includeControls = pins.controls) { graph.widgetPush.send() }
             }

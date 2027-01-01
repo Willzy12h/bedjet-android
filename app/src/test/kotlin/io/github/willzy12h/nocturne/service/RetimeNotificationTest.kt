@@ -1103,6 +1103,19 @@ class RetimeNotificationTest {
         assertQuiet()
     }
 
+    @Test fun lockedWakeBroadcastDoesNotArmANoopWakeup() = runBlocking {
+        val locked = start().copy(wakeLocked = true)
+        graph.repository.setActiveNight(locked)
+        NightAlarms.cancelRetry(app)
+        val before = connects
+        AlarmChangedReceiver().onReceive(app, Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(retryScheduled())
+        assertFalse(graph.actions.retimePending)
+        assertEquals(locked, graph.repository.activeNight.value)
+        assertEquals(before, connects)
+    }
+
     @Test fun alarmChangesDuringATonightOverrideAreQuiet() = runBlocking {
         graph.actions.setWakeOverride(graph.now().plusHours(6))
         val night = start(); val count = writes
@@ -1121,6 +1134,14 @@ class RetimeNotificationTest {
         assertEquals(OutcomeKind.FAILED, graph.actions.execute(graph.actions.capture(NightActions.Command.RETRY_RETIME)).kind)
         assertNotNull(graph.repository.runtime.value.retime)
         return night
+    }
+
+    @Test fun lockingTheWakeDoesNotSilentlyDiscardAnExistingPendingRetry() = runBlocking {
+        val night = pendingAfterConnectionFailure()
+        val pending = graph.repository.runtime.value.retime
+        graph.repository.setActiveNight(night.copy(wakeLocked = true))
+        assertTrue(graph.actions.needsAlarmObservation())
+        assertEquals(pending, graph.repository.runtime.value.retime)
     }
 
     @Test fun repeatedBackgroundConnectionFailuresKeepTheRetryWithoutErrorNotices() = runBlocking {

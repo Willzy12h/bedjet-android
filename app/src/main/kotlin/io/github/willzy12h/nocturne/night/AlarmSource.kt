@@ -51,6 +51,15 @@ object AlarmSource {
     fun sameCandidate(first: NextAlarm, second: NextAlarm?): Boolean =
         second != null && first.time.isEqual(second.time) && first.creator == second.creator && first.creatorUid == second.creatorUid
 
+    /** Re-read the platform event at the owner and again before upload. Approval is one-shot. */
+    fun canConfirm(reviewed: NextAlarm, current: NextAlarm?, profile: Profile, settings: Settings,
+        now: ZonedDateTime): Boolean {
+        val policy = io.github.willzy12h.nocturne.core.plan.AlarmPolicy(settings)
+        return policy.asksAboutPhone(profile) && settings.resolveWakeOverride(now) == null &&
+            sameCandidate(reviewed, current) && current != null &&
+            policy.eligiblePhone(profile, now, current.time, current.creator) != null
+    }
+
     fun next(context: Context, settings: Settings): ZonedDateTime? = describe(context, settings)?.takeIf { it.counts }?.time
 
     /** Export raw provenance and the separate display inference without querying or launching the show intent. */

@@ -111,6 +111,19 @@ class SavedDataCompatibilityTest {
         assertEquals(installed.copy(createdAt = optedIn.createdAt, settings = installed.settings.copy(gradualFan = true)), optedIn)
     }
 
+    @Test fun `2_1_2 restores the selected wake preference and keeps the previous alarm default on upgrade`() {
+        fun read(name: String): BackupBundle {
+            val dir = versions.single { it.name == name }
+            val settings = BackupCodec.json.decodeFromString(Settings.serializer(), File(dir, "settings.json").readText())
+            return BackupCodec.decode(File(dir, "backup.json").readText()).also { assertEquals(settings, it.settings) }
+        }
+        val old = read("2.1.1")
+        val current = read("2.1.2")
+        assertEquals(WakePreference.FOLLOW_PHONE, old.settings.wakePreference)
+        assertEquals(old.copy(createdAt = current.createdAt,
+            settings = old.settings.copy(wakePreference = WakePreference.CONFIRM_PHONE)), current)
+    }
+
     @TestFactory fun `every released version's saved data still reads`(): List<DynamicTest> {
         assertTrue(versions.size >= 4, "saved-data holds a folder per released version")
         return versions.map { version ->

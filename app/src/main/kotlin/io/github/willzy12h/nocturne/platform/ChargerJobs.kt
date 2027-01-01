@@ -18,6 +18,8 @@ import androidx.core.app.NotificationManagerCompat
 import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
 import io.github.willzy12h.nocturne.data.OperationAdmission
 import io.github.willzy12h.nocturne.core.store.LoggedNotice
 import io.github.willzy12h.nocturne.core.store.NoticeKind
@@ -177,7 +179,10 @@ class ChargerJobService : JobService() {
         if (params.jobId != ChargerJobs.ID || running != null) return false
         val admission = graph.repository.operationAdmission.tryCommand() ?: return false
         val owner=Running(params, admission);running=owner
-        owner.job=scope.launch {
+        val trace = graph.bluetoothTrace
+        val task = trace.task(RadioSource.CHARGER)
+        trace.event(RadioEvent.JOB_START, task)
+        owner.job=scope.launch(task) {
             try {
                 ownedOperation()
             } catch (e: CancellationException) {throw e
@@ -193,7 +198,11 @@ class ChargerJobService : JobService() {
                 owner.admission.close()
             }
         }
-        owner.job?.invokeOnCompletion { owner.admission.close() }
+        owner.job?.invokeOnCompletion { cause ->
+            owner.admission.close()
+            if (cause is CancellationException) trace.event(RadioEvent.CANCELLED, task)
+            trace.completed(RadioEvent.JOB_END, task)
+        }
         return true
     }
     override fun onStopJob(params: JobParameters): Boolean {

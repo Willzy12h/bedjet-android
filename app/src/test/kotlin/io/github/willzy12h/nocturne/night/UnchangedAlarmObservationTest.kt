@@ -168,6 +168,27 @@ class UnchangedAlarmObservationTest {
         assertQuietObservation(night)
     }
 
+    @Test fun aQueuedRetryWithoutWorkRespectsALockedManualWake() = runBlocking {
+        val night = unsafe(start(7).copy(wakeLocked = true), manual = true)
+        alarm(wake(6))
+        assertFalse(graph.actions.needsAlarmObservation())
+        assertQuietObservation(night)
+        alarm(null)
+        assertQuietObservation(night)
+    }
+
+    @Test fun anEmptyRetryDoesNotClearAnUnconfirmedOverride() = runBlocking {
+        val night = unsafe(start(7).copy(wakeOrigin = WakeOrigin.OVERRIDE), manual = false)
+        val before = writes to connects
+        alarm(wake(6))
+        assertEquals(OutcomeKind.LOCAL, graph.actions.submitAlarmChange().kind)
+        assertFalse(graph.actions.retimePending)
+        val retry = graph.actions.execute(graph.actions.capture(NightActions.Command.RETRY_RETIME))
+        assertEquals(OutcomeKind.REFUSED, retry.kind)
+        assertEquals(night, graph.repository.activeNight.value)
+        assertEquals(before, writes to connects)
+    }
+
     private suspend fun unchangedObservationAcrossWake(night: ActiveNight, repeatBroadcast: Boolean = false) {
         val boundary = ZonedDateTime.parse(night.wakeUpStart)
         graph.clock = Clock.fixed(boundary.minusSeconds(1).toInstant(), ZoneOffset.UTC)

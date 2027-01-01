@@ -20,7 +20,7 @@
     <string name="lake_first_help">Optional. Pick your profiles and times now. Pairing and phone access can wait.</string>
     <string name="lake_phone_setup">Notifications, battery and optional access</string>
     <string name="lake_wake_group">Wake &amp; reminders</string>
-    <string name="lake_wake_help">Wake protection checks the next phone alarm. Bedtime reminders and automatic starts are separate choices.</string>
+    <string name="lake_wake_help">Choose how Nocturne uses phone alarms in Wake protection. Reminders and automatic starts have separate settings.</string>
     <string name="lake_alert_actions">Wake buttons and lock screen</string>
     <string name="lake_automatic">Automatic starts</string>
     <string name="lake_by_day">Start times by day · Custom days %1$d</string>

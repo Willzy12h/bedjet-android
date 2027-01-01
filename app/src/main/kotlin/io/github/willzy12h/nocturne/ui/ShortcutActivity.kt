@@ -18,6 +18,7 @@ import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.night.NightActions
 import io.github.willzy12h.nocturne.night.boostDescription
 import io.github.willzy12h.nocturne.service.BedJetService
+import io.github.willzy12h.nocturne.platform.PlatformActionActivity
 
 /** Exported for launcher shortcuts and Samsung Routines/Bixby: every command needs a visible confirmation. */
 class ShortcutActivity : Activity() {
@@ -46,8 +47,13 @@ class ShortcutActivity : Activity() {
             finish()
             return
         }
-        val quick = captureQuickAction(graph,
-            captured.copy(origin = if (fromNotification) CommandOrigin.NOTIFICATION else CommandOrigin.SHORTCUT))
+        val source = captured.copy(origin = if (fromNotification) CommandOrigin.NOTIFICATION else CommandOrigin.SHORTCUT)
+        PlatformActionActivity.wakeReviewIntent(this, source)?.let {
+            startActivity(it)
+            finish()
+            return
+        }
+        val quick = captureQuickAction(graph, source)
         if (graph.repository.activeNight.value != null && quick != null) {
             showTemporaryActionDialog(this, graph, quick, android.R.string.cancel) { selected ->
                 BedJetService.start(this, selected); finish()

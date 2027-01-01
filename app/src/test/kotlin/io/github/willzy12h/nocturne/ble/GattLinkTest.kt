@@ -44,6 +44,92 @@ class GattLinkTest {
 
     // Connecting
 
+    @Test fun cancelledWaiterDoesNotCancelTheSharedConnection() = runBlocking {
+        fake.behaviour = FakeRadio.Behaviour(connectStatus = null)
+        val owner = async(start = CoroutineStart.UNDISPATCHED) { link.connect() }
+        val other = launch(start = CoroutineStart.UNDISPATCHED) { link.connect() }
+        other.cancelAndJoin()
+        fake.ports.single().connected()
+        owner.await()
+        assertEquals(LinkState.READY, link.state.value)
+        assertEquals(0, fake.ports.single().closes.get())
+    }
+
+    @Test fun survivingOwnerReacquiresAfterLeaderCancellationButExplicitDisconnectInvalidatesEveryone() = runBlocking {
+        fake.upcoming.add(FakeRadio.Behaviour(connectStatus = null))
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { link.connect() }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { link.connect() }
+        first.cancelAndJoin()
+        second.await()
+        assertEquals(2, fake.ports.size)
+        assertEquals(1, fake.ports.first().closes.get())
+        link.disconnect()
+        fake.behaviour = FakeRadio.Behaviour(connectStatus = null)
+        val waiters = List(3) { async(start = CoroutineStart.UNDISPATCHED) { runCatching { link.connect() }.isFailure } }
+        link.disconnect()
+        waiters.forEach { assertTrue(it.await()) }
+        assertEquals(3, fake.ports.size)
+        assertTrue(fake.ports.all { it.closes.get() == 1 })
+    }
+
+    @Test fun inlineFailureBeforePortBindingHasExactlyOneOwner() = runBlocking {
+        fake.behaviour = FakeRadio.Behaviour(connectStatus = 133, connectsInline = true)
+        assertThrows<BedJetError.NotConnected> { link.connectForRead() }
+        val port = fake.ports.single()
+        port.connected()
+        port.drop()
+        link.disconnect()
+        assertEquals(1, port.closes.get())
+        assertEquals(1, port.disconnects.get())
+        assertEquals(0, port.mtuRequests)
+    }
+
+    @Test fun simultaneousOwnersShareOneFailedRetryBudget() = runBlocking {
+        fake.behaviour = FakeRadio.Behaviour(connectStatus = 133)
+        val results = List(5) {
+            async(start = CoroutineStart.UNDISPATCHED) { runCatching { link.connect() }.exceptionOrNull() }
+        }
+        results.forEach { assertTrue(it.await() is BedJetError.NotConnected) }
+        assertEquals(3, fake.connects.size)
+        assertTrue(fake.ports.all { it.closes.get() == 1 && it.disconnects.get() == 1 })
+    }
+
+    @Test fun anOldBinderCloseCannotEraseTheReplacementReport() = runBlocking {
+        link.connect()
+        val previous = fake.ports.single()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val finish = java.util.concurrent.CountDownLatch(1)
+        previous.onDisconnect = { entered.countDown(); finish.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        val oldBinder = kotlin.concurrent.thread { previous.sink.onConnectionStateChange(0, false) }
+        try {
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            link.connect()
+            assertEquals(2, fake.ports.size)
+        } finally { finish.countDown(); oldBinder.join(3000) }
+        val replacement = fake.ports.last()
+        assertEquals(LinkState.READY, link.state.value)
+        assertTrue(link.latestSourcedStatus() != null)
+        previous.sink.onConnectionStateChange(0, true)
+        assertEquals(1, previous.closes.get())
+        assertFalse(replacement.closed)
+        assertEquals(1, previous.mtuRequests)
+    }
+
+    @Test fun aThrowingDisconnectStillClosesOnceAndIgnoresLateCallbacks() = runBlocking {
+        link.connect()
+        val port = fake.ports.single()
+        port.onDisconnect = { throw SecurityException("permission lost") }
+        link.disconnect()
+        port.sink.onConnectionStateChange(0, true)
+        port.sink.onNotify(Attr.STATUS, Status.full(programStep = 1))
+        link.disconnect()
+        assertEquals(1, port.closes.get())
+        assertEquals(1, port.disconnects.get())
+        assertEquals(LinkState.SEARCHING, link.state.value)
+        assertTrue(link.latestSourcedStatus() == null)
+    }
+
+
     @Test
     fun connectsToTheTargetAndAnswersQueries() = runBlocking {
         link.connect()
@@ -101,6 +187,28 @@ class GattLinkTest {
         assertTrue(oldPort.closed)
         assertFalse(oldPort.writes.any { it.contentEquals(Codec.setFan(4)) })
         assertTrue(fake.ports.last().writes.any { it.contentEquals(Codec.setFan(4)) })
+    }
+
+    @Test fun disconnectLetsTheInFlightWriteFinishButRevokesAQueuedWriteBeforeItsGuard() = runBlocking {
+        link.connect()
+        val port = fake.ports.single()
+        port.holdWrites = true
+        val first = async(start = CoroutineStart.UNDISPATCHED) { link.send(Codec.setFan(3)) }
+        assertTrue(port.writes.any { it.contentEquals(Codec.setFan(3)) })
+        var admitted = false
+        val queued = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { link.sendGuarded(Codec.setFan(6)) { admitted = true } }
+        }
+        val release = async(start = CoroutineStart.UNDISPATCHED) { link.disconnect() }
+        port.holdWrites = false
+        port.ackWrite()
+        first.await()
+        release.await()
+        assertFalse("A queued write crossed an explicit release", admitted)
+        assertTrue(queued.await().exceptionOrNull() is BedJetError.NotConnected)
+        assertFalse(port.writes.any { it.contentEquals(Codec.setFan(6)) })
+        assertEquals(1, port.closes.get())
+        assertEquals(1, fake.ports.size)
     }
 
     @Test
@@ -223,7 +331,11 @@ class GattLinkTest {
         val first = fake.ports.single()
         first.drop()
         eventually { link.state.value == LinkState.SEARCHING }
+        // The published report is invalidated before the outgoing Binder close. Join the drop
+        // callback separately before verifying that its handle was closed exactly once.
+        fake.drain()
         assertTrue(first.closed)
+        assertEquals(1, first.closes.get())
         link.send(Codec.setFan(3))
         val second = fake.ports[1]
         second.holdWrites = true

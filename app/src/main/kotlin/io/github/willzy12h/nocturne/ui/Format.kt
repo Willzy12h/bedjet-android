@@ -60,6 +60,10 @@ object Format {
     fun exactAlarmClock(time: ZonedDateTime): String = format(if (twentyFourHour) "HH:mm:ss" else "h:mm:ss a").format(time)
     fun alarmDayClock(time: ZonedDateTime): String = dayClock(alarmDisplayTime(time))
 
+    /** A choice between two distinct times must not offer a pair of identical rounded labels. */
+    fun phoneChoice(time: ZonedDateTime, usual: ZonedDateTime): String =
+        if (!time.isEqual(usual) && alarmClock(time) == clock(usual)) exactAlarmClock(time) else alarmClock(time)
+
     /** The time with its UTC offset, where the zone matters: "07:00 +01:00". */
     fun clockWithOffset(time: ZonedDateTime): String = "${clock(time)} ${format("XXX").format(time)}"
 

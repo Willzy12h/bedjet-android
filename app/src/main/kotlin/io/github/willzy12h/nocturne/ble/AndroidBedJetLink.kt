@@ -55,6 +55,10 @@ class AndroidBedJetLink(private val context: Context, radio: GattRadio? = null, 
         },
         noTargetMessage = { context.getString(io.github.willzy12h.nocturne.R.string.ble_no_target) })
 
+    internal fun traceTo(trace: io.github.willzy12h.nocturne.diagnostics.BluetoothTrace) {
+        engine.trace = trace
+    }
+
     override val state: StateFlow<LinkState> get() = engine.state
     override val readySession: Any? get() = engine.readySession
     override val status: StateFlow<DeviceStatus?> get() = engine.status
@@ -68,6 +72,7 @@ class AndroidBedJetLink(private val context: Context, radio: GattRadio? = null, 
     fun deviceNameFor(deviceId: String): String? = names.verifiedName(deviceId)
 
     override suspend fun connect() = engine.connect()
+    override suspend fun connectForRead() = engine.connectForRead()
     override suspend fun prepareForStart() = engine.prepareForStart()
     override fun cancelPreparedStart() = engine.cancelPreparedStart()
     override suspend fun disconnect() {

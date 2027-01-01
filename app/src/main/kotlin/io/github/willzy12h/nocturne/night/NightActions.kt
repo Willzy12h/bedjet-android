@@ -1,6 +1,9 @@
 package io.github.willzy12h.nocturne.night
 
 import io.github.willzy12h.nocturne.core.protocol.CommandSafety
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioTask
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
 
 import io.github.willzy12h.nocturne.Graph
 import io.github.willzy12h.nocturne.R
@@ -283,7 +286,7 @@ class NightActions(private val graph: Graph) {
     suspend fun execute(request: CommandRequest, reconnectTapOrder: Long? = null): CommandOutcome = owned(label(request.command), request.deviceId,
         minimumRemainingMs = if (request.command != Command.STOP_TRACKING) MIN_BUDGET_MS else 0,
         retimeWork = request.command == Command.RETIME || request.command == Command.RETRY_RETIME,
-        origin = request.effectiveOrigin(), interruptsFan = request.command == Command.OFF || request.command == Command.END_NIGHT) {
+        command = request.command, origin = request.effectiveOrigin(), interruptsFan = request.command == Command.OFF || request.command == Command.END_NIGHT) {
         // A visible Off approval belongs to its reviewed night; unconfirmed emergency Off remains target-based.
         if ((request.command != Command.OFF || request.replacementConfirmed) &&
             (request.requireIdentity || request.command == Command.TEMPORARY) &&
@@ -305,14 +308,22 @@ class NightActions(private val graph: Graph) {
         if (ReplacementPolicy.decide(request.command, repo.activeNight.value).needsConfirmation && !request.replacementConfirmed)
             return@owned CommandOutcome(OutcomeKind.CONFIRMATION_REQUIRED, text(R.string.runtime_replace_confirmation))
         when (request.command) {
-            Command.CHECK_BEDJET -> connected {
-                val report = freshReport(ReportProgress.HEAD)
-                val detail = text(R.string.runtime_bedjet_checked, bedJetTargetName(context, request.deviceId),
-                    text(io.github.willzy12h.nocturne.ui.Format.modeNameRes(report.status.mode)), report.status.fanPercent)
-                val notify = request.origin == CommandOrigin.NOTIFICATION
-                if (notify) Notifications.showInfo(context, text(R.string.runtime_command_check_bedjet), detail)
-                // A fresh status read cannot confirm an earlier programme write, or replay it.
-                CommandOutcome(OutcomeKind.LOCAL, detail, notificationHandled = notify)
+            Command.CHECK_BEDJET -> {
+                // A new connection can already have delivered the requested head. An old cached
+                // reading still forces the original fresh-session path. This never authorises a write.
+                graph.link.latestSourcedStatus()
+                val boundary = StatusReceiptOrder.next()
+                connected {
+                    val report = graph.link.latestSourcedStatus()?.takeIf {
+                        graph.link.state.value == LinkState.READY && ReportProgress.HEAD.accepts(it, request.deviceId, boundary)
+                    } ?: freshReport(ReportProgress.HEAD)
+                    val detail = text(R.string.runtime_bedjet_checked, bedJetTargetName(context, request.deviceId),
+                        text(io.github.willzy12h.nocturne.ui.Format.modeNameRes(report.status.mode)), report.status.fanPercent)
+                    val notify = request.origin == CommandOrigin.NOTIFICATION
+                    if (notify) Notifications.showInfo(context, text(R.string.runtime_command_check_bedjet), detail)
+                    // A fresh status read cannot confirm an earlier programme write, or replay it.
+                    CommandOutcome(OutcomeKind.LOCAL, detail, notificationHandled = notify)
+                }
             }
             Command.STOP_TRACKING -> stopTrackingLocked()
             Command.KEEP_TRACKING -> keepTrackingLocked()
@@ -347,7 +358,7 @@ class NightActions(private val graph: Graph) {
         scheduledStart: ZonedDateTime? = null,
         stillEligible: () -> Boolean = { true }, onPrepared: (PreparedChange) -> Unit = {},
         eligible: suspend (DeviceStatus) -> Boolean): CommandOutcome =
-        owned(label(request.command), request.deviceId, minimumRemainingMs = MIN_BUDGET_MS, origin = CommandOrigin.CHARGER) {
+        owned(label(request.command), request.deviceId, minimumRemainingMs = MIN_BUDGET_MS, origin = CommandOrigin.CHARGER, command = request.command) {
             if (request.requireIdentity && request.expected != repo.activeNight.value?.identity) return@owned stale()
             val manualPreset = timedPreset(request.command)
             manualPreset?.let { timedPresetRefusal(context, it) }?.let { reason ->
@@ -376,7 +387,36 @@ class NightActions(private val graph: Graph) {
      * while the BedJet is released for another phone, during an import and while the owner is busy. It writes
      * nothing and reports no outcome; the report reaches the widgets the way every report does.
      */
-    suspend fun readForWidget(): WidgetRead {
+    suspend fun readForWidget(source: WidgetReadSource = WidgetReadSource.SCHEDULED): WidgetRead {
+        val trace = graph.bluetoothTrace
+        if (!trace.recording) return widgetRead(source)
+        val task = trace.task(when (source) {
+            WidgetReadSource.TAP -> RadioSource.WIDGET_TAP
+            WidgetReadSource.NEARBY -> RadioSource.NEARBY
+            WidgetReadSource.SCHEDULED -> RadioSource.SCHEDULED
+        })
+        return trace.measure(task, RadioEvent.READ_START, { result ->
+            when (result) {
+                WidgetRead.READ -> RadioEvent.READ_OK
+                WidgetRead.NOT_REACHED -> RadioEvent.MISSED
+                WidgetRead.STEPPED_ASIDE -> RadioEvent.STEPPED_ASIDE
+            }
+        }) { widgetRead(source) }
+    }
+
+    private suspend fun widgetRead(source: WidgetReadSource): WidgetRead = try {
+        withTimeoutOrNull(WIDGET_READ_MS) {
+            if (source == WidgetReadSource.TAP) {
+                graph.sessions.stepAside()?.join()
+                tryWidgetRead(source)
+            } else graph.sessions.asPassiveOwner { tryWidgetRead(source) }
+        } ?: WidgetRead.NOT_REACHED
+    } catch (_: LinkSessions.SteppedAside) {
+        currentCoroutineContext().ensureActive()
+        WidgetRead.STEPPED_ASIDE
+    }
+
+    private suspend fun tryWidgetRead(source: WidgetReadSource): WidgetRead {
         val settings = repo.settings.value
         if (settings.demoMode || settings.deviceId() == null || graph.sessions.hasStatusDemand || graph.sessions.released.value)
             return WidgetRead.STEPPED_ASIDE
@@ -385,11 +425,13 @@ class NightActions(private val graph: Graph) {
             val owner = Any()
             if (!lock.tryLock(owner)) return WidgetRead.STEPPED_ASIDE
             try {
-                // Battery: one short try, the report the connection already streams rather than a second
-                // connection, and the BedJet let go as soon as the read is done.
-                return withTimeoutOrNull(WIDGET_READ_MS) {
-                    connected(releaseAfterMs = 0) { freshReport(ReportProgress.HEAD, reconnect = false); WidgetRead.READ }
-                } ?: WidgetRead.NOT_REACHED
+                // Stamp cached default-link data first. A new report can arrive while connect is completing.
+                graph.link.latestSourcedStatus()
+                val boundary = StatusReceiptOrder.next()
+                return connected(widgetRead = source) {
+                    freshReport(ReportProgress.HEAD, reconnect = false, boundary = boundary)
+                    WidgetRead.READ
+                }
             } catch (e: CancellationException) { throw e
             } catch (_: Exception) { return WidgetRead.NOT_REACHED
             } finally { try { drainLocalSafely() } finally { lock.unlock(owner) } }
@@ -421,14 +463,27 @@ class NightActions(private val graph: Graph) {
 
     private suspend fun owned(label: String, target: String?, minimumRemainingMs: Long = 0, retimeWork: Boolean = false,
         origin: CommandOrigin? = null, declineIfBusy: Boolean = false, quietMiss: () -> Boolean = { false }, interruptsFan: Boolean = false,
-        work: suspend () -> CommandOutcome): CommandOutcome {
+        command: Command? = null, work: suspend () -> CommandOutcome): CommandOutcome {
         val source = origin ?: currentCoroutineContext()[CommandOriginContext]?.origin ?: CommandOrigin.APP
+        suspend fun runOwner() = runOwnedCommand(label, target, minimumRemainingMs, retimeWork, source,
+            declineIfBusy, quietMiss, interruptsFan, work)
+        val trace = graph.bluetoothTrace
+        if (!trace.recording || (minimumRemainingMs == 0L && command == null)) return runOwner()
+        // The display label can contain user text. Only the command enum crosses this boundary.
+        return trace.measure(trace.task(RadioSource.COMMAND, source, command),
+            RadioEvent.COMMAND, { RadioEvent.RESULT }) { runOwner() }
+    }
+
+    private suspend fun runOwnedCommand(label: String, target: String?, minimumRemainingMs: Long,
+        retimeWork: Boolean, source: CommandOrigin, declineIfBusy: Boolean, quietMiss: () -> Boolean,
+        interruptsFan: Boolean, work: suspend () -> CommandOutcome): CommandOutcome {
         fun tagged(outcome: CommandOutcome): CommandOutcome {
             val tagged = if (outcome.origin == CommandOrigin.UNSPECIFIED) outcome.copy(origin = source) else outcome
             return if (quietMiss() && !tagged.succeeded) tagged.copy(announceInApp = false) else tagged
         }
         val admission = repo.operationAdmission.tryCommand()
             ?: return tagged(refused(R.string.import_command_blocked)).also { _outcomes.emit(it) }
+        if (minimumRemainingMs > 0 && target != null && target == repo.settings.value.deviceId()) graph.sessions.stepAside()
         if (interruptsFan && target != null && target == repo.settings.value.deviceId()) interruptFanChanges()
         val fanPermit = fanChanges.capture()
         _busy.update { it.copy(queuedCount = it.queuedCount + 1) }
@@ -511,7 +566,7 @@ class NightActions(private val graph: Graph) {
         Command.RESUME -> repo.runtime.value.resumeOffer?.night?.slot
         else -> null
     })
-    private suspend fun <T> connected(releaseAfterMs: Long? = null, work: suspend () -> T): T {
+    private suspend fun <T> connected(widgetRead: WidgetReadSource? = null, work: suspend () -> T): T {
         check(repo.settings.value.deviceId() != null) { text(R.string.runtime_choose_target) }
         val radio = currentCoroutineContext()[BluetoothAdmission]
         if (radio != null) radio.admit()
@@ -521,8 +576,11 @@ class NightActions(private val graph: Graph) {
             tap?.admit(graph)
             return work()
         }
-        return if (releaseAfterMs == null) graph.sessions.withConnection { admitted() }
-            else graph.sessions.withConnection(releaseAfterMs) { admitted() }
+        return when (widgetRead) {
+            null -> graph.sessions.withConnection { admitted() }
+            WidgetReadSource.TAP -> graph.sessions.withConnection(releaseAfterMs = 0) { admitted() }
+            else -> graph.sessions.withPassiveRead { admitted() }
+        }
     }
     /** A newly displaced programme gets a new choice. Manual-only adjustments, including after tracking ended,
      * preserve its valid choice and expiry; programme replacement/reapply/resume and target changes supersede it. */
@@ -620,10 +678,7 @@ class NightActions(private val graph: Graph) {
             connected {
                 val plan = night.applied.plan() ?: return@connected refused(R.string.stage_fan_check)
                 val returning = night.temporary != null
-                if (returning) {
-                    graph.link.disconnect()
-                    graph.link.connect()
-                }
+                if (returning) reconnectForReport()
                 val session = graph.link.readySession
                 val boundary = StatusReceiptOrder.next()
                 val report = freshReport(ReportProgress.FRESH_PROGRESS, reconnect = !returning)
@@ -681,6 +736,10 @@ class NightActions(private val graph: Graph) {
             if (request.reviewedWakeOverride != null &&
                 (s.resolveWakeOverride(graph.now())?.wakeAt != request.reviewedWakeOverride || repo.tonightsProfile()?.id != profile.id))
                 return stale(R.string.runtime_wake_night_changed)
+            if (request.reviewedWakePreference != null && request.reviewedWakePreference != s.wakePreference)
+                return stale(R.string.guard_alarm_changed)
+            if (automaticWake?.fromAlarm == true && !AlarmPolicy(s).followsPhone)
+                return stale(R.string.auto_start_skip_changed)
             val old = repo.activeNight.value
             val alarm = AlarmSource.describe(context, s)
             AlarmSource.traceCandidate(graph.bugTrace, alarm, graph.now())
@@ -690,15 +749,19 @@ class NightActions(private val graph: Graph) {
                     graph.bugTrace.record(BugTrace.Event.OUTSIDE_WAKE_WINDOW)
             }
             val reviewed = request.reviewedGuardedAlarm
-            if (reviewed != null && !AlarmSource.sameCandidate(reviewed, alarm)) return stale(R.string.guard_alarm_changed)
-            advanceGeneration()
+            if (reviewed != null && (!AlarmPolicy(s).followsPhone || !AlarmSource.sameCandidate(reviewed, alarm)))
+                return stale(R.string.guard_alarm_changed)
+            val approved = request.confirmedPhoneAlarm
+            if (approved != null && (automaticWake != null || request.confirmedShortcutWake != null ||
+                    !AlarmSource.canConfirm(approved, alarm, profile, s, graph.now())))
+                return stale(R.string.guard_alarm_changed)
             val explicit = request.confirmedShortcutWake?.let { TonightOverride(it.toString(), graph.now().toString()) }
                 ?: s.resolveWakeOverride(graph.now()).takeUnless { AlarmPolicy(s).requiresWakeConfirmation(profile) && automaticWake?.fromAlarm == true }
             val override = explicit ?: automaticWake?.let {
                 io.github.willzy12h.nocturne.core.plan.TonightOverride(it.time.toString(), graph.now().toString())
             }
             val prepared = graph.runner().prepareStart(profile, alarm?.time, s.workingSlot, request.deviceId!!,
-                old?.identity, old, override, s, alarm?.creator, scheduledStart)
+                old?.identity, old, override, s, alarm?.creator, scheduledStart, confirmedPhoneWake = approved?.time)
             val attributed = if (explicit == null && automaticWake != null && prepared is Preparation.Ready)
                 Preparation.Ready(prepared.change.copy(intended = prepared.change.intended.copy(
                     wakeOrigin = WakeOrigin.AUTO_START, wakeFromAlarm = automaticWake.fromAlarm,
@@ -708,6 +771,8 @@ class NightActions(private val graph: Graph) {
                         else -> null
                     }))) else prepared
             if (attributed is Preparation.Ready) {
+                // An unresolved wake (for example a previously rendered widget) cannot discard Resume.
+                advanceGeneration()
                 graph.bugTrace.record(when {
                     explicit != null -> BugTrace.Event.MANUAL_WAKE
                     automaticWake != null -> BugTrace.Event.SCHEDULED_WAKE
@@ -720,9 +785,12 @@ class NightActions(private val graph: Graph) {
             return apply(attributed, R.string.runtime_started, validate = {
                 if (!stillEligible()) throw PlanException(text(R.string.auto_start_skip_changed))
                 val currentSettings = repo.settings.value
-                if (s.wakeProtection != currentSettings.wakeProtection || s.tonightWakeWindow != currentSettings.tonightWakeWindow)
+                if (s.wakeProtection != currentSettings.wakeProtection || s.tonightWakeWindow != currentSettings.tonightWakeWindow ||
+                    s.wakePreference != currentSettings.wakePreference)
                     throw PlanException(text(R.string.guard_alarm_changed))
-                if (AlarmPolicy(s).requiresWakeConfirmation(profile) && explicit == null && automaticWake == null &&
+                if (approved != null && !AlarmSource.canConfirm(approved, AlarmSource.describe(context, currentSettings),
+                        profile, currentSettings, graph.now())) throw PlanException(text(R.string.guard_alarm_changed))
+                if (approved == null && AlarmPolicy(s).requiresWakeConfirmation(profile) && explicit == null && automaticWake == null &&
                     prepared is Preparation.Ready && prepared.change.intended.wakeFromAlarm &&
                     (alarm == null || !AlarmSource.sameCandidate(alarm, AlarmSource.describe(context, repo.settings.value))))
                     throw PlanException(text(R.string.guard_alarm_changed))
@@ -1323,7 +1391,7 @@ class NightActions(private val graph: Graph) {
         }
         if (night.isQuickPreset) return local(R.string.quick_sequence_fixed)
         if (night.isNap) return local(R.string.nap_fixed_wake)
-        if (guardedWake(night)) return local(R.string.runtime_unchanged)
+        if (ignoresPhoneChanges(night)) return local(R.string.runtime_unchanged)
         if (!graph.now().isBefore(ZonedDateTime.parse(night.wakeUpStart))) {
             expireRetimeFor(night.recordId)
             return local(R.string.runtime_unchanged)
@@ -1461,12 +1529,22 @@ class NightActions(private val graph: Graph) {
     /** A Boost that displaced [night] and may have run. An old FAILED entry wrote nothing (IR-06). */
     private fun hasUnfinishedReplacement(night: ActiveNight): Boolean =
         repo.runtime.value.slotWrite?.let { it.startRequested && it.displaced == night.identity && it.confidence != Confidence.FAILED } == true
+    /** Skip no-op alarm broadcasts before scheduling a wakeup. A real pending repair still owns its retry. */
+    internal fun needsAlarmObservation(): Boolean {
+        val night = repo.activeNight.value ?: return false
+        return retimePending || (!night.isNap && !night.isQuickPreset && !ignoresPhoneChanges(night))
+    }
+
+    private fun ignoresPhoneChanges(night: ActiveNight): Boolean =
+        night.wakeOrigin == WakeOrigin.OVERRIDE || guardedWake(night)
+
     private fun guardedWake(night: ActiveNight): Boolean =
-        night.wakeLocked || night.profile?.wakeSource?.usesWakeGuard == true || repo.profile(night.profileId)?.wakeSource?.usesWakeGuard == true
+        night.wakeLocked || !AlarmPolicy(repo.settings.value).followsPhone ||
+            night.profile?.wakeSource?.usesWakeGuard == true || repo.profile(night.profileId)?.wakeSource?.usesWakeGuard == true
 
     private suspend fun queueRetimeLocked(observationId: String? = null): CommandOutcome {
         val n = repo.activeNight.value ?: return refused(R.string.runtime_no_night)
-        if (n.wakeOrigin == WakeOrigin.OVERRIDE || guardedWake(n)) return local(R.string.runtime_unchanged)
+        if (ignoresPhoneChanges(n)) return local(R.string.runtime_unchanged)
         val alarm = AlarmSource.describe(context, repo.settings.value)
         if (alarm?.counts == false) return local(R.string.runtime_unchanged)
         val deadline = ZonedDateTime.parse(n.wakeUpStart)
@@ -1499,12 +1577,16 @@ class NightActions(private val graph: Graph) {
     }
     private suspend fun retryRetimeLocked(): CommandOutcome {
         val execution = currentCoroutineContext()[RetimeExecution]
-        val pending = repo.runtime.value.retime ?: return when {
-            repo.activeNight.value == null -> refused(R.string.runtime_no_night)
-            repo.activeNight.value?.let { it.confidence != Confidence.CONFIRMED || hasUnfinishedReplacement(it) } == true -> refused(R.string.runtime_reconcile_needed)
-            repo.activeNight.value?.trackingManual == true -> refused(R.string.runtime_manual_tracking)
-            repo.activeNight.value?.let(::retimeWasExpired) == true -> local(R.string.runtime_retime_expired)
-            else -> local(R.string.runtime_unchanged)
+        val pending = repo.runtime.value.retime ?: run {
+            val night = repo.activeNight.value ?: return refused(R.string.runtime_no_night)
+            return when {
+                night.confidence != Confidence.CONFIRMED || hasUnfinishedReplacement(night) -> refused(R.string.runtime_reconcile_needed)
+                // A queued retry can arrive after a locked wake ignored the broadcast. It has no change to refuse.
+                night.trackingManual && ignoresPhoneChanges(night) -> local(R.string.runtime_unchanged)
+                night.trackingManual -> refused(R.string.runtime_manual_tracking)
+                retimeWasExpired(night) -> local(R.string.runtime_retime_expired)
+                else -> local(R.string.runtime_unchanged)
+            }
         }
         val n = repo.activeNight.value
         if (!graph.now().isBefore(ZonedDateTime.parse(pending.deadline))) {
@@ -1785,21 +1867,30 @@ class NightActions(private val graph: Graph) {
             Notifications.showWakeUp(context, updated, repo.settings.value, logNotice = false)
         CommandOutcome(OutcomeKind.LOCAL, text(R.string.runtime_manual_tracking))
     }
+    private suspend fun reconnectForReport() {
+        graph.bluetoothTrace.event(RadioEvent.FRESH_REPORT_REQUEST, currentCoroutineContext()[RadioTask])
+        graph.link.disconnect()
+        graph.link.connect()
+    }
+
     private suspend fun freshStatus(): DeviceStatus = freshReport().status
     /**
      * The chosen BedJet's next report. Commands reconnect first, under whole-command ownership, because an existing
      * READY status may predate the operation. A read-only background read passes [reconnect] false: the connection
      * it holds streams reports by itself, so a report received after this call is just as fresh.
      */
-    private suspend fun freshReport(progress: ReportProgress = ReportProgress.WITH_PROGRESS, reconnect: Boolean = true): SourcedStatus {
+    private suspend fun freshReport(
+        progress: ReportProgress = ReportProgress.WITH_PROGRESS,
+        reconnect: Boolean = true,
+        boundary: Long? = null,
+    ): SourcedStatus {
         val target = repo.settings.value.deviceId()
         // Default links stamp their cached snapshot lazily; observe it before the read's receipt boundary.
-        graph.link.latestSourcedStatus()
-        val receivedAfter = StatusReceiptOrder.next()
-        if (reconnect) {
-            graph.link.disconnect()
-            graph.link.connect()
+        val receivedAfter = boundary ?: run {
+            graph.link.latestSourcedStatus()
+            StatusReceiptOrder.next()
         }
+        if (reconnect) reconnectForReport()
         // Only the chosen BedJet's own report counts: one from a session still on another unit says nothing about it.
         // A status that never arrives is a failed attempt with nothing written. Only this wait's own timeout is turned
         // into that: a cancellation from outside, such as the owner's budget running out, still cancels.
@@ -2915,6 +3006,9 @@ class NightActions(private val graph: Graph) {
         })
     }
 }
+
+/** Explicit grey taps retain the normal retry budget. Automatic reads get one radio attempt. */
+enum class WidgetReadSource { SCHEDULED, NEARBY, TAP }
 
 /** How a background widget read went. Only [NOT_REACHED] counts towards reading less often. */
 enum class WidgetRead {

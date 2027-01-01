@@ -46,9 +46,15 @@ first, so you can compare and download it; the app never checks or downloads any
   *Middle* stretches or shrinks to fill the night. *Wake-up* ends exactly at your alarm. *After wake* is optional,
   for example keep warm for 30 minutes. Every profile has fan and temperature limits that the whole night stays
   inside. Seasonal presets are included to start from.
-- **Follows your alarm.** Nocturne reads the next alarm from the apps you choose: your clock apps by default, plus
-  any other app you tick, such as a white-noise or sleep app. Calendar and reminder alarms are ignored. If you move
-  the alarm during the night, the plan on the BedJet is rewritten. With no alarm it uses the profile's own wake time. A manual start before noon uses the previous evening's profile. Tonight shows the date and source of the wake target.
+- **Choose your wake.** In **Settings → Wake protection**, choose **Follow phone alarm** (the existing default),
+  **Confirm phone alarm** to review a phone suggestion alongside your usual wake, or **Use my schedule** to
+  ignore phone alarms. Android exposes a single next event. It can be a sleep schedule and can hide a later
+  ringing alarm. **Re-check alarm** reads that same Android source. Nocturne cannot inspect the rest of the list.
+  A profile with **Wake with my alarm** off keeps its own time. **Set tonight** can override it for one night.
+  A manual start before noon uses the previous evening's profile.
+  Confirmed and scheduled wake choices stay fixed through Resume. An unprotected night following an alarm can
+  still accept eligible phone changes. For automatic starts that need confirmation, set a one-night wake or
+  choose an explicit scheduled time. Nocturne skips an unresolved start.
 - **Runs on the BedJet itself.** Tonight's plan goes into one BedJet programme slot (slot 3 by default). The first
   time a slot is overwritten, what was in it is saved so you can put it back.
 - **Waits for the BedJet.** Commands connect first and only count as done when the BedJet reports back. If it
@@ -77,6 +83,10 @@ first, so you can compare and download it; the app never checks or downloads any
   diagnostics. This adds no polling, alarms or Bluetooth scans. Counts are grouped by minute and saved in
   batches, so a process stop can lose recent events. Clearing this view leaves the widget totals intact.
   The counts cannot tell you how often a launcher drew a widget or how much battery it used.
+- **Bluetooth activity** in **Settings → Help and about → Diagnostics** is a separate recording you can start
+  when investigating a connection. Nocturne releases an unused connection when the screen turns off. A command
+  that still needs the connection can finish. A widget check yields to a deliberate tap. Other apps can keep the
+  same physical link open. The recorder only sees Nocturne's own work. Review the text before saving a copy.
 - **Shortcuts** for Start tonight, Turbo, Boost and Off, usable from Samsung Modes & Routines and Bixby, and a
   **Quick Settings tile** that shows tonight's status and opens the app.
 - **Auto-start** at a fixed time or a set time before your alarm, optionally only while charging, and a

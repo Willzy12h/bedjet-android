@@ -41,6 +41,7 @@ import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
 import io.github.willzy12h.nocturne.core.store.ScheduledWake
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import io.github.willzy12h.nocturne.core.plan.AlarmPolicy
 import io.github.willzy12h.nocturne.core.store.NightRecord
 import io.github.willzy12h.nocturne.platform.*
@@ -194,7 +195,14 @@ import kotlin.math.roundToInt
                 Text(stringResource(label), Modifier.weight(1f))
             }
         }
-        if (config.wakeMode == ScheduledWake.ALARM) {
+        val needsWakeChoice = saved.wakePreference == WakePreference.CONFIRM_PHONE &&
+            (config.wakeMode == ScheduledWake.ALARM ||
+                (config.wakeMode == ScheduledWake.INHERIT && selected?.wakeSource?.useAlarm == true))
+        if (needsWakeChoice) {
+            Text(stringResource(R.string.wake_automation_check), style = MaterialTheme.typography.bodySmall)
+        } else if (config.wakeMode == ScheduledWake.ALARM && saved.wakePreference == WakePreference.SCHEDULE) {
+            Text(stringResource(R.string.wake_automation_schedule), style = MaterialTheme.typography.bodySmall)
+        } else if (config.wakeMode == ScheduledWake.ALARM) {
             AutomationSwitch(stringResource(R.string.scheduled_skip_missing), config.skipIfMissing, editable) { value ->
                 save { it.copy(skipIfMissing = value) }
             }
@@ -222,6 +230,8 @@ import kotlin.math.roundToInt
                 wake != null && plan.wakeSource == AutoStartWakeSource.PROFILE ->
                     stringResource(R.string.auto_start_profile_fallback, Format.clock(wake))
                 !config.enabled -> stringResource(R.string.auto_start_disabled)
+                needsWakeChoice || (config.wakeMode == ScheduledWake.ALARM && saved.wakePreference == WakePreference.SCHEDULE) ->
+                    stringResource(R.string.wake_automation_unavailable)
                 config.wakeMode == ScheduledWake.ALARM && config.skipIfMissing && editable && saved.targetDevice == config.deviceId ->
                     stringResource(R.string.scheduled_no_alarm)
                 guarded && editable && saved.targetDevice == config.deviceId -> stringResource(R.string.auto_start_no_guarded_wake)

@@ -73,6 +73,9 @@ interface BedJetLink {
 
     /** Suspends until the unit is ready for commands, or throws [BedJetError.NotConnected]. */
     suspend fun connect()
+
+    /** Opportunistic status only. A real radio gets one try and never sends a device-name command. */
+    suspend fun connectForRead() = connect()
     suspend fun disconnect()
     /** Writes a command and waits for the unit to acknowledge it. */
     suspend fun send(command: ByteArray)

@@ -16,6 +16,69 @@ import org.junit.Test
 /** The real session holder, with virtual time only replacing coroutine scheduling. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ForegroundConnectionTest {
+    @Test fun displayOffCutsShortAnExistingGraceAndScreenOnDoesNotConnectAHiddenApp() = runTest {
+        val link = ReadyLink()
+        var lit = true
+        val sessions = LinkSessions(backgroundScope, { link }, { testScheduler.currentTime }, interactive = { lit })
+        sessions.holdForScreen(true)
+        runCurrent()
+        sessions.holdForScreen(false)
+        advanceTimeBy(4_000)
+        assertEquals(LinkState.READY, link.state.value)
+        lit = false
+        sessions.onPowerChanged()
+        runCurrent()
+        assertEquals(1, link.disconnects)
+        assertEquals(false, sessions.hasStatusDemand)
+        lit = true
+        sessions.onPowerChanged()
+        advanceTimeBy(40_000)
+        assertEquals(1, link.connects)
+        assertEquals(1, link.disconnects)
+    }
+
+    @Test fun displayOffDropsOnlyScreenDemandAndClosingTheLastCommandDoesNotWaitForUptime() = runTest {
+        val link = ReadyLink()
+        var lit = true
+        val sessions = LinkSessions(backgroundScope, { link }, { testScheduler.currentTime }, interactive = { lit })
+        sessions.holdForScreen(true)
+        val done = CompletableDeferred<Unit>()
+        backgroundScope.launch { sessions.withConnection { done.await() } }
+        runCurrent()
+        lit = false
+        sessions.onPowerChanged()
+        sessions.holdForScreen(false)
+        runCurrent()
+        assertEquals(true, sessions.hasStatusDemand)
+        assertEquals(0, link.disconnects)
+        done.complete(Unit)
+        runCurrent()
+        assertEquals(false, sessions.hasStatusDemand)
+        assertEquals(1, link.disconnects)
+        sessions.withConnection { assertEquals(LinkState.READY, it.state.value) }
+        assertEquals(2, link.disconnects)
+        assertEquals(0, testScheduler.currentTime)
+    }
+
+    @Test fun turningTheScreenOffWithNoStopResumesOnlyIfTheWindowIsStillVisible() = runTest {
+        val link = ReadyLink()
+        var lit = true
+        val sessions = LinkSessions(backgroundScope, { link }, { testScheduler.currentTime }, interactive = { lit })
+        sessions.holdForScreen(true)
+        runCurrent()
+        lit = false
+        sessions.onPowerChanged()
+        runCurrent()
+        assertEquals(LinkState.SEARCHING, link.state.value)
+        assertEquals(1, link.disconnects)
+        lit = true
+        sessions.onPowerChanged()
+        runCurrent()
+        assertEquals(2, link.connects)
+        sessions.holdForScreen(false)
+        runCurrent()
+    }
+
     @Test fun hidingKeepsTheReadyConnectionUntilThirtySecondsThenDisconnects() = runTest {
         val link = ReadyLink()
         val sessions = LinkSessions(backgroundScope, { link }, { testScheduler.currentTime })

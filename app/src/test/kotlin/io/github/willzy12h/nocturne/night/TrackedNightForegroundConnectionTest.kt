@@ -2,6 +2,8 @@ package io.github.willzy12h.nocturne.night
 
 import io.github.willzy12h.nocturne.operationIntent
 import android.app.AlarmManager
+import android.content.Intent
+import android.os.PowerManager
 import android.os.Looper
 import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.Graph
@@ -28,7 +30,13 @@ import java.time.ZoneOffset
 class TrackedNightForegroundConnectionTest {
     @get:Rule val graphs = GraphLifecycle()
 
-    @Test fun aTrackedProgrammeNeitherExtendsGraceNorChangesItsWakeAndEndWhenGraceExpires() = runBlocking {
+    @Test fun aTrackedProgrammeNeitherExtendsGraceNorChangesItsWakeAndEndWhenGraceExpires() =
+        verifyRelease(lockDuringGrace = false)
+
+    @Test fun lockingDuringGraceReleasesNowAndUnlockCannotReconnectAHiddenApp() =
+        verifyRelease(lockDuringGrace = true)
+
+    private fun verifyRelease(lockDuringGrace: Boolean) = runBlocking {
         val app = RuntimeEnvironment.getApplication() as App
         val graph = graphs.fresh { Graph(app) }
         ReflectionHelpers.setField(app, "graph", graph)
@@ -49,9 +57,23 @@ class TrackedNightForegroundConnectionTest {
         assertTrue(before.any { it.first == NightAlarms.ACTION_NIGHT_END })
         graph.sessions.holdForScreen(false)
         shadowOf(Looper.getMainLooper()).idle()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(29_999))
-        assertEquals(LinkState.READY, graph.link.state.value)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+        if (lockDuringGrace) {
+            val power = shadowOf(app.getSystemService(PowerManager::class.java))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+            assertEquals(LinkState.READY, graph.link.state.value)
+            try {
+                power.turnScreenOn(false)
+                app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(LinkState.SEARCHING, graph.link.state.value)
+            } finally { power.turnScreenOn(true) }
+            app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+            shadowOf(Looper.getMainLooper()).idle()
+        } else {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(29_999))
+            assertEquals(LinkState.READY, graph.link.state.value)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+        }
         assertEquals(LinkState.SEARCHING, graph.link.state.value)
         assertEquals(night, graph.repository.activeNight.value)
         assertEquals(before, scheduled())

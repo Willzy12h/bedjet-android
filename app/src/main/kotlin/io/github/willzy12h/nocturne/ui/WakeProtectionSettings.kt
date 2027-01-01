@@ -1,6 +1,12 @@
 package io.github.willzy12h.nocturne.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import io.github.willzy12h.nocturne.core.store.AlarmApps
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -21,10 +27,44 @@ import io.github.willzy12h.nocturne.core.store.Settings
 import io.github.willzy12h.nocturne.core.store.deviceId
 import java.time.DayOfWeek
 
+internal fun wakePreferenceLabel(preference: WakePreference) = when (preference) {
+    WakePreference.FOLLOW_PHONE -> R.string.wake_follow_phone
+    WakePreference.CONFIRM_PHONE -> R.string.wake_confirm_phone
+    WakePreference.SCHEDULE -> R.string.wake_use_schedule
+}
+
+@Composable
+private fun WakePreferencePicker(model: AppViewModel, settings: Settings) {
+    Text(stringResource(R.string.wake_preference_title), style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
+        WakePreference.entries.forEach { mode ->
+            val selected = settings.wakePreference == mode
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("wake-preference-${mode.name}")
+                .selectable(selected, role = Role.RadioButton) {
+                    if (!selected) model.updateSettings { it.copy(wakePreference = mode) }
+                }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                RadioButton(selected = selected, onClick = null, colors = nocturneRadioColors())
+                Text(stringResource(wakePreferenceLabel(mode)), Modifier.weight(1f))
+            }
+        }
+    }
+    Note(stringResource(when (settings.wakePreference) {
+        WakePreference.FOLLOW_PHONE -> R.string.wake_follow_help
+        WakePreference.CONFIRM_PHONE -> R.string.wake_confirm_help
+        WakePreference.SCHEDULE -> R.string.wake_schedule_help
+    }))
+    if (settings.alarmApps == AlarmApps.NONE && settings.wakePreference != WakePreference.SCHEDULE)
+        Note(stringResource(R.string.wake_source_disabled))
+    Note(stringResource(R.string.wake_preference_fixed))
+    HorizontalDivider()
+}
+
 @Composable
 internal fun WakeProtectionSettings(model: AppViewModel, settings: Settings) {
     var settingUp by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    WakePreferencePicker(model, settings)
     val policy = settings.validWakeProtection()
     if (policy == null) {
         Note(stringResource(R.string.wake_protection_intro))

@@ -300,11 +300,18 @@ fun ProfileEditor(model: AppViewModel, original: Profile, onDone: () -> Unit,
                     SwitchRow(stringResource(R.string.editor_wake_with_alarm), stringResource(R.string.editor_wake_with_alarm_help), profile.wakeSource.useAlarm) {
                         profile = profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = it))
                     }
-                    if (profile.wakeSource.useAlarm) SwitchRow(stringResource(R.string.guard_wake_switch),
+                    if (profile.wakeSource.useAlarm && settings.validWakeProtection() != null)
+                        Note(stringResource(R.string.wake_profile_rule_hint))
+                    else if (profile.wakeSource.useAlarm) SwitchRow(stringResource(R.string.guard_wake_switch),
                         stringResource(R.string.guard_wake_help), profile.wakeSource.guardPhoneWake) {
                         profile = profile.copy(wakeSource = profile.wakeSource.copy(guardPhoneWake = it))
                     }
-                    TimeRow(stringResource(if (profile.wakeSource.useAlarm) R.string.editor_wake_no_alarm else R.string.wake_time), profile.wakeSource.defaultWakeMinute) {
+                    val wakeLabel = when {
+                        !profile.wakeSource.useAlarm -> R.string.wake_time
+                        settings.validWakeProtection() != null -> R.string.wake_profile_fallback
+                        else -> R.string.editor_wake_no_alarm
+                    }
+                    TimeRow(stringResource(wakeLabel), profile.wakeSource.defaultWakeMinute) {
                         profile = profile.copy(wakeSource = profile.wakeSource.copy(defaultWakeMinute = it))
                     }
                     Text(stringResource(R.string.weekly_used), style = MaterialTheme.typography.labelLarge)

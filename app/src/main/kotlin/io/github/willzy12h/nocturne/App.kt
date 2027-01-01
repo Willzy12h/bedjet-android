@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne
 
 import android.app.Activity
+import io.github.willzy12h.nocturne.diagnostics.BluetoothTrace
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
 import android.app.Application
 import android.os.Bundle
 import android.content.Context
@@ -36,11 +38,20 @@ class App : Application() {
     internal val visible get() = started > 0
 
     private val screens = object : ActivityLifecycleCallbacks {
-        override fun onActivityStarted(activity: Activity) { started++ }
+        override fun onActivityStarted(activity: Activity) {
+            started++
+            if (started == 1) {
+                graph.bluetoothTrace.state()
+                graph.bluetoothTrace.event(RadioEvent.VISIBLE)
+            }
+        }
         override fun onActivityStopped(activity: Activity) {
             if (started == 0) return
             started--
-            if (!visible && !activity.isChangingConfigurations) graph.activityMeter.checkpoint(leaving = true)
+            if (!visible && !activity.isChangingConfigurations) {
+                graph.activityMeter.checkpoint(leaving = true)
+                graph.bluetoothTrace.event(RadioEvent.HIDDEN, checkpoint = true)
+            }
         }
         override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
         override fun onActivityResumed(activity: Activity) = Unit
@@ -80,6 +91,7 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val activityMeter = io.github.willzy12h.nocturne.diagnostics.ActivityMeter(context, scope,
         isVisible = { (context.applicationContext as? App)?.visible == true })
+    internal val bluetoothTrace = BluetoothTrace(context, scope) { (context.applicationContext as? App)?.visible == true }
     private var traceExpiry: Job? = null
 
     fun startBugTrace() {
@@ -107,7 +119,9 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
         }
     }
     val repository = repositoryFactory?.invoke(scope) { now() } ?: Repository(context, scope) { now() }
-    val bleLink by lazy { AndroidBedJetLink(context) { repository.settings.value.deviceId() } }
+    val bleLink by lazy {
+        AndroidBedJetLink(context) { repository.settings.value.deviceId() }.also { it.traceTo(bluetoothTrace) }
+    }
     private var demoTicker: Job? = null
     @Volatile private var demoLinkHolder = newDemoLink()
     private val demoLink: DemoBedJet get() = demoLinkHolder.value
@@ -154,7 +168,10 @@ class Graph(val context: Context, private val linkOverride: BedJetLink? = null,
         // The application does not expose a first screen or start side effects until this durable boundary passes.
         // Kept synchronous on purpose: a receiver or widget woken at 3 a.m. must never act on half-loaded settings or a
         // night that hasn't been read yet. The load is a few small files, so the wait is short.
-        if (!runBlocking(Dispatchers.IO) { repository.migrateLegacyDemoSelection() }) return
+        if (!runBlocking(Dispatchers.IO) {
+                runCatching { bluetoothTrace.restore() }
+                repository.migrateLegacyDemoSelection()
+            }) return
         platform.start()
         // A waiting widget tap belonged to the previous process. A cold start must neither replay it
         // nor keep showing a connection attempt that cannot finish here.

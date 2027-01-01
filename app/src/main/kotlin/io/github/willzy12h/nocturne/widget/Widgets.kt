@@ -1,6 +1,7 @@
 package io.github.willzy12h.nocturne.widget
 
 import io.github.willzy12h.nocturne.ui.modeTileInk
+import io.github.willzy12h.nocturne.platform.PlatformActionActivity
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
@@ -252,8 +253,10 @@ private fun control(context: Context, action: WidgetAction, kind: String, id: Gl
     val preset = request.actionPreset ?: action.preset
     // Asleep, a grey button connects first and then runs; Off keeps its own path, which does the same for Off.
     val asleep = link != WidgetLinkState.AWAKE && !stopsBedJet(action.command)
+    val wakeReview = PlatformActionActivity.wakeReviewIntent(context, request)
     val click = when {
         settings.deviceId() == null && !settings.demoMode -> actionStartActivity(Intent(context, MainActivity::class.java))
+        wakeReview != null -> actionStartActivity(wakeReview)
         // Asleep, the tap waits for the connection and then runs; one needing confirmation only reconnects.
         asleep -> if (widgetNeedsConfirmation(request, active)) actionRunCallback<WidgetReconnectCallback>()
             else actionRunCallback<WidgetReconnectCallback>(widgetParameters(request, kind))

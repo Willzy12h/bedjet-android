@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import io.github.willzy12h.nocturne.R
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +48,24 @@ class SettingsNavigationTest {
             ui.compose.onNodeWithTag("settings-back").performClick()
             row(id).assertExists()
         }
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun wakeChoiceIsAccessibleRetainedAndIndependentOfProtectionSetup() {
+        settings()
+        row("wake-protection").performClick()
+        fun choice(mode: WakePreference) = ui.compose.onNodeWithTag("wake-preference-" + mode.name).performScrollTo()
+        choice(WakePreference.FOLLOW_PHONE).assertIsSelected()
+        for (mode in listOf(WakePreference.CONFIRM_PHONE, WakePreference.SCHEDULE)) {
+            choice(mode).assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+            ui.waitUntil { ui.model.settings.value.wakePreference == mode }
+            choice(mode).assertIsSelected()
+            if (mode == WakePreference.CONFIRM_PHONE) ui.capture("wake-preference")
+            assertEquals(null, ui.graph.repository.settings.value.wakeProtection)
+        }
+        ui.compose.activityRule.scenario.recreate()
+        choice(WakePreference.SCHEDULE).assertIsSelected()
+        choice(WakePreference.FOLLOW_PHONE).assertIsNotSelected()
     }
 
     @Test fun dismissingWakeProtectionFromSettingsLeavesItDisabled() {

@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import io.github.willzy12h.nocturne.core.store.*
 import io.github.willzy12h.nocturne.data.CrashLog
 import io.github.willzy12h.nocturne.R
@@ -82,6 +84,65 @@ class DiagnosticsDisclosureTest {
             explanation.contains("crash", ignoreCase = true))
     }
 
+
+    @Test fun bluetoothTraceIsOptInHasASeparateReviewAndCancellationAndDeleteAreSafe() {
+        val graph = ui.graph
+        val c = ui.compose
+        val trace = graph.bluetoothTrace
+        assertEquals(io.github.willzy12h.nocturne.diagnostics.BluetoothTrace.State.OFF, trace.state())
+        ui.tab(ui.s(R.string.tab_settings))
+        c.openSettingsPage("about")
+        fun tap(tag: String, scroll: Boolean = true) {
+            ui.checkControl(c.onNodeWithTag(tag), tag, scroll).performTouchInput { click() }
+        }
+        tap("ble-activity")
+        ui.checkLayout(c.onNodeWithText(ui.s(R.string.ble_activity_privacy)), "Bluetooth privacy")
+        ui.capture("bluetooth-consent")
+        tap("ble-start")
+        tap("ble-close", false)
+        assertTrue(trace.recording)
+        trace.event(io.github.willzy12h.nocturne.diagnostics.RadioEvent.GRACE_MS, value = 876543L)
+        assertTrue(!graph.actions.diagnostics().contains("876543"))
+        tap("ble-activity")
+        tap("ble-stop")
+        tap("ble-review")
+        c.onNodeWithTag("ble-report").assertIsDisplayed()
+        ui.capture("bluetooth-review")
+        val uri = writableTestDocument("cancelled-bluetooth.txt")
+        val output = ByteArrayOutputStream()
+        shadowOf(graph.context.contentResolver).registerOutputStream(uri, output)
+        tap("ble-save", false)
+        val request = requireNotNull(shadowOf(c.activity).nextStartedActivityForResult)
+        assertEquals("text/plain", request.intent.type)
+        c.runOnUiThread {
+            assertTrue(c.activity.activityResultRegistry.dispatchResult(request.requestCode,
+                android.app.Activity.RESULT_CANCELED, Intent().setData(uri)))
+        }
+        ui.waitUntil { c.onAllNodesWithTag("ble-review").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, output.size())
+        tap("ble-review")
+        tap("ble-save", false)
+        val save = requireNotNull(shadowOf(c.activity).nextStartedActivityForResult)
+        c.runOnUiThread {
+            assertTrue(c.activity.activityResultRegistry.dispatchResult(save.requestCode,
+                android.app.Activity.RESULT_OK, Intent().setData(uri)))
+        }
+        ui.waitUntil { output.size() > 0 }
+        val body = output.toString(Charsets.UTF_8)
+        assertTrue(body.contains("GRACE_MS value=876543"))
+        assertTrue(body.contains("relative times"))
+        assertTrue(!body.contains(ALARM_SOURCE))
+        tap("ble-delete")
+        tap("ble-close", false)
+        tap("ble-delete")
+        val labels = mutableListOf<TextLayoutResult>()
+        c.onNode(hasText(ui.s(R.string.settings_delete)) and hasAnyAncestor(hasTestTag("ble-delete-confirm")),
+            useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labels) }
+        assertEquals(Palette.MIDNIGHT_INK.tokens.onPrimary, labels.single().layoutInput.style.color)
+        tap("ble-delete-confirm")
+        assertEquals(io.github.willzy12h.nocturne.diagnostics.BluetoothTrace.State.OFF, trace.state())
+        tap("ble-close", false)
+    }
 
     @Test fun activitySummaryControlsAreReachableAt320DpAnd200PercentAndNotInExports() {
         val graph = ui.graph
