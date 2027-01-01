@@ -44,6 +44,10 @@ enum class UnnamedAlarms {
     ALWAYS,
 }
 
+/** How a normal night may use the one alarm-clock event Android exposes. Independent of the app allow-list. */
+@Serializable
+enum class WakePreference { FOLLOW_PHONE, CONFIRM_PHONE, SCHEDULE }
+
 /** Where wake-up alarms may come from. Alarms from calendars, reminders and other apps are never used. */
 @Serializable
 enum class AlarmApps {
@@ -51,7 +55,7 @@ enum class AlarmApps {
     CLOCK_APPS,
     /** Only the one clock app in [Settings.alarmPackages]. */
     ONE_APP,
-    /** No alarms: every profile uses its own wake time. */
+    /** Exclude all phone sources. The shared usual wake still applies to alarm-enabled profiles. */
     NONE,
 }
 
@@ -141,6 +145,9 @@ data class Settings(
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val tonightWakeWindow: TonightWakeWindow? = null,
     val customPresets: List<io.github.willzy12h.nocturne.core.plan.QuickPreset> = emptyList(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val wakePreference: WakePreference = WakePreference.FOLLOW_PHONE,
 ) {
     fun normalisedRememberedBedJets(): List<String> = (listOfNotNull(targetDevice) + rememberedBedJets)
         .mapNotNull { id -> DeviceId.address(id)?.takeIf { it.matches(Regex("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")) }?.let(DeviceId::ble) }

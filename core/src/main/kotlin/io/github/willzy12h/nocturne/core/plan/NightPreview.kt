@@ -1,6 +1,7 @@
 package io.github.willzy12h.nocturne.core.plan
 
 import io.github.willzy12h.nocturne.core.store.Settings
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import io.github.willzy12h.nocturne.core.night.WakeOrigin
 import kotlinx.serialization.Serializable
 import java.time.Duration
@@ -34,8 +35,21 @@ class AlarmPolicy(private val settings: Settings = Settings()) {
         return date.atStartOfDay().plusMinutes(minute.toLong()).atZone(start.zone)
     }
 
+    val followsPhone: Boolean get() = settings.wakePreference == WakePreference.FOLLOW_PHONE
+
+    fun asksAboutPhone(profile: Profile): Boolean =
+        profile.wakeSource.useAlarm && settings.wakePreference == WakePreference.CONFIRM_PHONE
+
     fun requiresWakeConfirmation(profile: Profile): Boolean =
-        settings.validWakeProtection() != null || profile.wakeSource.usesWakeGuard
+        asksAboutPhone(profile) || (followsPhone && profile.wakeSource.useAlarm &&
+            (hasGlobalProtection || profile.wakeSource.usesWakeGuard))
+
+    /** A preference cannot make an otherwise ineligible phone event a usable wake. */
+    fun eligiblePhone(profile: Profile, start: ZonedDateTime, alarm: ZonedDateTime?, origin: String?,
+        shortestMinutes: Int? = null): ZonedDateTime? = alarm?.takeIf {
+        profile.wakeSource.useAlarm && settings.wakePreference != WakePreference.SCHEDULE &&
+            accept(it, origin, start, shortestMinutes) && acceptsGuardedWake(it, profile, start)
+    }
 
     fun acceptsGuardedWake(alarm: ZonedDateTime, profile: Profile, start: ZonedDateTime? = null): Boolean {
         settings.validWakeProtection()?.let { protection ->
@@ -66,7 +80,9 @@ class AlarmPolicy(private val settings: Settings = Settings()) {
 }
 
 data class Preview(val plan: Plan?, val wake: WakeChoice, val refusalReason: String?,
-    val durationProblem: NightDurationProblem? = null) {
+    val durationProblem: NightDurationProblem? = null,
+    /** Eligible alternative for explicit review only. It cannot authorise a Start. */
+    val phoneSuggestion: ZonedDateTime? = null) {
     /** A review draft is never a start decision. A guarded Start still needs the explicit wake
      * confirmation. Both display and local slider saves must use the same dated, viable plan. */
     fun planForEditing(profile: Profile, now: ZonedDateTime, settings: Settings): Plan? {
@@ -103,14 +119,21 @@ object NightPreview {
     }
 
     fun forStartNow(profile: Profile, now: ZonedDateTime, alarm: ZonedDateTime?, override: TonightOverride? = null,
-        settings: Settings = Settings(), alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null, tonightFans: Boolean = false): Preview {
+        settings: Settings = Settings(), alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null, tonightFans: Boolean = false,
+        confirmedPhoneWake: ZonedDateTime? = null): Preview {
         // A due automatic occurrence was agreed at its scheduled start. Compile only the time actually left.
         val windowStart = scheduledStart?.takeIf { !it.isAfter(now) && now.isBefore(it.plusMinutes(15)) } ?: now
         val overrideTime = override?.let { ZonedDateTime.parse(it.wakeAt) }?.takeIf { it.isAfter(now) }
-        val wake = if (overrideTime != null) WakeChoice(overrideTime, false, WakeOrigin.OVERRIDE)
-            else WakeResolver.resolve(profile, windowStart, alarm, AlarmPolicy(settings), alarmOrigin)
-        if (AlarmPolicy(settings).requiresWakeConfirmation(profile) && overrideTime == null && !wake.fromAlarm)
-            return Preview(null, wake, NightDurationProblem.CONFIRM_WAKE.name, NightDurationProblem.CONFIRM_WAKE)
+        val policy = AlarmPolicy(settings)
+        val suggestion = if (overrideTime == null && policy.asksAboutPhone(profile))
+            policy.eligiblePhone(profile, windowStart, alarm, alarmOrigin) else null
+        val wake = when {
+            overrideTime != null -> WakeChoice(overrideTime, false, WakeOrigin.OVERRIDE)
+            confirmedPhoneWake != null && suggestion?.isEqual(confirmedPhoneWake) == true -> WakeChoice(suggestion, true)
+            else -> WakeResolver.resolve(profile, windowStart, alarm, policy, alarmOrigin)
+        }
+        if (policy.requiresWakeConfirmation(profile) && overrideTime == null && !wake.fromAlarm)
+            return Preview(null, wake, NightDurationProblem.CONFIRM_WAKE.name, NightDurationProblem.CONFIRM_WAKE, suggestion)
         val length = Duration.between(windowStart, wake.time)
         if (!wake.time.isAfter(now) || length < WakeResolver.MIN_NIGHT || length > WakeResolver.MAX_NIGHT) {
             return Preview(null, wake, NightDurationProblem.OUTSIDE_WINDOW.name, NightDurationProblem.OUTSIDE_WINDOW)

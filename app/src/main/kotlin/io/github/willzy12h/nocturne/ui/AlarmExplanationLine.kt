@@ -61,6 +61,8 @@ fun AlarmExplanationLine(explanation: AlarmExplanation, wakeTimeShown: Boolean, 
         explanation.state == WakeExplanationState.MANUAL -> stringResource(R.string.alarm_row_manual)
         explanation.wakeOrigin == WakeOrigin.ALARM -> stringResource(R.string.alarm_row_alarm)
         explanation.wakeOrigin == WakeOrigin.OVERRIDE -> stringResource(R.string.alarm_row_tonight)
+        explanation.reason == AlarmReason.SCHEDULE -> stringResource(R.string.wake_schedule_row)
+        explanation.usualWakeToConfirm -> stringResource(R.string.wake_suggestion_row)
         explanation.reason == AlarmReason.NO_ALARM -> stringResource(R.string.alarm_row_missing)
         explanation.reason == AlarmReason.NO_PROFILE -> stringResource(R.string.alarm_source_no_profile)
         else -> stringResource(R.string.alarm_row_profile)

@@ -225,7 +225,7 @@ object WidgetReconnect {
             try {
                 redraw(context)
                 val read = try {
-                    BedJetService.runOwned(context, notifyFailures = false) { context.graph.actions.readForWidget() }
+                    BedJetService.runOwned(context, notifyFailures = false) { context.graph.actions.readForWidget(io.github.willzy12h.nocturne.night.WidgetReadSource.TAP) }
                 } catch (e: CancellationException) { throw e
                 } catch (_: Exception) { WidgetRead.NOT_REACHED }
                 apply(context, read, System.currentTimeMillis())

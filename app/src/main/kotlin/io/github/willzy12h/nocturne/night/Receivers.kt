@@ -49,7 +49,7 @@ class BootReceiver : BroadcastReceiver() {
 }
 class AlarmChangedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED || context.graph.repository.activeNight.value == null) return
+        if (intent.action != AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED || !context.graph.actions.needsAlarmObservation()) return
         NightAlarms.scheduleObservation(context, context.graph.now())
         local(context, notifyFailures = false) {
             // Some phones send several of these for one alarm change; they share one look at the alarm.

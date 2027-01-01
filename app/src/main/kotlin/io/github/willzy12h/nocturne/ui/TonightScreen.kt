@@ -109,8 +109,11 @@ import io.github.willzy12h.nocturne.core.plan.Plan
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.WakeResolver
 import io.github.willzy12h.nocturne.core.store.Settings
+import io.github.willzy12h.nocturne.core.store.WakePreference
+import io.github.willzy12h.nocturne.night.AlarmSource
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.night.AlarmExplanation
+import io.github.willzy12h.nocturne.night.AlarmReason
 import io.github.willzy12h.nocturne.night.AlarmSettingsTarget
 import io.github.willzy12h.nocturne.night.isStrayAlarm
 import io.github.willzy12h.nocturne.night.NightActions.Command
@@ -149,6 +152,15 @@ internal class TonightReview {
 
 @Composable
 internal fun rememberTonightReview() = rememberSaveable(saver = TonightReview.saver) { TonightReview() }
+
+/** Freeze the actual choice and its provenance for as long as the confirmation is on screen. */
+private data class WakeReviewOffer(
+    val request: CommandRequest,
+    val usual: ZonedDateTime,
+    val suggestion: AlarmSource.NextAlarm?,
+    val explanation: AlarmExplanation,
+    val usualFits: Boolean
+)
 
 /** Compact Tonight card, expandable plan details and the existing guarded quick controls. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -228,14 +240,16 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
         else -> (intention ?: night).wakeAt?.let { runCatching { ZonedDateTime.parse(it) }.getOrNull() }
     }
     val wakeOverride = settings.resolveWakeOverride(now)
-    val temporaryWakeWindow = settings.wakeWindow(now)
+    val canWindow = settings.validWakeProtection() != null && profile?.wakeSource?.useAlarm == true &&
+        settings.wakePreference != WakePreference.SCHEDULE
+    val temporaryWakeWindow = settings.wakeWindow(now).takeIf { canWindow }
     val confirmed = night != null && night.confidence == Confidence.CONFIRMED && nightStatus.confidence == Confidence.CONFIRMED
     val overridable = night == null || (confirmed && !night.trackingManual && !night.isTestRun && !night.isNap && !night.isQuickPreset)
     var wakeDetails by rememberSaveable { mutableStateOf(false) }
     var editingWakeMenu by rememberSaveable { mutableStateOf(false) }
     var setupWakeProtection by rememberSaveable { mutableStateOf(false) }
     var editingWindow by rememberSaveable { mutableStateOf(false) }
-    var confirmProtectionWake by remember { mutableStateOf<Pair<CommandRequest, ZonedDateTime>?>(null) }
+    var confirmProtectionWake by remember { mutableStateOf<WakeReviewOffer?>(null) }
     val pickWakeThen: (CommandRequest?) -> Unit = { start ->
         if (overridable) {
             val current = model.now()
@@ -290,7 +304,8 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
             }
         } }, confirmButton = { TextButton({ editingWakeMenu = false }) { Text(stringResource(R.string.feature_cancel)) } })
     if (wakeDetails) {
-        val rule = settings.validWakeProtection()?.rule(settings.wakingDate(now).dayOfWeek)
+        val rule = settings.validWakeProtection()?.takeIf { profile?.wakeSource?.useAlarm != false }
+            ?.rule(settings.wakingDate(now).dayOfWeek)
         val next = alarm
         AlertDialog(onDismissRequest = { wakeDetails = false }, title = { Text(stringResource(R.string.wake_details)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -316,7 +331,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     Text(stringResource(R.string.wake_rule_summary, Format.clockOfDay(rule.usualMinute),
                         Format.clockOfDay(temporaryWakeWindow?.firstMinute ?: rule.firstMinute),
                         Format.clockOfDay(temporaryWakeWindow?.lastMinute ?: rule.lastMinute)))
-                } else TextButton({ wakeDetails = false; setupWakeProtection = true }) {
+                } else if (profile?.wakeSource?.useAlarm != false) TextButton({ wakeDetails = false; setupWakeProtection = true }) {
                     Text(stringResource(R.string.wake_protection_setup))
                 }
                 TextButton(onClick = { wakeDetails = false; onOpenAlarmSettings() }) {
@@ -334,21 +349,45 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 }) { Text(stringResource(R.string.wake_end_stopped)) }
             } }, confirmButton = { TextButton({ wakeDetails = false }) { Text(stringResource(R.string.remote_close)) } })
     }
-    confirmProtectionWake?.let { (request, usual) ->
+    confirmProtectionWake?.let { (request, usual, suggestion, reviewed, usualFits) ->
+        val ask = request.reviewedWakePreference == WakePreference.CONFIRM_PHONE
+        val changed = ask && if (reviewed.alarm == null) alarm != null else !AlarmSource.sameCandidate(reviewed.alarm, alarm)
         AlertDialog(onDismissRequest = { confirmProtectionWake = null },
-            title = { Text(stringResource(R.string.guard_confirm_time, Format.dayClock(usual))) },
-            text = { Text(explanation.description(context, includeActionHint = false))
-                wakeOverride?.let { override ->
-                    runCatching { ZonedDateTime.parse(override.expiresAt) }.getOrNull()?.let { lapses ->
-                        Text(stringResource(R.string.override_expiry, Format.clock(lapses), lapses.format(DateTimeFormatter.ofPattern("EEE d MMM"))))
-                    }
-                } },
-            confirmButton = { TextButton({
-                confirmProtectionWake = null
-                model.setTonightWake(usual, null, target = request.deviceId, startAfterSave = request)
-            }) { Text(stringResource(R.string.tonight_start_now)) } },
+            modifier = Modifier.testTag("wake-confirmation"),
+            title = { Text(if (ask) stringResource(R.string.wake_review_title)
+                else stringResource(R.string.guard_confirm_time, Format.dayClock(usual))) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val detail = reviewed.description(context, includeActionHint = false)
+                Text(when {
+                    changed -> stringResource(R.string.guard_alarm_changed)
+                    ask && !usualFits -> stringResource(R.string.wake_cannot_offer_usual, Format.dayClock(usual))
+                    ask && suggestion == null && reviewed.alarm != null && reviewed.reason != AlarmReason.ALARMS_OFF ->
+                        stringResource(R.string.wake_ignored_usual, detail.trimEnd('.') + ".", Format.clock(usual))
+                    else -> detail
+                })
+                if (suggestion != null && !changed) Note(stringResource(R.string.wake_suggestion_hint))
+                if (ask && usualFits) Button({
+                    confirmProtectionWake = null
+                    model.runCaptured(request.copy(confirmedShortcutWake = usual))
+                }, Modifier.fillMaxWidth().testTag("wake-start-usual"), contentPadding = LakeControls.padding) {
+                    Text(stringResource(R.string.wake_start_for, Format.dayClock(usual)))
+                }
+                if (suggestion != null && !changed && !suggestion.time.isEqual(usual)) OutlinedButton({
+                    confirmProtectionWake = null
+                    model.runCaptured(request.copy(confirmedPhoneAlarm = suggestion))
+                }, Modifier.fillMaxWidth().testTag("wake-start-phone"), contentPadding = LakeControls.padding) {
+                    Text(stringResource(R.string.wake_start_phone, Format.phoneChoice(suggestion.time, usual)))
+                }
+            } },
+            confirmButton = {
+                if (ask) TextButton({ confirmProtectionWake = null }) { Text(stringResource(R.string.feature_cancel)) }
+                else TextButton({
+                    confirmProtectionWake = null
+                    model.setTonightWake(usual, null, target = request.deviceId, startAfterSave = request)
+                }, modifier = Modifier.testTag("wake-start-usual")) { Text(stringResource(R.string.tonight_start_now)) }
+            },
             dismissButton = { TextButton({ confirmProtectionWake = null; pickWakeThen(request) }) {
-                Text(stringResource(R.string.wake_exact_time))
+                Text(stringResource(if (ask) R.string.wake_pick_start else R.string.wake_exact_time))
             } })
     }
     val openExplanation = {
@@ -361,7 +400,8 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
     }
     val manualLabel = if (night?.trackingManual == true)
         stringResource(if (confirmed) R.string.tonight_manual_until else R.string.planned_end) else null
-    val phoneAlarm = if (night?.isNap == true) null else acceptedPhoneAlarm(settings, now, alarm, night)
+    val phoneAlarm = if (night?.isNap == true || settings.wakePreference != WakePreference.FOLLOW_PHONE) null
+        else acceptedPhoneAlarm(settings, now, alarm, night)
     // The same geometry also covers awaiting, stale and failed replies. The evidence
     // object, never the plan or the phone clock, decides which stage may be highlighted.
     val compactRun = regularSize && night != null && !night.isNap && !night.isQuickPreset &&
@@ -432,10 +472,13 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
     val startGuard = remember(target) { StartTapGuard() }
     val startAction: () -> Unit = {
         if (startGuard.accept(android.os.SystemClock.uptimeMillis())) profile?.let { selected ->
-            if (needsWake && settings.validWakeProtection() != null &&
-                preview?.durationProblem == io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE) {
-                confirmProtectionWake = CommandRequest(Command.START_NIGHT, selected.id, target,
-                    expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected)) to preview.wake.time
+            if (needsWake && (settings.validWakeProtection() != null || AlarmPolicy(settings).asksAboutPhone(selected)) &&
+                preview?.durationProblem == NightDurationProblem.CONFIRM_WAKE) {
+                val request = CommandRequest(Command.START_NIGHT, selected.id, target,
+                    expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected),
+                    reviewedWakePreference = settings.wakePreference)
+                confirmProtectionWake = WakeReviewOffer(request, preview.wake.time,
+                    alarm?.takeIf { preview.phoneSuggestion?.isEqual(it.time) == true }, explanation, plan != null)
             } else if (needsWake) {
                 wakeOfferProfile = selected.id
                 wakeOfferHash = reviewedProfileHash(selected)
@@ -443,7 +486,11 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
             } else if (AlarmPolicy(settings).requiresWakeConfirmation(selected) && preview?.wake?.fromAlarm == true && alarm != null) {
                 model.runCaptured(CommandRequest(Command.START_NIGHT, selected.id, target,
                     expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected),
-                    reviewedGuardedAlarm = alarm))
+                    reviewedGuardedAlarm = alarm, reviewedWakePreference = settings.wakePreference))
+            } else if (settings.wakePreference != WakePreference.FOLLOW_PHONE || !selected.wakeSource.useAlarm) {
+                model.runCaptured(CommandRequest(Command.START_NIGHT, selected.id, target,
+                    expected = null, requireIdentity = true, reviewedProfileHash = reviewedProfileHash(selected),
+                    reviewedWakePreference = settings.wakePreference, reviewedWakeOverride = wakeOverride?.wakeAt))
             } else model.run(Command.START_NIGHT, selected.id)
         }
     }
@@ -643,7 +690,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                         }
                     } else if (overridable) TextButton(modifier = Modifier.testTag("tonight-set").heightIn(min = 48.dp), enabled = tap == null, onClick = {
                         if (wakeOverride != null || temporaryWakeWindow != null) model.setTonightWake(null, null, target)
-                        else if (settings.validWakeProtection() != null) editingWakeMenu = true
+                        else if (canWindow) editingWakeMenu = true
                         else pickWake()
                     }) {
                         Text(stringResource(if (wakeOverride == null && temporaryWakeWindow == null)
@@ -735,7 +782,9 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
             // Routine phone-alarm information stays available in Details without
             // inserting a new row as the programme starts. Keep warnings on Tonight.
             @Composable fun wakeFacts() {
-                val wakeGuard = (night?.wakeLocked == true || (night == null && settings.validWakeProtection() != null) || night?.profile?.wakeSource?.usesWakeGuard == true || profile?.wakeSource?.usesWakeGuard == true) &&
+                val wakeGuard = (night?.wakeLocked == true ||
+                    (night == null && profile?.let { AlarmPolicy(settings).requiresWakeConfirmation(it) } == true) ||
+                    night?.profile?.wakeSource?.usesWakeGuard == true || profile?.wakeSource?.usesWakeGuard == true) &&
                     night?.isNap != true && night?.isQuickPreset != true && night?.isTestRun != true
                 val clearWake = night != null && wakeOverride != null && overridable
                 val compactWakeActions = compactIdle && clearWake && (wakeGuard || showAlarmRow)
@@ -759,9 +808,9 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                     } else null
                     val guardedOutcome = when {
                         !wakeGuard -> null
+                        needsWake -> stringResource(R.string.guard_waits_for_choice)
                         plan != null -> stringResource(R.string.guard_will_use,
                             if (preview?.wake?.fromAlarm == true) Format.alarmDayClock(plan.wake) else Format.dayClock(plan.wake))
-                        needsWake -> stringResource(R.string.guard_waits_for_choice)
                         else -> null
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -930,7 +979,7 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
 
         if (stableHeader) ProgrammeTools(model, plan, night, enabled = !busy && !awaiting,
             setTonight = { choiceDraft = chosen?.id; choosing = true },
-            pickWake = if (!overridable) null else if (night == null && settings.validWakeProtection() != null)
+            pickWake = if (!overridable) null else if (night == null && canWindow)
                 ({ editingWakeMenu = true }) else pickWake,
             planned = night != null && runningEvidence.stepIndex == null,
             wakeLabel = when {
@@ -938,6 +987,8 @@ internal fun TonightScreen(model: AppViewModel, modifier: Modifier, onEdit: (Pro
                 reviewingUsual || explanation.usualWakeToConfirm -> R.string.review_alarm_usual
                 preview?.wake?.origin == WakeOrigin.ALARM -> R.string.review_alarm_from_phone
                 preview?.wake?.origin == WakeOrigin.OVERRIDE -> R.string.review_alarm_override
+                preview?.wake?.origin == WakeOrigin.PROFILE_DEFAULT && settings.wakePreference == WakePreference.SCHEDULE &&
+                    profile.wakeSource.useAlarm -> R.string.wake_schedule_label
                 preview?.wake?.origin == WakeOrigin.PROFILE_DEFAULT -> R.string.review_alarm_from_profile
                 else -> R.string.parity_wake
             })

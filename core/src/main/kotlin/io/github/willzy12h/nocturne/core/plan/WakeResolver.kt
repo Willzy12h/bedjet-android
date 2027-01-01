@@ -21,9 +21,14 @@ object WakeResolver {
      */
     fun resolve(profile: Profile, now: ZonedDateTime, alarm: ZonedDateTime?, policy: AlarmPolicy = AlarmPolicy(),
         alarmOrigin: String? = null, shortestMinutes: Int? = null): WakeChoice {
-        if ((profile.wakeSource.useAlarm || policy.hasGlobalProtection) && alarm != null && policy.accept(alarm, alarmOrigin, now, shortestMinutes) &&
-            policy.acceptsGuardedWake(alarm, profile, now)) return WakeChoice(alarm, true)
-        policy.usualWake(now)?.let { return WakeChoice(it, false) }
+        // A shared rule only refines profiles which asked to follow an alarm. A fixed profile
+        // keeps its own time even if the shared usual wake is different.
+        if (profile.wakeSource.useAlarm) {
+            if (policy.followsPhone) policy.eligiblePhone(profile, now, alarm, alarmOrigin, shortestMinutes)?.let {
+                return WakeChoice(it, true)
+            }
+            policy.usualWake(now)?.let { return WakeChoice(it, false) }
+        }
         return WakeChoice(nextOccurrence(profile.wakeSource.defaultWakeMinute, now.plus(MIN_NIGHT)), fromAlarm = false)
     }
 

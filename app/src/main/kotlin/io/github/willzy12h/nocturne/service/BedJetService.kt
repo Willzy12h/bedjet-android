@@ -14,6 +14,8 @@ import io.github.willzy12h.nocturne.ble.BluetoothAvailability
 import io.github.willzy12h.nocturne.ble.BluetoothAdmission
 import io.github.willzy12h.nocturne.ble.BluetoothCommandException
 import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
 import io.github.willzy12h.nocturne.data.OperationAdmission
 import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.store.ActionPreset
@@ -81,8 +83,11 @@ class BedJetService : Service() {
             failure(this, e, notifyFailures, origin); if (pending == 0) stopSelf(startId); return START_NOT_STICKY
         }
         pending++
+        val trace = graph.bluetoothTrace
+        val task = trace.task(RadioSource.SERVICE, origin, request?.command)
+        trace.event(RadioEvent.SERVICE_START, task, value = pending.toLong())
         val retimeExecution = RetimeExecution()
-        val operation = scope.launch {
+        val operation = scope.launch(task) {
             try {
                 if (handoff != null) {
                     if (!handoff.result.isActive) return@launch
@@ -136,7 +141,11 @@ class BedJetService : Service() {
             } finally { radio?.close(); pending--; if (pending == 0) stopSelf() }
         }
         // Completion also releases a coroutine cancelled before its body could run.
-        operation.invokeOnCompletion { commandAdmission?.close() }
+        operation.invokeOnCompletion { error ->
+            commandAdmission?.close()
+            if (error is CancellationException) trace.event(RadioEvent.CANCELLED, task)
+            trace.completed(RadioEvent.SERVICE_END, task)
+        }
         handoff?.operation = operation
         if (handoff != null) operation.invokeOnCompletion { cause ->
             if (cause != null) handoff.result.cancel(CancellationException("Service operation ended", cause))

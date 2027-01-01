@@ -1,6 +1,8 @@
 package io.github.willzy12h.nocturne.widget
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -65,13 +67,14 @@ class WidgetPowerTest : PlatformGraphFixture() {
     private val standby = DeviceStatus(0, 48, 44, Mode.STANDBY, 7, 719, 38, 62, 45, 0,
         DeviceStatus.Extra(true, false, 0, 0))
     private var connects = 0
+    private var disconnects = 0
     private val link = object : BedJetLink {
         override val state = MutableStateFlow(LinkState.READY)
         override val status = MutableStateFlow<DeviceStatus?>(null)
         override val sourcedStatus = MutableStateFlow<SourcedStatus?>(null)
         override fun latestSourcedStatus() = sourcedStatus.value
         override suspend fun connect() { connects++ }
-        override suspend fun disconnect() = Unit
+        override suspend fun disconnect() { disconnects++ }
         override suspend fun send(command: ByteArray) = error("Widgets must not send hardware commands in these cases")
         override suspend fun query(request: Int) = error("No query")
     }
@@ -80,7 +83,8 @@ class WidgetPowerTest : PlatformGraphFixture() {
         val graph = fresh { Graph(app, link) }
         ReflectionHelpers.setField(app, "graph", graph)
         graph.clock = Clock.fixed(start, ZoneOffset.UTC)
-        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT)
+        shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN)
+        shadowOf(app.getSystemService(BluetoothManager::class.java).adapter).setState(BluetoothAdapter.STATE_ON)
         app.getSharedPreferences("widget_refresh", Context.MODE_PRIVATE).edit().clear().commit()
         WidgetMetrics.reset(app)
         runBlocking { graph.repository.updateSettings { it.copy(demoMode = false, targetDevice = target) } }
@@ -193,6 +197,68 @@ class WidgetPowerTest : PlatformGraphFixture() {
             assertEquals(0, connects)
             assertEquals(0L, WidgetMetrics.snapshot(app).scheduled)
         } finally { service.destroy() }
+    }
+
+    @Test fun aDisabledRadioOrMissingScanPermissionIsNotAMissedBedJet() {
+        pin(controls)
+        WidgetRefresh.setChecksEnabled(app, true)
+        val adapter = shadowOf(app.getSystemService(BluetoothManager::class.java).adapter)
+        val service = Robolectric.buildService(WidgetRefreshService::class.java).create()
+        fun checkSkipped() {
+            val params = ReflectionHelpers.newInstance(JobParameters::class.java).also {
+                ReflectionHelpers.setField(it, "jobId", WidgetRefresh.ID)
+            }
+            assertFalse(WidgetPresence.canWake(app))
+            assertFalse(service.get().onStartJob(params))
+            assertEquals(0, connects)
+            assertEquals(0L, WidgetMetrics.snapshot(app).scheduled)
+            assertEquals(0, WidgetLink.facts(app).misses)
+            assertNotNull(jobs.getPendingJob(WidgetRefresh.ID))
+        }
+        try {
+            adapter.setState(BluetoothAdapter.STATE_OFF)
+            checkSkipped()
+            adapter.setState(BluetoothAdapter.STATE_ON)
+            shadowOf(app).denyPermissions(Manifest.permission.BLUETOOTH_SCAN)
+            checkSkipped()
+            shadowOf(app).grantPermissions(Manifest.permission.BLUETOOTH_SCAN)
+            assertTrue(WidgetPresence.canWake(app))
+            assertTrue(WidgetRefresh.canCheck(app, start.toEpochMilli()))
+        } finally { service.destroy() }
+    }
+
+    @Test fun stoppingAPendingAndroidWidgetJobReleasesTheLeaseWithoutRetryOrRecordingAMiss() {
+        pin(controls)
+        WidgetRefresh.setChecksEnabled(app, true)
+        val trace = app.graph.bluetoothTrace
+        trace.start()
+        val service = Robolectric.buildService(WidgetRefreshService::class.java).create()
+        fun parameters() = ReflectionHelpers.newInstance(JobParameters::class.java).also {
+            ReflectionHelpers.setField(it, "jobId", WidgetRefresh.ID)
+        }
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        try {
+            assertTrue(service.get().onStartJob(parameters()))
+            looper.idle()
+            assertTrue(app.graph.sessions.hasStatusDemand)
+            assertFalse(service.get().onStartJob(parameters()))
+            assertEquals(1, connects)
+            assertFalse(service.get().onStopJob(parameters()))
+            looper.idle()
+            assertFalse(app.graph.sessions.hasStatusDemand)
+            assertEquals(1, disconnects)
+            assertEquals(0, WidgetLink.facts(app).misses)
+            assertEquals(0L, WidgetMetrics.snapshot(app).scheduled)
+            trace.stop()
+            val report = requireNotNull(trace.review()).text
+            assertTrue(report.contains("JOB_START"))
+            assertTrue(report.contains("CANCELLED"))
+            assertTrue(report.contains("JOB_END"))
+            assertFalse(report.contains(" MISSED"))
+        } finally {
+            trace.delete()
+            service.destroy()
+        }
     }
 
     @Test fun optionalFallbackIsSharedRequiresPermissionAndScreenAndEndsWithTheLastWidget() {

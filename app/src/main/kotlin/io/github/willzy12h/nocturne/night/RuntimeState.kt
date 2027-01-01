@@ -69,7 +69,10 @@ data class CommandRequest(val command: NightActions.Command, val profileId: Stri
     val reviewedWakeOverride: String? = null,
     val confirmedShortcutWake: java.time.ZonedDateTime? = null,
     val reviewedGuardedAlarm: AlarmSource.NextAlarm? = null,
-    val reviewedResumeOffer: String? = null)
+    val reviewedResumeOffer: String? = null,
+    /** A previewed phone event is distinct from an explicit tap approving that event. */
+    val confirmedPhoneAlarm: AlarmSource.NextAlarm? = null,
+    val reviewedWakePreference: io.github.willzy12h.nocturne.core.store.WakePreference? = null)
 
 internal fun reviewedProfileHash(profile: io.github.willzy12h.nocturne.core.plan.Profile): String =
     reviewedHash(io.github.willzy12h.nocturne.core.store.BackupCodec.json.encodeToString(

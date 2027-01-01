@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 5 December 2026*
+*Updated 1 January 2027*
 
 Nocturne is an open-source Android app for controlling a BedJet 3 over Bluetooth. This policy explains what it
 does with your information. The short version: **everything stays on your phone, and nothing is sent to us or
@@ -50,9 +50,22 @@ Uninstalling Nocturne deletes all of this. You can also delete sleep history in 
   permissions. Betas before 1.1.0-beta.4 could write finished BedJet programmes there. Those records stay in Health
   Connect until you remove them.
 - **Companion device presence (optional)**: if you allow it, Android tells Nocturne when your BedJet is in range so
-  the widget can reconnect. This is handled by Android and nothing is recorded beyond the setting.
+  the widget can check for an update while the screen is on. Nocturne counts shared checks locally.
+  The optional recording below can include a check and its result.
 - **The last crash**: if Nocturne crashes, it saves the error's technical trace (the time, the app version and the
   code that failed) in its own storage, replacing any earlier one. It stays in app storage and is excluded from backups. The diagnostics export selects only Nocturne code locations from this trace.
+
+## Optional Bluetooth activity
+
+Recording is off by default. If you start a recording, Nocturne keeps up to 1,200 recent events on this phone
+for up to 12 hours of activity. Events include local connection identifiers, command types, results, retries,
+app visibility and screen state. Timings are relative unless you choose to include exact UTC times. Either
+can reveal a routine. The recording excludes device names and addresses, raw packets, alarm settings and
+health records. It is separate from backups and the regular diagnostics export.
+
+You can stop, review and delete the recording. Nocturne clears it on the next use after a phone restart or
+24 hours from the start of recording. A text copy you choose to save stays where you saved it. Check the
+contents before sharing.
 
 ## Files you export
 

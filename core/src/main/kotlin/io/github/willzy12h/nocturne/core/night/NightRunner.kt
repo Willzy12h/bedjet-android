@@ -148,17 +148,19 @@ class NightRunner(private val controller: BedJetController, private val now: () 
     fun prepareStart(profile: Profile, alarm: ZonedDateTime?, slot: Int, deviceId: String,
         expected: NightIdentity?, current: ActiveNight?, override: TonightOverride? = null,
         settings: Settings = Settings(),
-        alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null): Preparation {
+        alarmOrigin: String? = null, scheduledStart: ZonedDateTime? = null,
+        confirmedPhoneWake: ZonedDateTime? = null): Preparation {
         if (current?.identity != expected) return Preparation.Stale(expected, current?.identity)
         val time = now()
-        val preview = NightPreview.forStartNow(profile, time, alarm, override, settings, alarmOrigin, scheduledStart, tonightFans = true)
+        val preview = NightPreview.forStartNow(profile, time, alarm, override, settings, alarmOrigin, scheduledStart,
+            tonightFans = true, confirmedPhoneWake = confirmedPhoneWake)
         val plan = preview.plan ?: return Preparation.Refused(preview.refusalReason.orEmpty(), durationProblem = preview.durationProblem)
         if (slot !in 0..2) return Preparation.Refused("Choose BedJet slot 1 to 3.")
         val wake = preview.wake
         val night = ActiveNight("night-${UUID.randomUUID()}", profile.id, time.toString(), wake.time.toString(),
             wake.fromAlarm, slot, plan.wakeUpStart.toString(), plan.end.toString(), deviceId, profile, wake.origin,
             applied = AppliedProgram.from(plan), confidence = Confidence.CONFIRMED,
-            wakeLocked = settings.validWakeProtection() != null,
+            wakeLocked = settings.validWakeProtection() != null || !AlarmPolicy(settings).followsPhone,
             shortAlarmNightMinutes = Duration.between(time, wake.time).toMinutes().toInt().takeIf { scheduledStart != null && it < 60 })
         val request = PendingChange(UUID.randomUUID().toString(), ChangeKind.START, night.wakeAt, time.toString(), time.plusMinutes(1).toString(), expected)
         return Preparation.Ready(PreparedChange(plan, night, current, request))
@@ -174,7 +176,7 @@ class NightRunner(private val controller: BedJetController, private val now: () 
         if (night.isNap) return Preparation.Refused("The agreed nap wake time is fixed.", unchanged = true)
         val profile = night.profile ?: liveProfile ?: return Preparation.Refused("The saved profile is unavailable.")
         if (night.wakeOrigin == WakeOrigin.OVERRIDE) return Preparation.Refused("Tonight's wake override is unchanged.", unchanged = true)
-        if (night.wakeLocked || profile.wakeSource.usesWakeGuard)
+        if (night.wakeLocked || profile.wakeSource.usesWakeGuard || !AlarmPolicy(settings).followsPhone)
             return Preparation.Refused("Tonight's confirmed wake is unchanged.", unchanged = true)
         // Keep the original decision across subsequent retimes, restarts and schedule changes.
         if (night.autoFollowAlarm == false ||

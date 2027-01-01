@@ -5,6 +5,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.willzy12h.nocturne.App
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.ShadowPhoneClock
@@ -13,6 +14,7 @@ import io.github.willzy12h.nocturne.core.plan.WakeProtection
 import io.github.willzy12h.nocturne.core.plan.WakingDayRule
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.core.store.AlarmApps
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -44,6 +46,10 @@ class LakeWakeReviewTest {
         f.graph.clock = Clock.fixed(sunday.plusMinutes(30).toInstant(), sunday.zone)
         lakeProgramme(f)
         runBlocking {
+            // The shared chart fixture deliberately uses a fixed wake. Tests of phone alarms
+            // opt in explicitly, while the fixed-profile regression below switches it back off.
+            val profile = requireNotNull(f.graph.repository.tonightsProfile())
+            f.graph.repository.saveProfile(profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = true)))
             f.graph.repository.updateSettings { it.copy(wakeProtection = protection, alarmPackages = setOf(creator),
                 alarmApps = AlarmApps.ONE_APP, alarmAppsChosen = true, acceptUnknownAlarmSource = false) }
         }
@@ -96,6 +102,181 @@ class LakeWakeReviewTest {
         tag("tonight-resume-time").assertTextEquals(Format.clock(monday)).assertHasNoClickAction()
         tag("tonight-resume").assertHasClickAction().assert(SemanticsMatcher.expectValue(
             SemanticsProperties.StateDescription, ui.s(R.string.review_original_wake) + " " + Format.clock(monday)))
+    }
+
+    private fun choosePreference(mode: WakePreference, usualMinute: Int = 645) {
+        runBlocking { repo.updateSettings { it.copy(wakePreference = mode,
+            wakeProtection = WakeProtection(WakingDayRule(usualMinute, 300, 690))) } }
+        ui.waitUntil { ui.model.settings.value.wakePreference == mode }
+        ui.renderPendingFrames()
+    }
+
+    @Test fun recheckShowsOneCurrentResultAndForgetsAReplacedProfileRule() {
+        choosePreference(WakePreference.FOLLOW_PHONE, usualMinute = 420)
+        nextAlarm(monday.withHour(4).withMinute(0))
+        ui.tab(ui.s(R.string.tab_settings))
+        c.openSettingsPage("night")
+        fun check() {
+            ui.control(ui.s(R.string.recovery_recheck_alarm)).performTouchInput { click() }
+            c.waitForIdle()
+            tag("feedback-bubble").assertDoesNotExist()
+            tag("alarm-check-result").performScrollTo().assertIsDisplayed()
+        }
+        check()
+        tag("alarm-check-result").assertTextContains("Outside your usual wake window", substring = true)
+            .assertTextContains(Format.clock(monday.withMinute(0)), substring = true)
+        ui.capture("samsung-recheck-excluded")
+        nextAlarm(monday.withHour(10).withMinute(45))
+        tag("alarm-check-result").assertDoesNotExist()
+        check()
+        tag("alarm-check-result").assertTextContains("will use this time", substring = true)
+        ui.capture("samsung-recheck-revealed")
+        val profile = requireNotNull(repo.tonightsProfile())
+        runBlocking {
+            repo.saveProfile(profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = false, defaultWakeMinute = 555)))
+        }
+        ui.waitUntil { ui.model.alarmCheck.value == null }
+        tag("alarm-check-result").assertDoesNotExist()
+        check()
+        tag("alarm-check-result").assertTextContains("Profile wake", substring = true)
+            .assertTextContains(Format.clockOfDay(555), substring = true)
+        assertNull(repo.activeNight.value)
+    }
+
+    @Test fun equalTimesHaveOneStartForTheReviewedUsualWake() {
+        choosePreference(WakePreference.CONFIRM_PHONE, usualMinute = 435)
+        nextAlarm(monday)
+        tap("tonight-start")
+        tag("wake-start-phone").assertDoesNotExist()
+        tag("wake-start-usual").assertIsDisplayed()
+        c.onNodeWithText(ui.s(R.string.wake_same_time, ui.s(R.string.alarm_source_samsung_clock), Format.clock(monday)),
+            useUnmergedTree = true).assertIsDisplayed()
+        ui.capture("samsung-same-wake")
+        dismissChoice()
+        assertNull(repo.activeNight.value)
+    }
+
+    @Test fun anAlmostEqualPhoneTimeStaysDistinctInTheChoice() {
+        choosePreference(WakePreference.CONFIRM_PHONE, usualMinute = 435)
+        val earlier = monday.minusSeconds(1)
+        nextAlarm(earlier)
+        tap("tonight-start")
+        tag("wake-start-phone").assertTextContains(Format.exactAlarmClock(earlier), substring = true)
+        tag("wake-start-usual").assertTextContains(Format.clock(monday), substring = true)
+        dismissChoice()
+        assertNull(repo.activeNight.value)
+        assertNull(repo.settings.value.tonightOverride)
+    }
+
+    @Test fun aUsualWakeThatHasPassedCannotBeStartedInsteadOfTheRemainingPhoneOption() {
+        ui.graph.clock = Clock.fixed(monday.plusHours(1).toInstant(), monday.zone)
+        c.activityRule.scenario.recreate()
+        choosePreference(WakePreference.CONFIRM_PHONE, usualMinute = 435)
+        nextAlarm(monday.withHour(10).withMinute(45))
+        tap("tonight-start")
+        tag("wake-start-usual").assertDoesNotExist()
+        tag("wake-start-phone").assertIsDisplayed()
+        c.onNodeWithText(ui.s(R.string.wake_cannot_offer_usual, Format.dayClock(monday))).assertIsDisplayed()
+        dismissChoice()
+        assertNull(repo.activeNight.value)
+    }
+
+    @Test fun changingSamsungEventRetiresTheOpenSuggestionAndUsualTimeNeedsATap() {
+        val usual = monday.withHour(10).withMinute(45)
+        choosePreference(WakePreference.CONFIRM_PHONE)
+        val profile = repo.tonightsProfile()
+        nextAlarm(monday.withHour(6).withMinute(45))
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(usual))
+        tap("tonight-start")
+        tag("wake-start-phone").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        tag("wake-start-usual").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        assertTrue(tag("wake-start-usual").fetchSemanticsNode().boundsInRoot.bottom <=
+            tag("wake-start-phone").fetchSemanticsNode().boundsInRoot.top)
+        ui.capture("samsung-wake-choice")
+        assertNull(repo.activeNight.value)
+        nextAlarm(monday.withMinute(6))
+        tag("wake-start-phone").assertDoesNotExist()
+        c.onNodeWithText(ui.s(R.string.guard_alarm_changed)).assertIsDisplayed()
+        ui.capture("samsung-wake-replaced")
+        assertNull(repo.activeNight.value)
+        tag("wake-start-usual").performTouchInput { click() }
+        ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        val night = requireNotNull(repo.activeNight.value)
+        assertEquals(usual.toInstant(), ZonedDateTime.parse(night.wakeAt).toInstant())
+        assertFalse(night.wakeFromAlarm)
+        assertTrue(night.wakeLocked)
+        assertNull(repo.settings.value.tonightOverride)
+        assertEquals(profile, repo.tonightsProfile())
+    }
+
+    @Test fun rejectingFourDoesNotRevealAHiddenAlarmAndDismissingTheChoiceStartsNothing() {
+        choosePreference(WakePreference.CONFIRM_PHONE, usualMinute = 420)
+        nextAlarm(monday.withHour(4).withMinute(0))
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(monday.withMinute(0)))
+        tap("tonight-start")
+        tag("wake-start-phone").assertDoesNotExist()
+        tag("wake-start-usual").assertIsDisplayed()
+        ui.capture("samsung-outside-window")
+        dismissChoice()
+        assertNull(repo.activeNight.value)
+        assertNull(repo.settings.value.tonightOverride)
+    }
+
+    private fun dismissChoice() {
+        c.runOnUiThread {
+            val dialog = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                .last { it.isShown && it !== c.activity.window.decorView }
+            dialog.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+            dialog.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+        }
+        c.waitForIdle()
+        tag("wake-confirmation").assertDoesNotExist()
+    }
+
+    @Test fun choosingTheRevealedPhoneAlarmLocksItThroughRemovalStopAndResume() {
+        choosePreference(WakePreference.CONFIRM_PHONE)
+        nextAlarm(monday.withHour(4))
+        nextAlarm(monday)
+        tap("tonight-start")
+        tag("wake-start-phone").performTouchInput { click() }
+        confirmed()
+        assertTrue(requireNotNull(repo.activeNight.value).wakeFromAlarm)
+        assertNull(repo.settings.value.tonightOverride)
+        nextAlarm(later)
+        confirmed()
+        nextAlarm(null)
+        confirmed()
+        stop()
+        nextAlarm(later)
+        tap("tonight-resume")
+        confirmed()
+    }
+
+    @Test fun scheduleStartsForTheUsualWakeEvenWhenSamsungReportsAnEarlierTime() {
+        choosePreference(WakePreference.SCHEDULE, usualMinute = 435)
+        nextAlarm(monday.withHour(6).withMinute(45))
+        ui.capture("samsung-use-schedule")
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(monday))
+        tag("tonight-start").assertTextEquals(ui.s(R.string.tonight_start_now))
+        tap("tonight-start")
+        confirmed()
+        assertFalse(requireNotNull(repo.activeNight.value).wakeFromAlarm)
+    }
+
+    @Test fun fixedProfileKeepsItsOwnVisibleAndAppliedWakeUnderSharedProtection() {
+        val original = requireNotNull(repo.tonightsProfile())
+        val fixed = original.copy(wakeSource = original.wakeSource.copy(useAlarm = false, defaultWakeMinute = 645))
+        runBlocking { repo.saveProfile(fixed) }
+        nextAlarm(monday)
+        val wake = monday.withHour(10).withMinute(45)
+        tag("tonight-hero-wake").assertTextEquals(Format.clock(wake))
+        tag("tonight-start").assertTextEquals(ui.s(R.string.tonight_start_now))
+        tap("tonight-start")
+        ui.waitUntil { repo.activeNight.value?.confidence == Confidence.CONFIRMED && !ui.model.busy.value }
+        val night = requireNotNull(repo.activeNight.value)
+        assertEquals(wake.toInstant(), ZonedDateTime.parse(night.wakeAt).toInstant())
+        assertFalse(night.wakeFromAlarm)
+        assertEquals(protection, repo.settings.value.wakeProtection)
     }
 
     @Test fun aSubMinuteAlarmUsesThePhoneClockAndRoundingOnlyChangesThisNight() {

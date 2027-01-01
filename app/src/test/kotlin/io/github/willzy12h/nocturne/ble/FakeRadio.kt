@@ -75,6 +75,10 @@ class FakeRadio {
 
     inner class FakePort(val address: String, val sink: GattSink, val behaviour: Behaviour) : GattPort {
         @Volatile var closed = false
+        val closes = java.util.concurrent.atomic.AtomicInteger()
+        val disconnects = java.util.concurrent.atomic.AtomicInteger()
+        var onDisconnect: (() -> Unit)? = null
+        var onClose: (() -> Unit)? = null
         @Volatile var disconnected = false
         val writes = CopyOnWriteArrayList<ByteArray>()
         val reads = CopyOnWriteArrayList<Attr>()
@@ -143,10 +147,14 @@ class FakeRadio {
         }
 
         override fun disconnect() {
+            disconnects.incrementAndGet()
             disconnected = true
+            onDisconnect?.invoke()
         }
 
         override fun close() {
+            closes.incrementAndGet()
+            onClose?.invoke()
             closed = true
         }
 

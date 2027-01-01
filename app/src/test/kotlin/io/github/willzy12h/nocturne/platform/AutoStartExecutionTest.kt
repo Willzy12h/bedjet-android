@@ -13,6 +13,9 @@ import io.github.willzy12h.nocturne.core.night.Confidence
 import io.github.willzy12h.nocturne.core.store.AutoStartMode
 import io.github.willzy12h.nocturne.core.store.AutoStartSettings
 import io.github.willzy12h.nocturne.core.store.ScheduledWake
+import io.github.willzy12h.nocturne.core.store.WakePreference
+import io.github.willzy12h.nocturne.core.plan.WakeProtection
+import io.github.willzy12h.nocturne.core.plan.WakingDayRule
 import io.github.willzy12h.nocturne.night.AlarmExplanation
 import io.github.willzy12h.nocturne.night.AlarmSource
 import io.github.willzy12h.nocturne.night.NightActions.Command
@@ -59,6 +62,118 @@ class AutoStartExecutionTest : PlatformGraphFixture() {
         mode: AutoStartMode = AutoStartMode.FIXED) {
         graph.repository.updateSettings { it.copy(platform = it.platform.copy(autoStart = it.platform.autoStart!!.copy(
             mode = mode, wakeMode = source, skipIfMissing = skip, specificWakeMinute = 6 * 60 + 15))) }
+    }
+
+    private suspend fun useMode(graph: Graph, mode: WakePreference) {
+        val repo = graph.repository
+        val p = repo.profiles.value.first()
+        repo.saveProfile(p.copy(wakeSource = p.wakeSource.copy(useAlarm = true)))
+        repo.updateSettings { it.copy(wakePreference = mode, wakeProtection = WakeProtection(WakingDayRule(645, 300, 690)),
+            alarmPackages = setOf("com.sec.android.app.clockpackage")) }
+    }
+
+    @Test fun confirmationCannotBeGuessedByAnAutomaticStartOrInheritedFromAnOldTicket() = runBlocking {
+        val graph = setup()
+        useMode(graph, WakePreference.FOLLOW_PHONE)
+        alarm("2026-10-27T06:30:00Z", "com.sec.android.app.clockpackage")
+        chooseWake(graph, ScheduledWake.ALARM)
+        val stale = requireNotNull(AutoStartSchedule.due(graph)).ticket()
+        useMode(graph, WakePreference.CONFIRM_PHONE)
+        assertNull(AutoStartSchedule.due(graph, stale))
+        for (mode in AutoStartMode.entries) for (source in listOf(ScheduledWake.ALARM, ScheduledWake.INHERIT)) {
+            chooseWake(graph, source, mode = mode)
+            assertNull(AutoStartSchedule.nextScheduled(graph))
+            ChargerRun(graph, { false }, { _, _ -> true }, {}, { true }).execute()
+            assertNull(graph.repository.activeNight.value)
+            assertTrue(graph.repository.history.value.isEmpty())
+        }
+        val wake = graph.now().plusHours(8)
+        graph.repository.updateSettings { it.setWakeOverride(wake, graph.now()) }
+        chooseWake(graph, ScheduledWake.INHERIT, mode = AutoStartMode.BEFORE_WAKE)
+        ChargerRun(graph, { false }, { _, _ -> true }, {}, { true }).execute()
+        val night = requireNotNull(graph.repository.activeNight.value)
+        assertFalse(night.wakeFromAlarm)
+        assertEquals(wake.toString(), night.wakeAt)
+        assertTrue(night.wakeLocked)
+    }
+
+    @Test fun scheduleUsesTheSameMorningForBothStartModesAndNeverCountsTheMaskedEvent() = runBlocking {
+        val graph = setup()
+        useMode(graph, WakePreference.SCHEDULE)
+        alarm("2026-10-27T06:30:00Z", "com.sec.android.app.clockpackage")
+        for (mode in AutoStartMode.entries) {
+            chooseWake(graph, ScheduledWake.ALARM, mode = mode)
+            assertNull(AutoStartSchedule.nextScheduled(graph))
+            chooseWake(graph, ScheduledWake.INHERIT, mode = mode)
+            val next = requireNotNull(AutoStartSchedule.next(graph, graph.now().minusMinutes(1)))
+            assertEquals(AutoStartWakeSource.PROFILE, next.wakeSource)
+            assertEquals(Instant.parse("2026-10-27T10:45:00Z"), next.wakeAt!!.toInstant())
+        }
+        chooseWake(graph, ScheduledWake.INHERIT)
+        ChargerRun(graph, { false }, { _, _ -> true }, {}, { true }).execute()
+        val night = requireNotNull(graph.repository.activeNight.value)
+        assertEquals(Instant.parse("2026-10-27T10:45:00Z"), java.time.ZonedDateTime.parse(night.wakeAt).toInstant())
+        assertTrue(night.wakeLocked)
+        assertFalse(night.wakeFromAlarm)
+    }
+
+    @Test fun aSharedWakeCannotReplaceAnInheritedFixedProfileEvenOnRelativeStarts() = runBlocking {
+        val graph = setup()
+        useMode(graph, WakePreference.FOLLOW_PHONE)
+        val profile = graph.repository.profiles.value.first()
+        graph.repository.saveProfile(profile.copy(wakeSource = profile.wakeSource.copy(useAlarm = false, defaultWakeMinute = 390)))
+        alarm("2026-10-27T07:00:00Z", "com.sec.android.app.clockpackage")
+        for (mode in AutoStartMode.entries) {
+            chooseWake(graph, ScheduledWake.INHERIT, mode = mode)
+            val next = requireNotNull(AutoStartSchedule.due(graph))
+            assertEquals(Instant.parse("2026-10-27T06:30:00Z"), next.wakeAt!!.toInstant())
+            assertEquals(AutoStartWakeSource.PROFILE, next.wakeSource)
+        }
+        ChargerRun(graph, { false }, { _, _ -> true }, {}, { true }).execute()
+        val night = requireNotNull(graph.repository.activeNight.value)
+        assertFalse(night.wakeFromAlarm)
+        assertEquals(Instant.parse("2026-10-27T06:30:00Z"), java.time.ZonedDateTime.parse(night.wakeAt).toInstant())
+    }
+
+    @Test fun confirmedSamsungEventMustStillMatchAtTheLastTransportGuard() = runBlocking {
+        var prepared = false
+        var starts = 0
+        val samsung = "com.sec.android.app.clockpackage"
+        val graph = setup { demo -> object : BedJetLink by demo {
+            override suspend fun prepareForStart() {
+                demo.prepareForStart()
+                prepared = true
+                alarm("2026-10-27T10:45:00Z", samsung)
+            }
+            override suspend fun sendGuarded(command: ByteArray, beforeWrite: () -> Unit) {
+                beforeWrite()
+                if (command[0] == 0x01.toByte() && command[1].toInt() and 0xff in 0x80..0x85) starts++
+                demo.send(command)
+            }
+        } }
+        useMode(graph, WakePreference.CONFIRM_PHONE)
+        alarm("2026-10-27T06:45:00Z", samsung)
+        val offer = requireNotNull(AlarmSource.describe(context, graph.repository.settings.value))
+        val request = graph.actions.capture(Command.START_NIGHT, graph.repository.profiles.value.first().id,
+            requireIdentity = true).copy(confirmedPhoneAlarm = offer, reviewedWakePreference = WakePreference.CONFIRM_PHONE)
+        val result = graph.actions.execute(request)
+        assertTrue(result.message, prepared)
+        assertEquals(0, starts)
+        assertNotEquals(OutcomeKind.CONFIRMED, result.kind)
+        assertTrue(graph.repository.history.value.none { it.bedJetRunConfirmed })
+    }
+
+    @Test fun queuedAlarmCannotRetimeTheNightAfterSwitchingToConfirm() = runBlocking {
+        val (graph, sent) = startAlarmFollowingAutomaticNight()
+        val original = graph.repository.activeNight.value
+        alarm("2026-10-27T07:30:00Z", "approved.clock")
+        graph.actions.submitAlarmChange()
+        graph.repository.updateSettings { it.copy(wakePreference = WakePreference.CONFIRM_PHONE) }
+        graph.actions.execute(graph.actions.capture(Command.RETRY_RETIME))
+        assertEquals(original, graph.repository.activeNight.value)
+        assertTrue(sent.isEmpty())
+        assertNull(graph.repository.runtime.value.alarmInbox)
+        assertNull(graph.repository.runtime.value.retime)
     }
 
     @Test fun fixedStartFollowsSelectedAlarmEvenOnAFixedWakeProfileAndKeepsThatChoice() = runBlocking {

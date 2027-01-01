@@ -10,14 +10,14 @@ import io.github.willzy12h.nocturne.core.plan.NightPreview
 import io.github.willzy12h.nocturne.core.plan.Profile
 import io.github.willzy12h.nocturne.core.plan.WakeChoice
 import io.github.willzy12h.nocturne.core.store.Settings
+import io.github.willzy12h.nocturne.core.store.WakePreference
 import io.github.willzy12h.nocturne.core.store.deviceId
 import java.time.ZonedDateTime
 import io.github.willzy12h.nocturne.ui.Format
 
 /** ELIGIBLE describes the current candidate, never proof that a running BedJet has applied it. */
 enum class AlarmReason { ELIGIBLE, NO_ALARM, UNKNOWN_SOURCE, SOURCE_NOT_ALLOWED, OUTSIDE_GUARDED_WAKE, OUTSIDE_WINDOW, PROFILE_ALARMS_OFF, OVERRIDE, NO_PROFILE, TEST_RUN, AUTO_START,
-    /** "No alarms" is chosen in Settings: every profile uses its own wake time. */
-    ALARMS_OFF }
+    ALARMS_OFF, PHONE_SUGGESTION, SCHEDULE }
 enum class WakeExplanationState { PREVIEW, SAVED, PENDING, FAILED, UNKNOWN, MANUAL }
 enum class AlarmSettingsTarget { ALARM_SOURCES, PROFILE_WAKE, TONIGHT_WAKE,
     /** Nocturne can't see the person's alarm: explain why, and offer tonight's wake or a fixed profile wake. */
@@ -60,13 +60,15 @@ data class AlarmExplanation(
                 origin == WakeOrigin.OVERRIDE -> AlarmReason.OVERRIDE
                 origin == WakeOrigin.AUTO_START && night?.autoFollowAlarm != true -> AlarmReason.AUTO_START
                 effectiveProfile == null -> AlarmReason.NO_PROFILE
-                !(night?.autoFollowAlarm ?: effectiveProfile.wakeSource.useAlarm) && !policy.hasGlobalProtection -> AlarmReason.PROFILE_ALARMS_OFF
+                !(night?.autoFollowAlarm ?: effectiveProfile.wakeSource.useAlarm) -> AlarmReason.PROFILE_ALARMS_OFF
+                night == null && settings.wakePreference == WakePreference.SCHEDULE -> AlarmReason.SCHEDULE
                 settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE -> AlarmReason.ALARMS_OFF
                 alarm == null -> AlarmReason.NO_ALARM
                 sourceAccepted == false && alarm.creator == null -> AlarmReason.UNKNOWN_SOURCE
                 sourceAccepted == false -> AlarmReason.SOURCE_NOT_ALLOWED
                 !policy.accept(alarm.time, alarm.creator, start, shortest) -> AlarmReason.OUTSIDE_WINDOW
                 !policy.acceptsGuardedWake(alarm.time, effectiveProfile, start) -> AlarmReason.OUTSIDE_GUARDED_WAKE
+                night == null && policy.asksAboutPhone(effectiveProfile) -> AlarmReason.PHONE_SUGGESTION
                 else -> AlarmReason.ELIGIBLE
             }
             val targetDevice = settings.deviceId()
@@ -99,7 +101,7 @@ data class AlarmExplanation(
             }
             // Only offered while the wake can still change, and only for an alarm the window would allow.
             val unnamedOffer = alarm?.time?.takeIf {
-                reason == AlarmReason.UNKNOWN_SOURCE && canChooseWake &&
+                reason == AlarmReason.UNKNOWN_SOURCE && canChooseWake && policy.followsPhone &&
                     settings.unnamedAlarms == io.github.willzy12h.nocturne.core.store.UnnamedAlarms.ASK &&
                     it.isAfter(now) && policy.inWindow(it, start, shortest) &&
                     (!policy.hasGlobalProtection || policy.acceptsGuardedWake(it, effectiveProfile ?: return@takeIf false, start))
@@ -109,7 +111,8 @@ data class AlarmExplanation(
                 (night?.pending?.requestedWake ?: pendingRetime?.requestedWakeAt ?: pendingRetime?.alarmAt)?.parseTime(), sourceAccepted,
                 state == WakeExplanationState.SAVED && origin == WakeOrigin.ALARM && alarm != null && wake != null &&
                     wake?.toInstant() == alarm?.time?.toInstant(), target, unnamedOffer,
-                usualWakeToConfirm = night == null && policy.hasGlobalProtection && origin == WakeOrigin.PROFILE_DEFAULT)
+                usualWakeToConfirm = night == null && effectiveProfile != null && origin == WakeOrigin.PROFILE_DEFAULT &&
+                    (policy.asksAboutPhone(effectiveProfile) || (policy.hasGlobalProtection && policy.requiresWakeConfirmation(effectiveProfile))))
         }
     }
 }
@@ -163,6 +166,13 @@ fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = 
     }
     if (state == WakeExplanationState.PREVIEW) return when (reason) {
         AlarmReason.ELIGIBLE -> text(R.string.alarm_source_used, next, source)
+        AlarmReason.PHONE_SUGGESTION -> {
+            val time = requireNotNull(alarm).time
+            val usual = requireNotNull(wakeAt)
+            if (time.isEqual(usual)) text(R.string.wake_same_time, source, wake)
+            else text(R.string.wake_suggestion, Format.phoneChoice(time, usual), source, wake)
+        }
+        AlarmReason.SCHEDULE -> text(R.string.wake_schedule_preview, wake)
         AlarmReason.NO_ALARM -> text(R.string.alarm_source_no_alarm, wakeAt?.let(Format::dayClock) ?: wake)
         AlarmReason.PROFILE_ALARMS_OFF -> if (alarm == null) text(R.string.alarm_source_profile_only, wake) else ignored()
         AlarmReason.ALARMS_OFF -> if (alarm == null) text(R.string.alarm_source_alarms_off, wake) else ignored()
@@ -205,6 +215,7 @@ fun AlarmExplanation.description(context: Context, includeActionHint: Boolean = 
 /** The start-now preview identifies the fallback even when there is a separate, ineligible Android alarm. */
 fun AlarmExplanation.startNowDescription(context: Context, suppressAlarmDetails: Boolean = false): String {
     val detail = description(context, includeActionHint = false)
+    if (reason == AlarmReason.PHONE_SUGGESTION || reason == AlarmReason.SCHEDULE) return detail
     if (state != WakeExplanationState.PREVIEW || wakeOrigin != WakeOrigin.PROFILE_DEFAULT ||
         alarm == null || wakeAt == null) return detail
     val wake = Format.dayClock(wakeAt)
@@ -218,10 +229,20 @@ fun AlarmExplanation.startNowDescription(context: Context, suppressAlarmDetails:
 
 /** An explicit check always reports Android's current answer, even when the selected wake did not change. */
 fun AlarmExplanation.recheckDescription(context: Context): String {
-    var result = description(context)
-    if (reason == AlarmReason.NO_ALARM) return result
-    if (state == WakeExplanationState.PREVIEW && wakeOrigin == WakeOrigin.PROFILE_DEFAULT && alarm != null)
-        result = context.getString(R.string.alarm_recheck_fallback, result, wakeAt.clock())
+    var result = description(context, includeActionHint = false)
+    if (reason == AlarmReason.NO_ALARM || reason == AlarmReason.PHONE_SUGGESTION) return result
+    if (state == WakeExplanationState.PREVIEW && reason == AlarmReason.ELIGIBLE)
+        return context.getString(R.string.wake_recheck_follow, Format.alarmClock(requireNotNull(alarm).time),
+            alarmSourceName(context, alarm.identifiedCreator))
+    if (state == WakeExplanationState.PREVIEW && reason == AlarmReason.PROFILE_ALARMS_OFF && alarm != null)
+        return context.getString(R.string.alarm_recheck_found, Format.alarmClock(alarm.time),
+            alarmSourceName(context, alarm.identifiedCreator), context.getString(R.string.alarm_source_profile_only, wakeAt.clock()))
+    if (state == WakeExplanationState.PREVIEW && wakeOrigin == WakeOrigin.PROFILE_DEFAULT && alarm != null &&
+        reason != AlarmReason.SCHEDULE && reason != AlarmReason.ALARMS_OFF) {
+        if (reason == AlarmReason.OUTSIDE_GUARDED_WAKE) result = context.getString(R.string.guard_outside_manual_window)
+        result = if (usualWakeToConfirm) context.getString(R.string.wake_recheck_usual, result.trimEnd('.'), wakeAt.clock())
+            else context.getString(R.string.alarm_recheck_fallback, result, wakeAt.clock())
+    }
     val found = alarm ?: return context.getString(R.string.alarm_recheck_none, result)
     return context.getString(R.string.alarm_recheck_found, Format.alarmClock(found.time), alarmSourceName(context, found.identifiedCreator),
         result)

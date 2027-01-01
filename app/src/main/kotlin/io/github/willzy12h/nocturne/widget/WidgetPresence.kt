@@ -13,12 +13,18 @@ import android.content.Context
 import android.content.IntentSender
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.core.content.edit
 import io.github.willzy12h.nocturne.core.link.DeviceId
 import io.github.willzy12h.nocturne.core.store.deviceId
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.night.NightActions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Android 16 and later: Android itself watches for the chosen BedJet and tells Nocturne when it comes into range, so an
@@ -97,21 +103,49 @@ object WidgetPresence {
                 override fun onAssociationPending(intentSender: IntentSender) {
                     runCatching { activity.startIntentSender(intentSender, null, 0, 0, 0) }.onFailure { done(false) }
                 }
-                override fun onAssociationCreated(associationInfo: AssociationInfo) { done(observe(activity, associationInfo.id)) }
+                override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                    // A consent made in setup can predate the first widget. Never keep Android
+                    // observing an absent placement or an old selection.
+                    val app = activity.applicationContext
+                    app.graph.scope.launch {
+                        val enabled = withContext(Dispatchers.IO) { sync(app, associationInfo.id) }
+                        done(enabled)
+                    }
+                }
                 override fun onFailure(error: CharSequence?) { done(false) }
             })
         }.onFailure { done(false) }
     }
 
+    /** Reconcile only on placement, consent and device changes. No scan, timer or disassociation. */
     @RequiresApi(36)
-    private fun observe(context: Context, id: Int): Boolean {
+    @Synchronized internal fun sync(context: Context, approved: Int? = null): Boolean {
         val manager = context.getSystemService(CompanionDeviceManager::class.java) ?: return false
-        return runCatching {
-            manager.startObservingDevicePresence(ObservingDevicePresenceRequest.Builder().setAssociationId(id).build())
-        }.isSuccess
+        val associations = runCatching { manager.myAssociations }.getOrNull() ?: return false
+        val selected = address(context)?.let { address ->
+            associations.firstOrNull { it.deviceMacAddress?.toString().equals(address, ignoreCase = true) }?.id
+        }
+        val placed = runCatching { WidgetRefresh.placed(context) }.getOrNull() ?: return false
+        val prefs = context.getSharedPreferences("widget_presence", Context.MODE_PRIVATE)
+        // Only remember app-local association IDs. System association ownership is checked every time.
+        val previous = PresenceState(
+            prefs.getStringSet("watching", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet(),
+            prefs.getStringSet("paused", emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toSet())
+        val next = previous.reconcile(associations.map { it.id }.toSet(), selected, placed, approved) { id, enable ->
+            runCatching {
+                val request = ObservingDevicePresenceRequest.Builder().setAssociationId(id).build()
+                if (enable) manager.startObservingDevicePresence(request) else manager.stopObservingDevicePresence(request)
+            }.isSuccess
+        }
+        if (next != previous) prefs.edit {
+            putStringSet("watching", next.watching.map { it.toString() }.toSet())
+            putStringSet("paused", next.paused.map { it.toString() }.toSet())
+        }
+        return selected != null && (approved == null || selected == approved) &&
+            (if (placed) selected in next.watching else selected in next.paused)
     }
 
-    internal fun canWake(context: Context) = WidgetRefresh.interactive(context) && WidgetRefresh.readable(context) &&
+    internal fun canWake(context: Context) = WidgetRefresh.interactive(context) && WidgetRefresh.canReadNow(context) &&
         !context.graph.sessions.hasStatusDemand && !context.graph.sessions.released.value
 
     /**
@@ -119,17 +153,17 @@ object WidgetPresence {
      * widget. The existing association, grey-tap route and rate limit remain intact.
      */
     @RequiresApi(36)
-    internal fun appeared(context: Context, associationId: Int) {
-        if (!canWake(context) || association(context)?.id != associationId) return
+    internal fun appeared(context: Context, associationId: Int): Job? {
+        if (!canWake(context) || association(context)?.id != associationId) return null
         val settings = context.graph.repository.settings.value
         val now = System.currentTimeMillis()
-        if (!WidgetLinkRules.presenceReads(WidgetLink.facts(context), now, settings.deviceId() != null, settings.demoMode)) return
+        if (!WidgetLinkRules.presenceReads(WidgetLink.facts(context), now, settings.deviceId() != null, settings.demoMode)) return null
         WidgetLink.presenceRead(context, now)
-        context.graph.scope.launch {
+        return context.graph.scope.launch {
             try {
                 // Only a good read wakes it; a miss leaves the widget as it was rather than restarting the tries.
                 val at = context.graph.activityMeter.visibility()
-                val read = context.graph.actions.readForWidget()
+                val read = context.graph.actions.readForWidget(io.github.willzy12h.nocturne.night.WidgetReadSource.NEARBY)
                 WidgetMetrics.checked(context, read, nearby = true, at = at)
                 if (read == io.github.willzy12h.nocturne.night.WidgetRead.READ)
                     WidgetLink.markRead(context, System.currentTimeMillis())
@@ -145,8 +179,22 @@ object WidgetPresence {
 
 /** Bound by Android while the associated BedJet is in range (Android 16 and later). */
 class WidgetPresenceService : CompanionDeviceService() {
+    private var read: Job? = null
+    private val task by lazy { graph.bluetoothTrace.task(RadioSource.NEARBY) }
+    override fun onCreate() {
+        super.onCreate()
+        graph.bluetoothTrace.event(RadioEvent.SERVICE_START, task)
+    }
+
+    override fun onDestroy() {
+        read?.cancel()
+        graph.bluetoothTrace.completed(RadioEvent.SERVICE_END, task)
+        super.onDestroy()
+    }
+
     @RequiresApi(36)
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {
-        if (event.event == DevicePresenceEvent.EVENT_BLE_APPEARED) WidgetPresence.appeared(applicationContext, event.associationId)
+        if (event.event == DevicePresenceEvent.EVENT_BLE_APPEARED && read?.isActive != true)
+            read = WidgetPresence.appeared(applicationContext, event.associationId)
     }
 }

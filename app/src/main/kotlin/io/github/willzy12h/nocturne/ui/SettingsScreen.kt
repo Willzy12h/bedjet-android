@@ -61,6 +61,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -446,7 +448,8 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
                     Text(stringResource(R.string.parity_settings_alarm_source), color = paletteTokens.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text(
                         if (next == null) stringResource(R.string.settings_no_alarm)
-                        else stringResource(if (next.counts) R.string.settings_next_alarm else R.string.settings_next_alarm_unused,
+                        else stringResource(if (next.counts && settings.wakePreference != io.github.willzy12h.nocturne.core.store.WakePreference.SCHEDULE)
+                            R.string.settings_next_alarm else R.string.settings_next_alarm_unused,
                             Format.alarmClock(next.time), io.github.willzy12h.nocturne.night.alarmSourceName(context, next.identifiedCreator)),
                         color = paletteTokens.ink2, fontSize = 14.sp,
                     )
@@ -466,14 +469,14 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             }
             if (choosingAlarmApps) AlarmAppsDialog(model, onDismiss = { choosingAlarmApps = false })
             HorizontalDivider(color = paletteTokens.hairline)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                AccentLink(stringResource(R.string.recovery_recheck_alarm), model::recheckAlarm, fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                AccentLink(stringResource(R.string.recovery_recheck_alarm),
+                    { model.recheckAlarm(showIdleNotice = false) }, fontSize = 14.sp)
                 AccentLink(stringResource(if (alarmDetails) R.string.parity_settings_hide_details else R.string.parity_settings_details),
                     { alarmDetails = !alarmDetails }, Modifier.testTag("alarm-details"), fontSize = 14.sp)
             }
             alarmCheck?.let { result -> Text(result, color = paletteTokens.ink2, fontSize = 13.5.sp,
-                modifier = Modifier.testTag("alarm-check-result")) }
+                modifier = Modifier.testTag("alarm-check-result").semantics { liveRegion = LiveRegionMode.Polite }) }
             if (alarmDetails) {
                 if (next != null) Text(stringResource(R.string.uat_alarm_raw_creator,
                     next.creator ?: stringResource(R.string.uat_alarm_null_creator)),
@@ -556,6 +559,7 @@ fun SettingsScreen(model: AppViewModel, modifier: Modifier, backupsRequest: Int 
             HorizontalDivider(color = paletteTokens.hairline)
             DiagnosticsExport(model)
             BugTraceControls(model)
+            BluetoothTraceControls(model)
         }
 
         if (page == "about") Group(stringResource(R.string.settings_updates)) {
@@ -683,10 +687,11 @@ private fun SettingsHome(model: AppViewModel, open: (String) -> Unit) {
     val groups = listOf(
         R.string.studio_sleep to listOf(
             SettingsDestination("wake-protection", stringResource(R.string.wake_protection),
-                stringResource(if (settings.validWakeProtection() != null) R.string.wake_every_day else R.string.studio_profile_rules), R.drawable.ic_nc_bell),
+                stringResource(wakePreferenceLabel(settings.wakePreference)), R.drawable.ic_nc_bell),
             SettingsDestination("night", stringResource(R.string.settings_nav_night),
                 stringResource(R.string.parity_settings_night,
-                    stringResource(if (settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE || settings.alarmPackages.isEmpty())
+                    stringResource(if (settings.wakePreference == io.github.willzy12h.nocturne.core.store.WakePreference.SCHEDULE ||
+                        settings.alarmApps == io.github.willzy12h.nocturne.core.store.AlarmApps.NONE || settings.alarmPackages.isEmpty())
                         R.string.parity_settings_alarm_ignored else R.string.parity_settings_clock_alarm),
                     stringResource(if (autoStart) R.string.parity_settings_on else R.string.parity_settings_off).lowercase()), R.drawable.ic_nc_alarm),
             SettingsDestination("sleep", stringResource(R.string.settings_nav_sleep),

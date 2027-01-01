@@ -94,7 +94,7 @@ internal fun WeeklyScheduleScreen(model: AppViewModel, modifier: Modifier, scrol
                 val rule = settings.validWakeProtection()?.rule(wakingDay)
                 val wake = when {
                     choice == null -> null
-                    rule != null -> stringResource(R.string.weekly_next_wake,
+                    rule != null && choice.wakeSource.useAlarm -> stringResource(R.string.weekly_next_wake,
                         weekdayName(wakingDay), Format.clockOfDay(rule.usualMinute))
                     else -> stringResource(R.string.weekly_profile_wake,
                         Format.clockOfDay(choice.wakeSource.defaultWakeMinute))

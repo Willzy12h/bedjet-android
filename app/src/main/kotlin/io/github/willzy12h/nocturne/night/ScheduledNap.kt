@@ -14,6 +14,8 @@ import io.github.willzy12h.nocturne.core.store.LoggedNotice
 import io.github.willzy12h.nocturne.core.store.NoticeKind
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
 import io.github.willzy12h.nocturne.platform.AutoStartTicket
 import io.github.willzy12h.nocturne.platform.ChargerJobs
 import kotlinx.coroutines.flow.update
@@ -208,7 +210,10 @@ class NapJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val ticket = ScheduledNap.read(params.extras) ?: return false
         if (params.jobId != ScheduledNap.JOB_ID || ticket.id in jobs) return false
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val trace = graph.bluetoothTrace
+        val task = trace.task(RadioSource.NAP)
+        trace.event(RadioEvent.JOB_START, task)
+        val job = scope.launch(task, start = CoroutineStart.LAZY) {
             try {
                 val outcome = execute(ticket)
                 if (outcome != null && !outcome.succeeded) recordFailure(outcome.message)
@@ -232,6 +237,10 @@ class NapJobService : JobService() {
             }
         }
         jobs[ticket.id] = job
+        job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) trace.event(RadioEvent.CANCELLED, task)
+            trace.completed(RadioEvent.JOB_END, task)
+        }
         job.start()
         return true
     }

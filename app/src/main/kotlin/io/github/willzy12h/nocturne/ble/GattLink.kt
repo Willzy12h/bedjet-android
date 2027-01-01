@@ -9,23 +9,30 @@ import io.github.willzy12h.nocturne.core.link.StatusReceiptOrder
 import io.github.willzy12h.nocturne.core.protocol.Codec
 import io.github.willzy12h.nocturne.core.protocol.DeviceStatus
 import io.github.willzy12h.nocturne.core.protocol.Limits
+import io.github.willzy12h.nocturne.diagnostics.BluetoothTrace
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
+import io.github.willzy12h.nocturne.diagnostics.RadioTask
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -78,10 +85,12 @@ class GattLink(
         statusDemand = enabled
     }
 
+    internal var trace: BluetoothTrace? = null
+
     private val operations = Mutex()
     private val connecting = Mutex()
     @Volatile private var current: Session? = null
-    override val readySession: Any? get() = current?.continuity?.takeIf { state.value == LinkState.READY }
+    override val readySession: Any? get() = current?.takeIf { it.admitted() && state.value == LinkState.READY }?.continuity
     /** Set by [connect], cleared by [disconnect]: whether an operation may reconnect a retired session. */
     @Volatile private var wanted = false
     /** Progress from a previous programme must not confirm a newly prepared start, even across reconnects. */
@@ -91,34 +100,78 @@ class GattLink(
     private val startStatusLock = Any()
     private var tag = 0
 
-    override suspend fun connect() {
-        wanted = true
+    // Only share acquisition, never a command, its receipt boundary or a required fresh reconnection.
+    private data class Acquisition(val address: String?, val generation: Long, val passive: Boolean)
+    private val joining = mutableMapOf<Acquisition, CompletableDeferred<Result<Unit>>>()
+    @Volatile private var generation = 0L
+
+    override suspend fun connect() = acquire(passive = false)
+    override suspend fun connectForRead() = acquire(passive = true)
+
+    private suspend fun acquire(passive: Boolean, newDemand: Boolean = true) {
+        currentCoroutineContext().ensureActive()
+        val key = synchronized(startStatusLock) {
+            if (!newDemand && !wanted) throw BedJetError.NotConnected()
+            wanted = true
+            Acquisition(DeviceId.address(target()), generation, passive)
+        }
+        while (true) {
+            val leader = CompletableDeferred<Result<Unit>>()
+            val prior = synchronized(startStatusLock) {
+                if (!wanted || generation != key.generation) throw BedJetError.NotConnected()
+                joining[key] ?: run { joining[key] = leader; null }
+            }
+            if (prior == null) {
+                val result = runCatching { connectOwned(key) }
+                synchronized(startStatusLock) { joining.remove(key) }
+                leader.complete(result)
+                return result.getOrThrow()
+            }
+            trace?.event(RadioEvent.JOIN, currentCoroutineContext()[RadioTask])
+            val result = prior.await()
+            currentCoroutineContext().ensureActive()
+            // A cancelled owner has closed its attempt. A still-interested owner can take over.
+            if (result.exceptionOrNull() is CancellationException) continue
+            result.getOrThrow()
+            if (generation != key.generation || current?.takeIf { it.ready && it.address == key.address &&
+                    selected(it.address) } == null) throw BedJetError.NotConnected()
+            return
+        }
+    }
+
+    private suspend fun connectOwned(key: Acquisition) {
         connecting.withLock {
-            val address = DeviceId.address(target()) ?: run {
+            if (generation != key.generation || DeviceId.address(target()) != key.address) throw BedJetError.NotConnected()
+            val address = key.address ?: run {
                 current?.let(::retire)
                 _state.value = LinkState.SEARCHING
                 throw BedJetError.NotConnected(noTargetMessage())
             }
-            if (current?.takeIf { it.ready && it.address == address } != null) return
+            current?.takeIf { it.ready && it.address == address && it.epoch == key.generation }?.let {
+                trace?.event(RadioEvent.REUSE, currentCoroutineContext()[RadioTask], it.id)
+                return
+            }
             current?.let(::retire)
             checkRadio()
-            // A failed connection (133 is the stack's catch-all) or one that never answers often works on a
-            // second try. Only the chosen BedJet is ever tried.
-            for (attempt in 0..timings.retryBackoffMs.size) {
-                if (attempt > 0) delay(timings.retryBackoffMs[attempt - 1])
-                if (!wanted) break
-                // A selection change invalidates this entire attempt, including its retry address.
+            // Interactive operations keep their bounded retry budget. A missed widget update can wait.
+            val retries = if (key.passive) 0 else timings.retryBackoffMs.size
+            for (attempt in 0..retries) {
+                if (attempt > 0) {
+                    val pause = timings.retryBackoffMs[attempt - 1]
+                    trace?.event(RadioEvent.RETRY_MS, currentCoroutineContext()[RadioTask], value = pause)
+                    delay(pause)
+                }
+                currentCoroutineContext().ensureActive()
+                if (!wanted || generation != key.generation) break
                 if (!selected(address)) throw BedJetError.NotConnected()
                 val observer = onAttempt?.let { start -> runCatching { start(attempt > 0) }.getOrNull() }
                 var attached = false
                 try {
-                    attached = attach(address, readVerifiedName = attempt == 0)
+                    attached = attach(address, key, readVerifiedName = attempt == 0)
                     if (attached) return
                 } finally {
-                    // Reuse of a live session, refusal before attach and cancellation are not failures.
-                    if (observer != null && wanted && currentCoroutineContext().isActive) runCatching {
-                        if (selected(address)) observer(attached)
-                    }
+                    if (observer != null && wanted && generation == key.generation && currentCoroutineContext().isActive)
+                        runCatching { if (selected(address)) observer(attached) }
                 }
             }
             _state.value = LinkState.SEARCHING
@@ -127,8 +180,17 @@ class GattLink(
     }
 
     override suspend fun disconnect() {
-        wanted = false
-        operations.withLock { current?.let(::retire) }
+        val outgoing = synchronized(startStatusLock) {
+            wanted = false
+            generation++
+            current
+        }
+        withContext(NonCancellable) {
+            // Only the MTU fallback and optional status enrichment live in this scope. Stop
+            // those before waiting for the operation slot, without cancelling a caller's write.
+            outgoing?.scope?.cancel()
+            operations.withLock { outgoing?.let(::retire) }
+        }
     }
 
     override suspend fun send(command: ByteArray) = sendGuarded(command) {}
@@ -225,25 +287,29 @@ class GattLink(
     private suspend fun scanFor(spec: ScanSpec, patienceMs: Long, onHit: (ScanHit) -> Unit) {
         val failed = CompletableDeferred<Unit>()
         val handle = platform(null) { radio.scan(spec, onHit) { failed.complete(Unit) } }
+        val task = trace?.task(RadioSource.SETUP)
+        trace?.event(RadioEvent.SCAN_START, task, value = patienceMs)
         try {
             withTimeoutOrNull(patienceMs) { failed.await() }
         } finally {
-            runCatching { handle.close() }
+            val closed = runCatching { handle.close() }.isSuccess
+            if (task != null) trace?.completed(if (closed) RadioEvent.SCAN_END else RadioEvent.FAILURE, task)
         }
     }
 
     // Connection
 
     private suspend fun ensureConnected() {
-        if (current?.takeIf { it.ready && selected(it.address) } != null) return
-        if (!wanted) throw BedJetError.NotConnected()
-        connect()
+        if (current?.takeIf { it.admitted() && selected(it.address) } != null) return
+        acquire(passive = false, newDemand = false)
     }
 
     private fun selected(address: String): Boolean = DeviceId.address(target()) == address
 
     private fun live(): Session {
-        val session = current?.takeIf { it.ready } ?: throw BedJetError.NotConnected()
+        // A queued writer may have passed ensureConnected before disconnect invalidated the
+        // generation. Finish an already-issued operation, but never admit another one on that lease.
+        val session = current?.takeIf { it.admitted() } ?: throw BedJetError.NotConnected()
         if (!selected(session.address)) {
             retire(session)
             throw BedJetError.NotConnected()
@@ -255,23 +321,35 @@ class GattLink(
      * One connection attempt. True once the unit is ready. On false, a throw or cancellation the session is retired,
      * so nothing is left open.
      */
-    private suspend fun attach(address: String, readVerifiedName: Boolean): Boolean {
+    private suspend fun attach(address: String, key: Acquisition, readVerifiedName: Boolean): Boolean {
         current?.let(::retire)
-        val session = Session(address)
-        current = session
-        // A new session invalidates old interop metadata, including after a name-read timeout.
-        onVerifiedName(DeviceId.ble(address), null)
-        publish(null, null)
-        _state.value = LinkState.CONNECTING
+        val task = currentCoroutineContext()[RadioTask] ?: trace?.task(RadioSource.OTHER)
+        val session = Session(address, key.generation, task)
         var attached = false
         try {
+            synchronized(startStatusLock) {
+                if (!wanted || generation != key.generation || !selected(address)) return false
+                current = session
+                publish(null, null)
+                _state.value = LinkState.CONNECTING
+            }
+            // A new session invalidates old interop metadata, including after a name-read timeout.
+            onVerifiedName(DeviceId.ble(address), null)
+            session.log(RadioEvent.ATTEMPT)
             session.attachPort(platform(session) { radio.connect(address, session) })
-            val discovered = withTimeoutOrNull(timings.connectMs) { session.services.await() } ?: false
+            val discovered = withTimeoutOrNull(timings.connectMs) { session.services.await() } ?: run {
+                session.log(RadioEvent.TIMEOUT, timings.connectMs)
+                false
+            }
             // Notifications must be switched on before the unit streams its status; without them it never reports.
             if (!discovered || !operations.withLock { enableNotifications(session) }) return false
-            session.ready = true
-            _state.value = LinkState.READY
-            try {
+            synchronized(startStatusLock) {
+                if (current !== session || !wanted || generation != key.generation || !selected(address)) return false
+                session.ready = true
+                _state.value = LinkState.READY
+            }
+            session.log(RadioEvent.READY, duration = clock() - session.began)
+            if (!key.passive) try {
                 operations.withLock {
                     val name = Codec.parseText(ask(session, Codec.Query.DEVICE_NAME))
                     if (current === session && wanted && session.ready) onName(DeviceId.ble(session.address), name)
@@ -291,10 +369,16 @@ class GattLink(
             withTimeoutOrNull(timings.firstStatusMs) { status.first { it != null } }
             // The name query can time out, the unit can drop or disconnect() can land meanwhile, each retiring
             // the session: only a session that is still current and still wanted counts as connected.
-            attached = wanted && selected(address) && current === session && session.ready
+            attached = wanted && key.generation == generation && selected(address) && current === session && session.ready
             return attached
+        } catch (cancel: CancellationException) {
+            session.log(RadioEvent.CANCELLED)
+            throw cancel
         } finally {
-            if (!attached) retire(session)
+            if (!attached) {
+                session.log(RadioEvent.ATTACH_FAILED, duration = clock() - session.began)
+                retire(session)
+            }
         }
     }
 
@@ -318,15 +402,20 @@ class GattLink(
         _status.value = shown
     }
 
-    private fun retire(session: Session) {
-        val wasCurrent = synchronized(this) {
-            (current === session).also { if (it) current = null }
+    private fun retire(session: Session, unauthorized: Boolean = false) {
+        // Invalidate the old report before either Binder call. Closing an old handle can block
+        // long enough for its replacement to have already published a perfectly good report.
+        synchronized(startStatusLock) {
+            if (current === session) {
+                current = null
+                session.ready = false
+                publish(null, null)
+                if (unauthorized) _state.value = LinkState.UNAUTHORIZED
+                else if (_state.value == LinkState.READY || _state.value == LinkState.CONNECTING)
+                    _state.value = LinkState.SEARCHING
+            }
         }
         session.shut()
-        if (wasCurrent) {
-            publish(null, null)
-            if (_state.value == LinkState.READY || _state.value == LinkState.CONNECTING) _state.value = LinkState.SEARCHING
-        }
     }
 
     // Operations
@@ -340,7 +429,7 @@ class GattLink(
         // so retry until the echoed request and tag match.
         repeat(4) { attempt ->
             tag = if (tag >= 255) 1 else tag + 1
-            write(session, Codec.query(request, tag))
+            exchange(session, Kind.WRITE, Attr.COMMAND, query = true) { it.write(Attr.COMMAND, Codec.query(request, tag)) }
             if (attempt > 0) delay(timings.queryRetryMs)
             val data = exchange(session, Kind.READ, Attr.REPLY) { it.read(Attr.REPLY) }
             if (data.size >= 2 && (data[0].toInt() and 0xff) == request && (data[1].toInt() and 0xff) == tag) {
@@ -354,11 +443,13 @@ class GattLink(
         val pending = Pending(Kind.DESCRIPTOR, Attr.STATUS)
         session.pending.set(pending)
         try {
+            session.log(RadioEvent.SUBSCRIBE)
             return when (platform(session) { session.port().enableNotifications() }) {
                 NotifyStart.REFUSED -> false
                 NotifyStart.DONE -> true
                 // A timeout here fails the attach, which retires the session.
-                NotifyStart.STARTED -> withTimeoutOrNull(timings.operationMs) { pending.result.await() } != null
+                NotifyStart.STARTED -> (withTimeoutOrNull(timings.operationMs) { pending.result.await() } != null)
+                    .also { if (!it) session.log(RadioEvent.OP_TIMEOUT, timings.operationMs) }
             }
         } catch (e: BedJetError.BadResponse) {
             return false
@@ -372,7 +463,9 @@ class GattLink(
      * retires the session: its late answer couldn't be told apart from the next request's, so the next operation
      * reconnects instead.
      */
-    private suspend fun exchange(session: Session, kind: Kind, attr: Attr, start: (GattPort) -> Boolean): ByteArray {
+    private suspend fun exchange(
+        session: Session, kind: Kind, attr: Attr, query: Boolean = false, start: (GattPort) -> Boolean,
+    ): ByteArray {
         val pending = Pending(kind, attr)
         session.pending.set(pending)
         try {
@@ -380,13 +473,28 @@ class GattLink(
                 retire(session)
                 throw BedJetError.NotConnected()
             }
+            val began = clock()
+            val owner = currentCoroutineContext()[RadioTask] ?: session.task
             if (!platform(session) { start(session.port()) }) throw BedJetError.NotConnected()
-            return withTimeoutOrNull(timings.operationMs) { pending.result.await() } ?: run {
+            val response = withTimeoutOrNull(timings.operationMs) { pending.result.await() } ?: run {
+                trace?.event(RadioEvent.OP_TIMEOUT, owner, session.id, duration = clock() - began)
                 retire(session)
                 throw BedJetError.Timeout()
             }
+            // Split reports can be frequent. Count their tails once per session, never log samples.
+            if (attr == Attr.STATUS) trace?.packet(session.id, tail = true)
+            else trace?.event(when (attr) {
+                Attr.NAME -> RadioEvent.NAME_READ
+                Attr.REPLY -> RadioEvent.REPLY
+                else -> if (query) RadioEvent.QUERY else RadioEvent.WRITE
+            }, owner, session.id, duration = clock() - began)
+            return response
         } catch (e: CancellationException) {
+            session.log(RadioEvent.OP_CANCELLED)
             retire(session)
+            throw e
+        } catch (e: BedJetError) {
+            if (e !is BedJetError.Timeout) session.log(RadioEvent.OP_FAILED)
             throw e
         } finally {
             session.pending.compareAndSet(pending, null)
@@ -473,10 +581,11 @@ class GattLink(
         } catch (e: BedJetError) {
             throw e
         } catch (e: SecurityException) {
-            session?.let(::retire)
-            _state.value = LinkState.UNAUTHORIZED
+            session?.log(RadioEvent.PERMISSION)
+            if (session == null) _state.value = LinkState.UNAUTHORIZED else retire(session, unauthorized = true)
             throw BedJetError.NotConnected()
         } catch (e: Exception) {
+            session?.log(RadioEvent.PLATFORM_FAILURE)
             session?.let(::retire)
             throw BedJetError.NotConnected()
         }
@@ -490,7 +599,13 @@ class GattLink(
     }
 
     /** One connection attempt and everything that belongs to it. Its callbacks arrive on a binder thread. */
-    private inner class Session(val address: String) : GattSink {
+    private inner class Session(val address: String, val epoch: Long, val task: RadioTask?) : GattSink {
+        val id = trace?.id() ?: 0L
+        val began = clock()
+        @Volatile private var discoveryAt = 0L
+        fun log(event: RadioEvent, value: Long? = null, duration: Long? = null) {
+            trace?.event(event, task, id, value, duration)
+        }
         val continuity = Any()
         val scope = CoroutineScope(SupervisorJob() + dispatcher)
         val services = CompletableDeferred<Boolean>()
@@ -500,11 +615,12 @@ class GattLink(
         @Volatile var lastExtra: DeviceStatus.Extra? = null
         @Volatile var lastRemainderRead: Long? = null
         @Volatile private var port: GattPort? = null
-        private val closed = AtomicBoolean(false)
+        private var closed = false
         private val discovering = AtomicBoolean(false)
         private val negotiating = AtomicBoolean(false)
         @Volatile private var linked = false
 
+        fun admitted(): Boolean = ready && wanted && epoch == generation
         fun port(): GattPort = port ?: throw BedJetError.NotConnected()
 
         /** Program progress stays unknown until the unit reports it afresh, by a remainder read or full status. */
@@ -517,28 +633,42 @@ class GattLink(
 
         /** Takes the handle [GattRadio.connect] returned; its connection callback may already have arrived. */
         fun attachPort(port: GattPort) {
-            synchronized(this) { this.port = port }
-            if (closed.get()) closePort(port) else if (linked) callback { negotiate() }
+            trace?.opened(id, task)
+            val accepted = synchronized(this) {
+                if (closed) false else { this.port = port; true }
+            }
+            if (!accepted) closePort(port) else if (linked) callback { negotiate() }
         }
 
         /** Closes the connection and fails whatever was waiting on it. Safe to call more than once. */
         fun shut() {
-            if (!closed.compareAndSet(false, true)) return
+            // Transfer close ownership exactly once, including synchronous callbacks from connectGatt.
+            val owned = synchronized(this) {
+                if (closed) return
+                closed = true
+                port.also { port = null }
+            }
+            log(RadioEvent.RETIRED)
             scope.cancel()
-            // Close first, so whoever is told the connection failed never sees its port still open.
-            synchronized(this) { port }?.let(::closePort)
+            owned?.let(::closePort)
             services.complete(false)
             pending.getAndSet(null)?.result?.completeExceptionally(BedJetError.NotConnected())
         }
 
         private fun closePort(port: GattPort) {
-            runCatching { port.disconnect() }
-            runCatching { port.close() }
+            val disconnected = runCatching { port.disconnect() }.isSuccess
+            val closed = runCatching { port.close() }.isSuccess
+            log(if (disconnected) RadioEvent.DISCONNECT else RadioEvent.DISCONNECT_FAILED)
+            trace?.closed(id, task, closed, clock() - began)
         }
 
         override fun onConnectionStateChange(status: Int, connected: Boolean) = callback {
             // A "connected" with an error status (often 133) is a failed connection too.
-            if (status != GATT_SUCCESS || !connected) return@callback retire(this)
+            if (status != GATT_SUCCESS || !connected) {
+                log(RadioEvent.LINK_DOWN_CALLBACK, status.toLong())
+                return@callback retire(this)
+            }
+            log(RadioEvent.CONNECTED, duration = clock() - began)
             linked = true
             if (port != null) negotiate()
         }
@@ -548,6 +678,7 @@ class GattLink(
             if (!negotiating.compareAndSet(false, true)) return
             // A larger packet size lets the whole status arrive in one notification. Some stacks never answer the
             // request, so discover anyway if it hasn't completed shortly.
+            log(RadioEvent.MTU_REQUEST, MTU.toLong())
             if (platform(this) { port().requestMtu(MTU) }) {
                 scope.launch { delay(timings.mtuFallbackMs); callback { discoverServices() } }
             } else {
@@ -555,9 +686,13 @@ class GattLink(
             }
         }
 
-        override fun onMtuChanged(mtu: Int, status: Int) = callback { discoverServices() }
+        override fun onMtuChanged(mtu: Int, status: Int) = callback {
+            log(RadioEvent.MTU_REPLY, mtu.toLong())
+            discoverServices()
+        }
 
         override fun onServicesDiscovered(status: Int) = callback {
+            log(RadioEvent.DISCOVERED, status.toLong(), clock() - discoveryAt)
             services.complete(status == GATT_SUCCESS && platform(this) { port().resolve() })
         }
 
@@ -570,7 +705,10 @@ class GattLink(
         }
 
         override fun onNotify(attr: Attr, value: ByteArray) = callback {
-            if (attr == Attr.STATUS) receiveStatus(this, value)
+            if (attr == Attr.STATUS) {
+                trace?.packet(id)
+                receiveStatus(this, value)
+            }
         }
 
         /**
@@ -594,6 +732,7 @@ class GattLink(
                 waiting.kind != kind || waiting.attr != attr -> {
                     // This operation's own answer may still arrive, and would be taken for the next one's. Retire
                     // before failing the operation, so nothing can run on this session in between.
+                    log(RadioEvent.UNEXPECTED_REPLY)
                     retire(this)
                     waiting.result.completeExceptionally(BedJetError.BadResponse())
                 }
@@ -606,6 +745,8 @@ class GattLink(
         private fun discoverServices() {
             if (!discovering.compareAndSet(false, true)) return
             // Refused while the MTU exchange is still running; its answer then tries again.
+            discoveryAt = clock()
+            log(RadioEvent.DISCOVER)
             if (!platform(this) { port().discoverServices() }) discovering.set(false)
         }
     }

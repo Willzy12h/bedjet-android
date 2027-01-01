@@ -187,6 +187,7 @@
     },
     "settings": {
       "wakeProtection": { "$ref": "wakeProtection" },
+      "wakePreference": "CONFIRM_PHONE",
       "tonightWakeWindow": { "$ref": "tonightWakeWindow" },
       "stageBarsByDuration": true,
       "tonightStageFans": { "$ref": "stageFans" },
@@ -1016,6 +1017,11 @@
       "EXTEND_WARM",
       "EXTEND_COOL",
       "OFF"
+    ],
+    "io.github.willzy12h.nocturne.core.store.WakePreference": [
+      "FOLLOW_PHONE",
+      "CONFIRM_PHONE",
+      "SCHEDULE"
     ],
     "io.github.willzy12h.nocturne.core.store.WeeklySchedule": [
       {

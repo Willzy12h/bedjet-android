@@ -1,6 +1,7 @@
 package io.github.willzy12h.nocturne.widget
 
 import android.Manifest
+import io.github.willzy12h.nocturne.ble.BluetoothAvailability
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -12,6 +13,8 @@ import android.content.pm.PackageManager
 import androidx.core.content.edit
 import io.github.willzy12h.nocturne.core.store.deviceId
 import io.github.willzy12h.nocturne.graph
+import io.github.willzy12h.nocturne.diagnostics.RadioEvent
+import io.github.willzy12h.nocturne.diagnostics.RadioSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -79,8 +82,14 @@ object WidgetRefresh {
     private fun wanted(context: Context) = checksEnabled(context) &&
         WidgetLinkRules.readsInBackground(WidgetLink.facts(context)) && readable(context)
 
+    // Admission only. Turning Bluetooth off must neither count as a missed BedJet nor
+    // remove an opted-in periodic job that will still be wanted when Bluetooth returns.
+    internal fun canReadNow(context: Context) = readable(context) &&
+        context.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+        BluetoothAvailability.read(context) == BluetoothAvailability.State.ENABLED
+
     internal fun canCheck(context: Context, nowMs: Long) =
-        checksEnabled(context) && due(context, nowMs) && readable(context) &&
+        checksEnabled(context) && due(context, nowMs) && canReadNow(context) &&
             !context.graph.sessions.hasStatusDemand && !context.graph.sessions.released.value &&
             // A report just received during the app's warm connection is already good enough for the widget.
             quickSurfaceReading(context, active = null, allowLive = true).fresh == null
@@ -112,11 +121,16 @@ class WidgetRefreshService : JobService() {
         if (params.jobId != WidgetRefresh.ID || running != null) return false
         // A previously persisted job may arrive before the updater has reconciled an upgrade.
         if (!WidgetRefresh.canCheck(this, System.currentTimeMillis())) {
+            val trace = graph.bluetoothTrace
+            if (trace.recording) trace.event(RadioEvent.JOB_SKIP, trace.task(RadioSource.SCHEDULED))
             WidgetRefresh.sync(this)
             return false
         }
         stopped = false
-        running = scope.launch(start = CoroutineStart.LAZY) {
+        val trace = graph.bluetoothTrace
+        val task = trace.task(RadioSource.SCHEDULED)
+        trace.event(RadioEvent.JOB_START, task)
+        running = scope.launch(task, start = CoroutineStart.LAZY) {
             try {
                 val at = graph.activityMeter.visibility()
                 val read = graph.actions.readForWidget()
@@ -131,17 +145,22 @@ class WidgetRefreshService : JobService() {
                 WidgetRefresh.sync(this@WidgetRefreshService)
             }
         }
+        running?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) trace.event(RadioEvent.CANCELLED, task)
+            trace.completed(RadioEvent.JOB_END, task)
+        }
         running?.start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        if (params.jobId != WidgetRefresh.ID) return false
         stopped = true
         running?.cancel()
         return false // The next period reads again; a stopped read is not retried early.
     }
 
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+    override fun onDestroy() { stopped = true; scope.cancel(); super.onDestroy() }
 }
 
 /** Reads less often while the BedJet is not found: 30 minutes after one miss, an hour after two, then two hours (then sleep). */

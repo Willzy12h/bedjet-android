@@ -11,7 +11,14 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import io.github.willzy12h.nocturne.R
 import io.github.willzy12h.nocturne.core.night.NightIdentity
+import io.github.willzy12h.nocturne.core.plan.AlarmPolicy
+import io.github.willzy12h.nocturne.core.plan.NightDurationProblem
 import io.github.willzy12h.nocturne.core.plan.NightPreview
+import io.github.willzy12h.nocturne.core.plan.WakeResolver
+import io.github.willzy12h.nocturne.core.store.WakePreference
+import io.github.willzy12h.nocturne.core.store.deviceId
+import io.github.willzy12h.nocturne.ui.Format
+import io.github.willzy12h.nocturne.ui.shortcutTarget
 import io.github.willzy12h.nocturne.core.protocol.Mode
 import io.github.willzy12h.nocturne.graph
 import io.github.willzy12h.nocturne.night.*
@@ -36,9 +43,15 @@ class PlatformActionActivity : ComponentActivity() {
             return
         }
         val dynamic=command == NightActions.Command.START_NIGHT && profileId == null
-        val request=if (intent.getBooleanExtra("rendered",false) && !dynamic) readRequest(intent)
-            else graph.actions.capture(command,profileId,requireIdentity=true)
-        val profile=profileId?.let(repo::profile) ?: repo.tonightsProfile()
+        val externalReview = intent.hasExtra(REVIEW_ORIGIN)
+        val request = if (intent.getBooleanExtra("rendered", false) && (!dynamic || externalReview)) readRequest(intent)
+            else graph.actions.capture(command, profileId, requireIdentity = true)
+        val profile = if (profileId == null) repo.tonightsProfile() else repo.profile(profileId)
+        if (externalReview && (request.deviceId != repo.settings.value.deviceId() ||
+                request.expected != repo.activeNight.value?.identity || profile == null)) {
+            showResult(getString(R.string.shortcut_changed))
+            return
+        }
         val now=graph.now(); val settings=repo.settings.value
         val alarm=AlarmSource.describe(this,settings)
         val preview=profile?.let { NightPreview.forStartNow(it,now,alarm?.time,settings.resolveWakeOverride(now),settings,alarm?.creator) }
@@ -77,18 +90,41 @@ class PlatformActionActivity : ComponentActivity() {
             .setMessage(description).setNegativeButton(R.string.feature_cancel){_,_->finish()}
             .setNeutralButton(R.string.feature_open_tonight){_,_->startActivity(NightTileService.openIntent(this));finish()}
             .setOnCancelListener{finish()}
-        val guarded = command == NightActions.Command.START_NIGHT && profile?.let { io.github.willzy12h.nocturne.core.plan.AlarmPolicy(settings).requiresWakeConfirmation(it) } == true
-        val reviewed = if (guarded) request.copy(reviewedProfileHash = reviewedProfileHash(requireNotNull(profile)),
-            reviewedGuardedAlarm = alarm.takeIf { preview?.wake?.fromAlarm == true }) else request
-        if (guarded && preview?.durationProblem == io.github.willzy12h.nocturne.core.plan.NightDurationProblem.CONFIRM_WAKE) {
-            dialog.setPositiveButton(R.string.tonight_choose_wake_and_start) { _, _ ->
-                val initial = preview.wake.time
+        val start = command == NightActions.Command.START_NIGHT && profile != null
+        val guarded = start && AlarmPolicy(settings).requiresWakeConfirmation(requireNotNull(profile))
+        val reviewed = if (start) request.copy(profileId = profile?.id, reviewedProfileHash = reviewedProfileHash(requireNotNull(profile)),
+            reviewedWakePreference = settings.wakePreference,
+            reviewedGuardedAlarm = alarm.takeIf { guarded && preview?.wake?.fromAlarm == true }) else request
+        if (guarded && preview?.durationProblem == NightDurationProblem.CONFIRM_WAKE) {
+            val usual = preview.wake.time
+            fun pickExact() {
                 android.app.TimePickerDialog(nativeActionDialogContext(this, graph), { _, hour, minute ->
-                    val wake = io.github.willzy12h.nocturne.core.plan.WakeResolver.nextOccurrence(hour * 60 + minute, graph.now())
+                    val wake = WakeResolver.nextOccurrence(hour * 60 + minute, graph.now())
                     runRequest(reviewed.copy(confirmedShortcutWake = wake), replacement)
-                }, initial.hour, initial.minute, io.github.willzy12h.nocturne.ui.Format.twentyFourHour)
+                }, usual.hour, usual.minute, Format.twentyFourHour)
                     .apply { setOnCancelListener { finish() }; show(); styleNativeDialog(this, nativeDialogPalette(this@PlatformActionActivity, graph)) }
             }
+            if (settings.wakePreference == WakePreference.CONFIRM_PHONE) {
+                val offered = alarm?.takeIf { preview.phoneSuggestion?.isEqual(it.time) == true && !it.time.isEqual(usual) }
+                val usualFits = preview.planForEditing(requireNotNull(profile), now, settings) != null
+                val detail = if (usualFits) AlarmExplanation.resolve(settings, profile, now, alarm).description(this, includeActionHint = false)
+                    else getString(R.string.wake_cannot_offer_usual, Format.dayClock(usual))
+                val instructions = buildList {
+                    add(getString(R.string.wake_choose_hint, requireNotNull(profile).name))
+                    add(shortcutTarget(graph, request.deviceId))
+                    repo.activeNight.value?.let { add(getString(R.string.shortcut_replaces,
+                        it.profile?.name ?: repo.profile(it.profileId)?.name ?: getString(R.string.tonights_night))) }
+                    add(detail)
+                    if (offered != null) add(getString(R.string.wake_suggestion_hint))
+                }
+                dialog.setMessage(instructions.joinToString("\n"))
+                if (usualFits) dialog.setPositiveButton(getString(R.string.wake_start_usual, Format.clock(usual))) { _, _ ->
+                    runRequest(reviewed.copy(confirmedShortcutWake = usual), replacement)
+                } else if (offered != null) dialog.setPositiveButton(R.string.wake_pick_start) { _, _ -> pickExact() }
+                if (offered != null) dialog.setNeutralButton(getString(R.string.wake_choose_phone, Format.phoneChoice(offered.time, usual))) { _, _ ->
+                    runRequest(reviewed.copy(confirmedPhoneAlarm = offered), replacement)
+                } else dialog.setNeutralButton(R.string.wake_exact_time) { _, _ -> pickExact() }
+            } else dialog.setPositiveButton(R.string.tonight_choose_wake_and_start) { _, _ -> pickExact() }
         } else if (command != NightActions.Command.START_NIGHT || preview?.plan != null)
             dialog.setPositiveButton(R.string.feature_continue) { _, _ -> runRequest(reviewed, replacement) }
         dialog.showPalette()
@@ -130,6 +166,20 @@ class PlatformActionActivity : ComponentActivity() {
             .setOnCancelListener{finish()}.showPalette()
     }
     companion object {
+        private const val REVIEW_ORIGIN = "reviewOrigin"
+
+        /** Only an interactive preview may approve a new proposal. A widget callback never opens an activity. */
+        internal fun wakeReviewIntent(context: Context, request: CommandRequest): Intent? {
+            if (request.command != NightActions.Command.START_NIGHT) return null
+            val repo = context.graph.repository
+            val settings = repo.settings.value
+            if (settings.wakePreference != WakePreference.CONFIRM_PHONE ||
+                settings.resolveWakeOverride(context.graph.now()) != null) return null
+            val profile = if (request.profileId == null) repo.tonightsProfile() else repo.profile(request.profileId)
+            if (profile?.wakeSource?.useAlarm != true) return null
+            return intent(context, request).putExtra(REVIEW_ORIGIN, request.origin.name)
+        }
+
         fun intent(context: Context, request: CommandRequest) = Intent(context,PlatformActionActivity::class.java)
             .putExtra("rendered",true).putExtra("command",request.command.name).putExtra("profile",request.profileId)
             .putExtra("device",request.deviceId).putExtra("night",request.expected?.nightId)
@@ -138,6 +188,7 @@ class PlatformActionActivity : ComponentActivity() {
             .setData("nocturne://widget/${request.command}/${request.profileId}/${request.deviceId}/${request.expected?.nightId}/${request.expected?.revision}".toUri())
         fun readRequest(intent: Intent) = CommandRequest(
             NightActions.Command.valueOf(intent.getStringExtra("command")!!),intent.getStringExtra("profile"),intent.getStringExtra("device"),
-            intent.getStringExtra("night")?.let { NightIdentity(it,intent.getIntExtra("revision",-1)) },intent.getBooleanExtra("strict",true))
+            intent.getStringExtra("night")?.let { NightIdentity(it,intent.getIntExtra("revision",-1)) },intent.getBooleanExtra("strict",true),
+            origin = CommandOrigin.entries.firstOrNull { it.name == intent.getStringExtra(REVIEW_ORIGIN) } ?: CommandOrigin.APP)
     }
 }

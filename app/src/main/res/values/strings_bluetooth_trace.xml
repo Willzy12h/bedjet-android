@@ -1,0 +1,15 @@
+<resources>
+    <string name="ble_activity_open">Bluetooth activity</string>
+    <string name="ble_activity_help">Record up to 12 hours of Nocturne connections, commands, retries and screen changes. This cannot see other apps or measure battery use.</string>
+    <string name="ble_activity_privacy">Kept on this phone. Excludes device names and addresses, raw packets, alarm settings and health data. Older events roll off. Cleared on next use 24 hours after starting or after a phone restart.</string>
+    <string name="ble_activity_clock">Include clock times</string>
+    <string name="ble_activity_clock_note">Exact UTC times can reveal your routine. Leave this off for relative timings only.</string>
+    <string name="ble_activity_start">Start recording</string>
+    <string name="ble_activity_live">Recording locally. You can close this window. Recording stops after 12 hours.</string>
+    <string name="ble_activity_stopped">Recording stopped. Review the events and timings before saving a copy.</string>
+    <string name="ble_activity_review">Review activity</string>
+    <string name="ble_activity_before_save">Check the log before sharing. Screen and command timings can reveal your routine. Saving creates a separate copy.</string>
+    <string name="ble_activity_delete">Delete activity</string>
+    <string name="ble_activity_confirm">Delete this recording from Nocturne? Saved copies stay where you put them.</string>
+    <string name="ble_activity_storage">Could not update the local log. Recent events may be missing and a previous copy may remain.</string>
+</resources>
